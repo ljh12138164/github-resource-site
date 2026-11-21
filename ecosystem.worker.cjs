@@ -1,0 +1,23 @@
+/**
+ * Mac 本地 ai-worker PM2 守护配置（仅运行采集/AI 总结/百度网盘与本地状态页，不启动 Web SSR）
+ * 启动前需已执行 `pnpm build` 生成 `.output/worker/index.mjs` 并在同目录配置 `.env`。
+ */
+module.exports = {
+  apps: [
+    {
+      name: "openpick-worker",
+      script: ".output/worker/index.mjs",
+      interpreter: "bun",
+      interpreter_args: "--env-file=.env",
+      exec_mode: "fork",
+      instances: 1,
+      autorestart: true,
+      max_memory_restart: "512M",
+      kill_timeout: 15000,
+      restart_delay: 5000,
+      env: {
+        NODE_ENV: "production",
+      },
+    },
+  ],
+};

@@ -180,7 +180,7 @@ async function runSync() {
       if (bypyRunner) {
         const remotePath = `oss-index/${item.slug}/${pkg.version}/${pkg.fileName}`;
         console.log(`[baidu:sync] 正在通过 bypy 上传至 /apps/bypy/${remotePath} ...`);
-        const up = runBypy(bypyRunner, ["upload", localFile, remotePath]);
+        const up = runBypy(bypyRunner, ["-q", "-s", "512M", "upload", localFile, remotePath]);
         if (up.status !== 0) {
           throw new Error(`bypy 上传失败 (exit ${up.status})，请先完成 pnpm baidu:auth <授权码>`);
         }

@@ -930,9 +930,14 @@ export interface IngestVerification {
 export function isRedistributableLicense(licenseSpdx: string | null | undefined): boolean {
   const spdx = (licenseSpdx ?? "").trim();
   if (!spdx || spdx.toUpperCase() === "NOASSERTION") return false;
-  return REDISTRIBUTABLE_SPDX_PREFIXES.some(
-    (prefix) => spdx.toUpperCase() === prefix.toUpperCase() || spdx.toUpperCase().startsWith(`${prefix.toUpperCase()}-`),
-  );
+  const upper = spdx.toUpperCase();
+  return REDISTRIBUTABLE_SPDX_PREFIXES.some((prefix) => {
+    const p = prefix.toUpperCase();
+    if (upper === p) return true;
+    if (!upper.startsWith(p)) return false;
+    const next = upper[p.length];
+    return next === "-" || next === " " || next === "(" || next === "（";
+  });
 }
 
 /** 程序硬核验许可证与实际发行渠道：区分「仅索引并跳转官方渠道」与「允许站内下载/网盘再分发」 */

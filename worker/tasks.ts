@@ -19,6 +19,7 @@ import {
 } from "./baidu.ts";
 import type { WorkerConfig } from "./config.ts";
 import { workerLogger } from "./logger.ts";
+import { workerStatus } from "./status.ts";
 
 /** 单轮巡检各流水线阶段的执行统计，用于决定下轮退避间隔 */
 export interface SweepMetrics {
@@ -503,20 +504,44 @@ async function runRemoteWorkerSweep(
   let baiduSynced = 0;
   let llmFailed = 0;
   const queuedBaidu = [...(state.baiduTargets ?? [])];
+  workerStatus.setQueue(
+    "packages",
+    state.syncPackageTargets.map((i) => i.slug),
+  );
+  workerStatus.setQueue(
+    "readmes",
+    state.missingReadmeTargets.map((i) => i.slug),
+  );
+  workerStatus.setQueue(
+    "summarize",
+    state.summarizeTargets.map((i) => i.slug),
+  );
+  workerStatus.setQueue(
+    "baidu",
+    queuedBaidu.map((i) => i.slug),
+  );
 
   if (config.discover && isLlmConfigured() && !config.targetSlug) {
+    workerStatus.setPhase("discover");
     const candidates = await discoverGithubSoftwareCandidates({
       minStars: 100,
       existingSlugs: new Set(state.existingSlugs),
       existingRepos: new Set(state.existingRepos),
       maxResults: config.discoverLimit,
     });
+    workerStatus.setQueue(
+      "discover",
+      candidates.map((c) => c.slug),
+    );
     for (const cand of candidates) {
       if (isStopping()) break;
       if (config.dryRun) {
+        workerStatus.upsertQueueItem("discover", cand.slug, "skipped", "dry-run");
         workerLogger.info("discover", "dry-run matched GitHub candidate", { slug: cand.slug, stars: cand.stars });
         continue;
       }
+      workerStatus.upsertQueueItem("discover", cand.slug, "running", `★ ${cand.stars}`);
+      workerStatus.setCurrentTask("discover", cand.slug, `拉取 README 并由本地模型总结打标（★ ${cand.stars}）`);
       try {
         const { readme } = await fetchGithubReadme(cand.repositoryUrl);
         const { aiSummary, oneLineSummary, tags, model } = await summarizeReadmeWithLocalModel({
@@ -551,11 +576,13 @@ async function runRemoteWorkerSweep(
           packages: cand.packages,
         });
         discovered++;
+        workerStatus.upsertQueueItem("discover", cand.slug, "done", finalTags.join(" / "));
         if (cand.packages.length > 0 && !queuedBaidu.some((t) => t.slug === cand.slug)) {
           queuedBaidu.push({
             id: 0,
             slug: cand.slug,
             version: cand.version,
+            license: cand.license,
             sha256: primarySha,
             packages: cand.packages.map((p) => ({
               version: cand.version,
@@ -567,16 +594,20 @@ async function runRemoteWorkerSweep(
               sha256: p.sha256,
             })),
           });
+          workerStatus.upsertQueueItem("baidu", cand.slug, "pending", `${cand.packages.length} 个包`);
         }
         workerLogger.info("discover", `remote auto-published ${cand.slug}`, { tags: finalTags, model });
       } catch (error) {
-        workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
-          error: error instanceof Error ? error.message : String(error),
-        });
+        const msg = error instanceof Error ? error.message : String(error);
+        workerStatus.upsertQueueItem("discover", cand.slug, "failed", msg);
+        workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, { error: msg });
+      } finally {
+        workerStatus.clearCurrentTask();
       }
     }
   }
 
+  workerStatus.setPhase("packages");
   const loadPackagePage = async (after: number) => {
     if (after === 0) return state.syncPackageTargets;
     const url = new URL(`${config.siteUrl}/api/worker/package-targets`);
@@ -586,6 +617,8 @@ async function runRemoteWorkerSweep(
   };
   for await (const item of packageTargets(loadPackagePage, isStopping)) {
     if (isStopping()) break;
+    workerStatus.upsertQueueItem("packages", item.slug, "running", `检测 ${item.version}`);
+    workerStatus.setCurrentTask("packages", item.slug, `探测 GitHub 最新 Release（当前 ${item.version}）`);
     let targetVersion = item.version;
     let isNewLatestRelease = false;
     try {
@@ -597,12 +630,19 @@ async function runRemoteWorkerSweep(
     } catch {
       // Keep existing version if tag probe fails.
     }
-    if (item.hasPackages && !isNewLatestRelease) continue;
+    if (item.hasPackages && !isNewLatestRelease) {
+      workerStatus.upsertQueueItem("packages", item.slug, "skipped", `已是最新 ${item.version}`);
+      workerStatus.clearCurrentTask();
+      continue;
+    }
     if (config.dryRun) {
+      workerStatus.upsertQueueItem("packages", item.slug, "skipped", "dry-run");
       workerLogger.info("packages", "dry-run would sync packages", { slug: item.slug });
+      workerStatus.clearCurrentTask();
       continue;
     }
     try {
+      workerStatus.updateCurrentDetail(`同步 ${targetVersion} 多平台安装包`);
       const { tag, packages } = await fetchGithubReleasePackages(item.repositoryUrl, targetVersion, item.platform);
       const primaryPkg =
         packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256) ??
@@ -631,40 +671,57 @@ async function runRemoteWorkerSweep(
         packages,
       });
       packagesSynced++;
+      workerStatus.upsertQueueItem("packages", item.slug, "done", `${tag} · ${packages.length} 个包`);
       workerLogger.info("packages", `remote synced packages for ${item.slug}`, { count: packages.length });
     } catch (error) {
-      workerLogger.warn("packages", `sync failed for ${item.slug}`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const msg = error instanceof Error ? error.message : String(error);
+      workerStatus.upsertQueueItem("packages", item.slug, "failed", msg);
+      workerLogger.warn("packages", `sync failed for ${item.slug}`, { error: msg });
+    } finally {
+      workerStatus.clearCurrentTask();
     }
   }
 
+  workerStatus.setPhase("readme");
   for (const item of state.missingReadmeTargets) {
     if (isStopping()) break;
     if (config.dryRun) {
+      workerStatus.upsertQueueItem("readmes", item.slug, "skipped", "dry-run");
       workerLogger.info("readme", "dry-run would fetch README", { slug: item.slug });
       continue;
     }
+    workerStatus.upsertQueueItem("readmes", item.slug, "running", "拉取中");
+    workerStatus.setCurrentTask("readme", item.slug, `从 GitHub 拉取 README (${item.repositoryUrl})`);
     try {
       const { readme } = await fetchGithubReadme(item.repositoryUrl);
       await postRemoteIngest(config, { action: "readme", slug: item.slug, readme });
       readmesSynced++;
+      workerStatus.upsertQueueItem("readmes", item.slug, "done", `${readme.length} 字`);
       workerLogger.info("readme", `remote fetched README for ${item.slug}`, { chars: readme.length });
     } catch (error) {
-      workerLogger.warn("readme", `fetch failed for ${item.slug}`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const msg = error instanceof Error ? error.message : String(error);
+      workerStatus.upsertQueueItem("readmes", item.slug, "failed", msg);
+      workerLogger.warn("readme", `fetch failed for ${item.slug}`, { error: msg });
+    } finally {
+      workerStatus.clearCurrentTask();
     }
   }
 
   if (isLlmConfigured()) {
+    workerStatus.setPhase("summarize");
     for (const item of state.summarizeTargets) {
       if (isStopping()) break;
-      if (!item.readme.trim()) continue;
+      if (!item.readme.trim()) {
+        workerStatus.upsertQueueItem("summarize", item.slug, "skipped", "无 README");
+        continue;
+      }
       if (config.dryRun) {
+        workerStatus.upsertQueueItem("summarize", item.slug, "skipped", "dry-run");
         workerLogger.info("langchain", "dry-run would summarize & tag", { slug: item.slug });
         continue;
       }
+      workerStatus.upsertQueueItem("summarize", item.slug, "running", "本地模型推理中");
+      workerStatus.setCurrentTask("summarize", item.slug, `调用本地模型总结 README 并自动打标（${item.readme.length} 字）`);
       try {
         const { aiSummary, tags, model } = await summarizeReadmeWithLocalModel({
           ...item,
@@ -679,18 +736,22 @@ async function runRemoteWorkerSweep(
           ...(item.readmeUpdatedAt ? { readmeUpdatedAt: item.readmeUpdatedAt } : {}),
         });
         summarized++;
+        workerStatus.upsertQueueItem("summarize", item.slug, "done", `${model} · ${tags.join("/")}`);
         workerLogger.info("langchain", `remote summarized & tagged ${item.slug}`, { model, tags });
       } catch (error) {
         llmFailed++;
-        workerLogger.warn("langchain", `summarization failed for ${item.slug}`, {
-          error: error instanceof Error ? error.message : String(error),
-        });
+        const msg = error instanceof Error ? error.message : String(error);
+        workerStatus.upsertQueueItem("summarize", item.slug, "failed", msg);
+        workerLogger.warn("langchain", `summarization failed for ${item.slug}`, { error: msg });
         break;
+      } finally {
+        workerStatus.clearCurrentTask();
       }
     }
   }
 
   if (config.baidu && queuedBaidu.length > 0) {
+    workerStatus.setPhase("baidu");
     const runner = resolveBypyRunner();
     if (!runner) {
       workerLogger.warn("baidu", "bypy not found; skipping Baidu Netdisk upload stage");
@@ -700,24 +761,32 @@ async function runRemoteWorkerSweep(
       for (const item of queuedBaidu.slice(0, config.baiduLimit)) {
         if (isStopping() || !item.packages.length) continue;
         if (item.license !== undefined && !isRedistributableLicense(item.license)) {
+          workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `不可再分发协议: ${item.license}`);
           workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
             license: item.license,
           });
           continue;
         }
         if (config.dryRun) {
+          workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "dry-run");
           workerLogger.info("baidu", "dry-run would upload packages & create share link", {
             slug: item.slug,
             count: item.packages.length,
           });
           continue;
         }
+        workerStatus.upsertQueueItem("baidu", item.slug, "running", `${item.packages.length} 个包`);
+        workerStatus.setCurrentTask("baidu", item.slug, `准备上传 ${item.packages.length} 个安装包至百度网盘`);
         try {
           const { baiduUrl, packageHashes } = await uploadAndSharePackagesToBaidu(
             item.slug,
             item.packages,
             runner,
             isStopping,
+            (detail) => {
+              workerStatus.updateCurrentDetail(detail);
+              workerStatus.upsertQueueItem("baidu", item.slug, "running", detail);
+            },
           );
           await postRemoteIngest(config, {
             action: "baidu",
@@ -726,11 +795,14 @@ async function runRemoteWorkerSweep(
             packageHashes,
           });
           baiduSynced++;
+          workerStatus.upsertQueueItem("baidu", item.slug, "done", baiduUrl ? "已上传并分享" : "已上传（未分享）");
           workerLogger.info("baidu", `remote synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
         } catch (error) {
-          workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
-            error: error instanceof Error ? error.message : String(error),
-          });
+          const msg = error instanceof Error ? error.message : String(error);
+          workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
+          workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, { error: msg });
+        } finally {
+          workerStatus.clearCurrentTask();
         }
       }
     }

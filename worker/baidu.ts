@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -110,14 +110,30 @@ async function downloadAndVerify(url: string, expectedSha256: string, destPath: 
       hash.update(value);
       if (!out.write(value)) {
         await new Promise<void>((resolve, reject) => {
-          out.once("drain", resolve);
-          out.once("error", reject);
+          const onDrain = () => {
+            out.off("error", onErr);
+            resolve();
+          };
+          const onErr = (err: Error) => {
+            out.off("drain", onDrain);
+            reject(err);
+          };
+          out.once("drain", onDrain);
+          out.once("error", onErr);
         });
       }
     }
     await new Promise<void>((resolve, reject) => {
-      out.end(() => resolve());
-      out.once("error", reject);
+      const onFinish = () => {
+        out.off("error", onErr);
+        resolve();
+      };
+      const onErr = (err: Error) => {
+        out.off("finish", onFinish);
+        reject(err);
+      };
+      out.once("error", onErr);
+      out.end(onFinish);
     });
   } catch (error) {
     out.destroy();
@@ -133,11 +149,59 @@ async function downloadAndVerify(url: string, expectedSha256: string, destPath: 
   return actualSha256;
 }
 
+/** 异步执行 bypy 上传，使用 `-q -s 512M` 绕过百度 PCS 禁用分片接口（Error 31064），同时保持状态页和退出信号实时响应 */
+async function runBypyUploadAsync(
+  runner: BypyRunner,
+  localFile: string,
+  remotePath: string,
+  isStopping: () => boolean,
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(runner.cmd, [...runner.prefixArgs, "-q", "-s", "512M", "upload", localFile, remotePath], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
+    });
+    let output = "";
+    const append = (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+      if (output.length > 4000) output = output.slice(-4000);
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
+
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error(`bypy 上传超时 (900s): ${remotePath}`));
+    }, 900_000);
+
+    const stopPoll = setInterval(() => {
+      if (isStopping()) child.kill("SIGTERM");
+    }, 1000);
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearInterval(stopPoll);
+    };
+
+    child.once("error", (err) => {
+      cleanup();
+      reject(err);
+    });
+    child.once("close", (code) => {
+      cleanup();
+      const trimmed = output.trim();
+      if (code === 0 && !/\bError\s+\d+\b/.test(trimmed)) resolve();
+      else reject(new Error(`bypy 上传失败 (exit ${code ?? "signal"}): ${trimmed.slice(-240)}`));
+    });
+  });
+}
+
 export async function uploadAndSharePackagesToBaidu(
   slug: string,
   packages: BaiduSyncPackage[],
   runner: BypyRunner,
   isStopping: () => boolean,
+  onProgress?: (detail: string) => void,
 ): Promise<{
   baiduUrl: string;
   packageHashes: Array<{ version: string; fileName: string; sha256: string }>;
@@ -146,7 +210,8 @@ export async function uploadAndSharePackagesToBaidu(
   const packageHashes: Array<{ version: string; fileName: string; sha256: string }> = [];
 
   try {
-    for (const pkg of packages) {
+    for (let i = 0; i < packages.length; i++) {
+      const pkg = packages[i];
       if (isStopping()) break;
       if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
         throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
@@ -155,6 +220,8 @@ export async function uploadAndSharePackagesToBaidu(
         throw new Error(`拒绝不安全的安装包下载来源: ${pkg.officialUrl}`);
       }
       const localFile = path.join(tempDir, `${randomUUID()}.pkg`);
+      const stepPrefix = `(${i + 1}/${packages.length})`;
+      onProgress?.(`${stepPrefix} 下载校验 ${pkg.fileName}${pkg.sizeLabel ? ` (${pkg.sizeLabel})` : ""}`);
       workerLogger.info("baidu", `downloading ${pkg.fileName} for ${slug}`, {
         size: pkg.sizeLabel || "unknown",
       });
@@ -162,20 +229,16 @@ export async function uploadAndSharePackagesToBaidu(
       packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
 
       const remotePath = `oss-index/${slug}/${pkg.version}/${pkg.fileName}`;
+      onProgress?.(`${stepPrefix} 上传至网盘 ${pkg.fileName}`);
       workerLogger.info("baidu", `uploading ${pkg.fileName} to /apps/bypy/${remotePath}`);
-      const up = spawnSync(runner.cmd, [...runner.prefixArgs, "upload", localFile, remotePath], {
-        input: "",
-        encoding: "utf8",
-        env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
-        timeout: 600_000,
-      });
-      fs.rmSync(localFile, { force: true });
-
-      if (up.status !== 0) {
-        throw new Error(`bypy 上传失败 (exit ${up.status}): ${(up.stderr || up.stdout || "").trim().slice(0, 200)}`);
+      try {
+        await runBypyUploadAsync(runner, localFile, remotePath, isStopping);
+      } finally {
+        fs.rmSync(localFile, { force: true });
       }
     }
 
+    onProgress?.(`正在生成网盘公开分享链接 /apps/bypy/oss-index/${slug}`);
     const share = await createBaiduShareLink(`/apps/bypy/oss-index/${slug}`);
     if (!share) {
       workerLogger.warn("baidu", `uploaded ${slug}, but share link was not created (check ~/.bypy/cookie.txt or BAIDU_COOKIE)`);

@@ -168,7 +168,38 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     reviewOutDir: ".review-cache",
     reviewBuckets: [],
     forceRecheck: false,
+    statusHost: "127.0.0.1",
+    statusPort: 0,
   });
+  assert.equal(loadWorkerConfig([]).statusPort, 3810);
+
+  const { startWorkerStatusServer, workerStatus } = await import("../worker/status.ts");
+  workerStatus.configure({ mode: "remote", siteUrl: "https://software.ljhboard.cn" });
+  workerStatus.beginSweep();
+  workerStatus.setPhase("baidu");
+  workerStatus.setQueue("baidu", ["flow-launcher"]);
+  workerStatus.setCurrentTask("baidu", "flow-launcher", "上传中");
+  const statusSrv = await startWorkerStatusServer("127.0.0.1", 0);
+  try {
+    const jsonRes = await fetch(`${statusSrv.url}/api/status`);
+    assert.equal(jsonRes.status, 200);
+    const snap = await jsonRes.json();
+    assert.equal(snap.phase, "baidu");
+    assert.equal(snap.currentTask.slug, "flow-launcher");
+    assert.equal(snap.queues.baidu[0].slug, "flow-launcher");
+
+    const htmlRes = await fetch(`${statusSrv.url}/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /OpenPick ai-worker/);
+    assert.match(html, /flow-launcher/);
+
+    const fragRes = await fetch(`${statusSrv.url}/fragment`);
+    assert.equal(fragRes.status, 200);
+    assert.match(await fragRes.text(), /上传中/);
+  } finally {
+    await statusSrv.close();
+  }
 
   const {
     ensurePublicSearchQuery,
@@ -181,6 +212,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   assert.equal(ensurePublicSearchQuery("topic:cli is:public"), "topic:cli is:public");
   assert.equal(isRedistributableLicense("MIT"), true);
   assert.equal(isRedistributableLicense("GPL-3.0-only"), true);
+  assert.equal(isRedistributableLicense("BSD-3-Clause（含组件声明）"), true);
   assert.equal(isRedistributableLicense("NOASSERTION"), false);
   assert.equal(isRedistributableLicense("Proprietary"), false);
 

@@ -2,21 +2,40 @@ import { closeDb } from "../server/db.ts";
 import { loadWorkerConfig } from "./config.ts";
 import { workerLogger } from "./logger.ts";
 import { runDryRunReview } from "./review.ts";
+import { startWorkerStatusServer, workerStatus } from "./status.ts";
 import { runWorkerSweep } from "./tasks.ts";
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /**
  * `ai-worker` 主调度入口：
- * 支持 `--once` 单次运行与常驻轮询模式，内置 SIGINT/SIGTERM 优雅退出与 LLM 失败指数退避（最大 8 倍间隔）。
+ * 支持 `--once` 单次运行与常驻轮询模式，内置 SIGINT/SIGTERM 优雅退出、本地状态监控页与 LLM 失败指数退避（最大 8 倍间隔）。
  */
 async function main() {
   const config = loadWorkerConfig();
   let stopping = false;
   let consecutiveFailures = 0;
+  const shutdownController = new AbortController();
 
-  // 收到退出信号后先标记停止，等待正在进行的数据库写入与模型流式响应安全结束
+  // 收到退出信号后先标记停止并中断休眠，等待正在进行的写入或上传安全结束
   const requestShutdown = (signal: string) => {
     if (stopping) return;
     stopping = true;
+    workerStatus.setPhase("stopping");
+    shutdownController.abort();
     workerLogger.info("lifecycle", `received ${signal}, finishing current step before exit`);
   };
   process.on("SIGINT", () => requestShutdown("SIGINT"));
@@ -27,21 +46,45 @@ async function main() {
     return;
   }
 
-  workerLogger.info("lifecycle", "ai-worker started (LangChain + Cloudflare Metal LLM)", {
+  workerStatus.configure({
+    mode: config.siteUrl ? "remote" : "local",
+    siteUrl: config.siteUrl,
+    llmUrl: process.env.LLM_URL?.trim(),
+  });
+
+  let statusServer: { url: string; close: () => Promise<void> } | null = null;
+  if (config.statusPort > 0) {
+    try {
+      statusServer = await startWorkerStatusServer(config.statusHost, config.statusPort);
+      workerLogger.info("lifecycle", `status dashboard listening at ${statusServer.url}`);
+    } catch (error) {
+      workerLogger.warn("lifecycle", "failed to start local status server; continuing without dashboard", {
+        host: config.statusHost,
+        port: config.statusPort,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  workerLogger.info("lifecycle", "ai-worker started (LangChain + Local Metal LLM)", {
     once: config.once,
     discover: config.discover,
     dryRun: config.dryRun,
     intervalMs: config.intervalMs,
+    statusUrl: statusServer?.url ?? "disabled",
   });
 
   try {
     do {
       const startedAt = Date.now();
+      workerStatus.beginSweep();
       const metrics = await runWorkerSweep(config, () => stopping);
+      const durationMs = Date.now() - startedAt;
       consecutiveFailures = metrics.llmFailed > 0 ? consecutiveFailures + 1 : 0;
+      workerStatus.finishSweep({ durationMs, ...metrics }, consecutiveFailures);
 
       workerLogger.info("sweep", "completed sweep", {
-        durationMs: Date.now() - startedAt,
+        durationMs,
         discovered: metrics.discovered,
         packagesSynced: metrics.packagesSynced,
         readmesSynced: metrics.readmesSynced,
@@ -54,9 +97,14 @@ async function main() {
       // 模型接口异常时按 2^n 倍延长等待（最高 8 倍），避免压垮本地推理节点
       const backoffFactor = Math.min(8, 2 ** consecutiveFailures);
       const waitMs = config.intervalMs * backoffFactor;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      workerStatus.setSleeping(waitMs);
+      await abortableSleep(waitMs, shutdownController.signal);
     } while (!stopping);
   } finally {
+    workerStatus.setPhase("stopped");
+    if (statusServer) {
+      await statusServer.close();
+    }
     if (!config.siteUrl) {
       await closeDb();
       workerLogger.info("lifecycle", "database connection closed, worker stopped");

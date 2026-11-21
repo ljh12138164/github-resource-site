@@ -18,6 +18,8 @@ const workerConfigSchema = z.object({
   reviewOutDir: z.string().trim().min(1),
   reviewBuckets: z.array(z.string().trim().min(1)),
   forceRecheck: z.boolean(),
+  statusHost: z.string().trim().min(1),
+  statusPort: z.number().int().min(0).max(65535),
 });
 
 export type WorkerConfig = z.infer<typeof workerConfigSchema>;
@@ -60,6 +62,10 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     .map((s) => s.trim())
     .filter(Boolean);
   const forceRecheck = argv.includes("--force-recheck");
+  const statusHost = (readFlagValue(argv, "--status-host") ?? process.env.AI_WORKER_STATUS_HOST ?? "127.0.0.1").trim();
+  const explicitStatusPort = readFlagValue(argv, "--status-port") ?? process.env.AI_WORKER_STATUS_PORT;
+  const defaultStatusPort = once || reviewDryRun ? 0 : 3810;
+  const statusPort = explicitStatusPort !== undefined ? Number(explicitStatusPort) : defaultStatusPort;
 
   return workerConfigSchema.parse({
     once,
@@ -78,5 +84,7 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     reviewOutDir,
     reviewBuckets,
     forceRecheck,
+    statusHost,
+    statusPort,
   });
 }
