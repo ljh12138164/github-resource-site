@@ -1,4 +1,4 @@
-name: Verify
+name: CI and Deploy
 on:
   push:
   pull_request:
@@ -39,3 +39,47 @@ jobs:
       - run: pnpm test:production
       - name: Build release image
         run: docker build --tag "github-resource-site:sha-${GITHUB_SHA}" .
+      - name: Package release image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: docker save "github-resource-site:sha-${GITHUB_SHA}" | gzip -1 > openpick-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: openpick-image
+          path: openpick-image.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: openpick-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: openpick-image
+      - name: Deploy on Alibaba Cloud ECS
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_SSH_KEY" && test -n "$DEPLOY_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/openpick_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/openpick_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "openpick-deploy@$DEPLOY_HOST" "deploy sha-${GITHUB_SHA}" < openpick-image.tar.gz
+      - name: Verify public endpoint
+        if: vars.PUBLIC_URL != ''
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          curl -fsS --retry 5 --retry-all-errors --max-time 10 "${PUBLIC_URL%/}/api/ready"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "${PUBLIC_URL%/}/admin")" = 404

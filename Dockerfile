@@ -4,11 +4,13 @@ FROM oven/bun:1-alpine AS bun-bin
 # 构建阶段：使用 Node + pnpm 严格按 pnpm-lock.yaml 构建 SSR / Vite 产物
 FROM node:24-alpine AS builder
 WORKDIR /app
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 RUN npm install --global pnpm@12.18.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
+RUN bun build scripts/db.mjs --target=bun --outfile=/app/release/scripts/db.mjs
 
 # 运行阶段：保留 Node 供 PM2 守护进程驱动，实际 SSR Web 服务由 Bun 运行
 FROM node:24-alpine AS runtime
@@ -29,6 +31,8 @@ COPY --from=builder --chown=node:node /app/.output/public ./.output/public
 COPY --from=builder --chown=node:node /app/.output/server ./.output/server
 COPY --from=builder --chown=node:node /app/.output/nitro.json ./.output/nitro.json
 COPY --from=builder --chown=node:node /app/ecosystem.config.cjs ./ecosystem.config.cjs
+COPY --from=builder --chown=node:node /app/release/scripts/db.mjs ./scripts/db.mjs
+COPY --from=builder --chown=node:node /app/db ./db
 
 RUN mkdir -p /home/node/.pm2 && chown -R node:node /home/node/.pm2
 

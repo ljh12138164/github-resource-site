@@ -89,9 +89,9 @@ API：
 
 ## CI 与部署边界
 
-已添加 GitHub Actions：安装锁文件依赖、API 测试、类型检查与构建、生产产物测试、构建带提交 SHA 的 Linux 镜像。Docker 最终镜像只携带 `.output` 并以非 root 用户运行。
+GitHub Actions 运行 API、数据库和生产测试，并构建以提交 SHA 标记的 Linux 镜像。推送到 `main` 或手动运行 `main` 的工作流时，验证通过后会将镜像通过受限 SSH 交付到北京 ECS。Web 容器以非 root 用户运行。
 
-发布阶段沿用本机 `rss-site`、`site` 的 CI 打包镜像、受限 SSH 交付、加载与健康检查/失败回滚模式。当前尚未配置项目仓库、域名和部署身份，因此没有创建猜测目标的自动发布任务，也未更改现有服务器。
+生产目录为 `/opt/stacks/openpick`，Nginx 将 [software.ljhboard.cn](https://software.ljhboard.cn) 转发到 `127.0.0.1:18105`。发布脚本先初始化独立 PostgreSQL 数据库，再启动并验证 Web。新镜像未通过健康检查时，脚本恢复上一个已验证的 Web 镜像。GitHub `production` 环境使用 `DEPLOY_HOST`、`DEPLOY_SSH_KEY`、`DEPLOY_KNOWN_HOSTS` 和 `PUBLIC_URL`。
 
 ## 官方参考
 
