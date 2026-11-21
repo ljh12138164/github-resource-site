@@ -137,7 +137,37 @@ async function pan123WebRequest<T>(
   throw new ShareLinkError(`123云盘鉴权续期失败 (${apiPath})`);
 }
 
+async function findWebChildDir(parentFileId: number, dirName: string): Promise<number | null> {
+  for (let page = 1; page <= 20; page++) {
+    const query = new URLSearchParams({
+      driveId: "0",
+      limit: "100",
+      next: "0",
+      orderBy: "file_id",
+      orderDirection: "asc",
+      parentFileId: String(parentFileId),
+      trashed: "false",
+      inDirectSpace: "false",
+      event: "homeListFile",
+      Page: String(page),
+    });
+    const data = await pan123WebRequest<{
+      Next?: string | number;
+      InfoList?: Array<{ FileId?: number; FileName?: string; Type?: number; Trashed?: boolean }>;
+    }>(`file/list/new?${query.toString()}`, undefined, { method: "GET" });
+
+    const list = data.InfoList ?? [];
+    const hit = list.find((item) => item.Type === 1 && !item.Trashed && item.FileName === dirName);
+    if (hit?.FileId) return hit.FileId;
+    if (!list.length || String(data.Next ?? "-1") === "-1") break;
+  }
+  return null;
+}
+
 async function ensurePan123WebDir(parentFileId: number, name: string): Promise<number> {
+  const existing = await findWebChildDir(parentFileId, name);
+  if (existing !== null) return existing;
+
   const data = await pan123WebRequest<{ FileId?: number; Info?: { FileId?: number } }>("file/upload_request", {
     driveId: 0,
     duplicate: 0,
