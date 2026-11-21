@@ -1,0 +1,764 @@
+import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { ensureTagsInDictionary, getDictionaryTagNames, syncPackagesForSoftware } from "../server/catalog.ts";
+import { db, software, softwarePackages } from "../server/db.ts";
+import {
+  discoverGithubSoftwareCandidates,
+  fetchGithubReadme,
+  fetchGithubReleasePackages,
+  fetchLatestGithubReleaseTag,
+  isRedistributableLicense,
+  parseGithubRepo,
+} from "../server/github.ts";
+import { isLlmConfigured, summarizeReadmeWithLocalModel } from "../server/summarize.ts";
+import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "../shared/worker.ts";
+import {
+  hasBypyAuth,
+  resolveBypyRunner,
+  uploadAndSharePackagesToBaidu,
+  type BaiduSyncPackage,
+} from "./baidu.ts";
+import type { WorkerConfig } from "./config.ts";
+import { workerLogger } from "./logger.ts";
+
+/** 单轮巡检各流水线阶段的执行统计，用于决定下轮退避间隔 */
+export interface SweepMetrics {
+  discovered: number;
+  packagesSynced: number;
+  readmesSynced: number;
+  summarized: number;
+  baiduSynced: number;
+  llmFailed: number;
+}
+
+/**
+ * 阶段 1：自动发现 GitHub 上 Star >= 100 且包含正式发行包的高质量桌面/跨端软件。
+ * 对命中的新项目会立即通过 LangChain 提炼中文简介、软件类型标签与 AI 概要并写入数据库。
+ */
+export async function discoverGithubSoftwareStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<number> {
+  if (!config.discover || !isLlmConfigured() || config.targetSlug) return 0;
+
+  const allRows = await db()
+    .select({ slug: software.slug, repositoryUrl: software.repositoryUrl })
+    .from(software);
+  const existingSlugs = new Set(allRows.map((r) => r.slug.toLowerCase()));
+  const existingRepos = new Set(allRows.map((r) => r.repositoryUrl.toLowerCase()));
+
+  const candidates = await discoverGithubSoftwareCandidates({
+    minStars: 100,
+    existingSlugs,
+    existingRepos,
+    maxResults: config.discoverLimit,
+  });
+
+  let added = 0;
+  for (const cand of candidates) {
+    if (isStopping()) break;
+    try {
+      if (config.dryRun) {
+        workerLogger.info("discover", "dry-run matched GitHub candidate", {
+          slug: cand.slug,
+          stars: cand.stars,
+          packages: cand.packages.length,
+        });
+        continue;
+      }
+
+      const { readme } = await fetchGithubReadme(cand.repositoryUrl);
+      const existingTags = await getDictionaryTagNames();
+      const { aiSummary, oneLineSummary, tags, model } = await summarizeReadmeWithLocalModel({
+        name: cand.name,
+        summary: cand.description,
+        platform: cand.platform,
+        readme,
+        existingTags,
+      });
+
+      const finalTags = tags.length > 0 ? tags : ["系统工具"];
+      await ensureTagsInDictionary(finalTags);
+
+      // 主表优先记录 Windows x64 包的 SHA-256，若无则回退至首个带校验值的安装包
+      const primarySha =
+        cand.packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256)?.sha256 ??
+        cand.packages.find((p) => Boolean(p.sha256))?.sha256 ??
+        "";
+
+      const [inserted] = await db()
+        .insert(software)
+        .values({
+          slug: cand.slug,
+          name: cand.name,
+          summary: (oneLineSummary || cand.description).slice(0, 190),
+          description: cand.description,
+          category: finalTags[0] || "系统工具",
+          tags: finalTags,
+          repositoryUrl: cand.repositoryUrl,
+          license: cand.license,
+          platform: cand.platform,
+          version: cand.version,
+          officialUrl: cand.officialUrl,
+          sha256: primarySha,
+          readme,
+          readmeUpdatedAt: sql`now()`,
+          aiSummary,
+          aiSummaryModel: model,
+          aiSummaryUpdatedAt: sql`now()`,
+          published: true,
+        })
+        .onConflictDoNothing({ target: software.slug })
+        .returning();
+
+      if (inserted) {
+        // 新项目主表已使用最新 Tag，这里关闭重复检测以减少一次外网重定向请求
+        await syncPackagesForSoftware(inserted, { targetTag: cand.version, checkLatest: false });
+        added++;
+        workerLogger.info("discover", `auto-published ${inserted.slug}`, {
+          stars: cand.stars,
+          packages: cand.packages.length,
+          tags: finalTags,
+          model,
+        });
+      }
+    } catch (error) {
+      workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return added;
+}
+
+async function* packageTargets<T extends { id: number }>(
+  loadPage: (after: number) => Promise<T[]>,
+  isStopping: () => boolean,
+): AsyncGenerator<T> {
+  let after = 0;
+  while (!isStopping()) {
+    const items = await loadPage(after);
+    yield* items;
+    if (items.length < PACKAGE_SYNC_BATCH_SIZE) return;
+    after = items[items.length - 1]!.id;
+  }
+}
+
+/**
+ * 阶段 2：补齐缺失多平台安装包的记录，并探测已收录软件是否发布了新的 GitHub Release。
+ * 检测到新版本后会保留历史版本包记录（由 `(softwareId, version, fileName)` 唯一索引隔离）。
+ */
+export async function syncPackagesStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<number> {
+  const { targetSlug } = config;
+  const loadPage = (after: number) => db()
+    .select()
+    .from(software)
+    .where(targetSlug ? eq(software.slug, targetSlug) : gt(software.id, after))
+    .orderBy(asc(software.id))
+    .limit(targetSlug ? 1 : PACKAGE_SYNC_BATCH_SIZE);
+
+  let synced = 0;
+  for await (const item of packageTargets(loadPage, isStopping)) {
+    if (isStopping()) break;
+    const existingPkgs = await db()
+      .select({ id: softwarePackages.id })
+      .from(softwarePackages)
+      .where(eq(softwarePackages.softwareId, item.id))
+      .limit(1);
+
+    let hasNewRelease = false;
+    if (existingPkgs.length > 0) {
+      try {
+        const latestTag = await fetchLatestGithubReleaseTag(item.repositoryUrl);
+        if (latestTag && latestTag !== item.version) {
+          hasNewRelease = true;
+          workerLogger.info("packages", `new release detected for ${item.slug}`, {
+            from: item.version,
+            to: latestTag,
+          });
+        }
+      } catch {
+        // 单个仓库网络抖动时不阻断其余软件的版本检测
+      }
+    }
+
+    if (existingPkgs.length > 0 && !hasNewRelease) continue;
+    if (config.dryRun) {
+      workerLogger.info("packages", "dry-run would sync packages", { slug: item.slug });
+      continue;
+    }
+
+    try {
+      const pkgs = await syncPackagesForSoftware(item, { checkLatest: true });
+      synced++;
+      workerLogger.info("packages", `synced packages for ${item.slug}`, { count: pkgs.length });
+    } catch (error) {
+      workerLogger.warn("packages", `sync failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return synced;
+}
+
+/**
+ * 阶段 3：为缺少原版 README 的收录软件补拉文档，供后续 LangChain 总结与前台展示使用。
+ */
+export async function syncReadmesStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<number> {
+  const baseCond = eq(software.readme, "");
+  const whereClause = config.targetSlug ? and(baseCond, eq(software.slug, config.targetSlug)) : baseCond;
+  const pending = await db().select().from(software).where(whereClause).orderBy(asc(software.id)).limit(20);
+
+  let synced = 0;
+  for (const item of pending) {
+    if (isStopping()) break;
+    if (config.dryRun) {
+      workerLogger.info("readme", "dry-run would fetch README", { slug: item.slug });
+      continue;
+    }
+    try {
+      const { readme } = await fetchGithubReadme(item.repositoryUrl);
+      await db()
+        .update(software)
+        .set({ readme, readmeUpdatedAt: sql`now()`, updatedAt: sql`now()` })
+        .where(eq(software.id, item.id));
+      synced++;
+      workerLogger.info("readme", `fetched README for ${item.slug}`, { chars: readme.length });
+    } catch (error) {
+      workerLogger.warn("readme", `fetch failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return synced;
+}
+
+/**
+ * 阶段 4：通过 LangChain 串行调用 Mac 本地模型，为缺少 AI 概要、缺少类型标签或 README 已更新的项目生成总结与标签。
+ * 为保护单卡/统一内存的本地模型并发上限（--parallel 1），本阶段严格串行且遇到连续失败立即中止本轮。
+ */
+export async function summarizeWithLangChainStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<{ summarized: number; failed: number }> {
+  if (!isLlmConfigured()) {
+    workerLogger.warn("langchain", "LLM endpoint not configured; skipping summarization stage");
+    return { summarized: 0, failed: 0 };
+  }
+
+  const needsWork = or(
+    eq(software.aiSummary, ""),
+    sql`cardinality(${software.tags}) = 0`,
+    isNull(software.aiSummaryUpdatedAt),
+    lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
+  );
+  const whereClause = config.targetSlug ? and(needsWork, eq(software.slug, config.targetSlug)) : needsWork;
+
+  const pending = await db()
+    .select()
+    .from(software)
+    .where(whereClause)
+    .orderBy(asc(software.id))
+    .limit(config.summarizeLimit);
+
+  let summarized = 0;
+  let failed = 0;
+
+  for (const item of pending) {
+    if (isStopping()) break;
+    if (!item.readme.trim()) continue;
+    if (config.dryRun) {
+      workerLogger.info("langchain", "dry-run would summarize & tag", { slug: item.slug });
+      continue;
+    }
+    try {
+      const existingTags = await getDictionaryTagNames();
+      const { aiSummary, tags, model } = await summarizeReadmeWithLocalModel({
+        ...item,
+        existingTags,
+      });
+      const nextTags = tags.length > 0 ? tags : item.tags;
+      await ensureTagsInDictionary(nextTags);
+
+      const revisionGuard = item.readmeUpdatedAt
+        ? eq(software.readmeUpdatedAt, item.readmeUpdatedAt)
+        : isNull(software.readmeUpdatedAt);
+      const [updated] = await db()
+        .update(software)
+        .set({
+          aiSummary,
+          tags: nextTags,
+          aiSummaryModel: model,
+          aiSummaryUpdatedAt: sql`now()`,
+          updatedAt: sql`now()`,
+        })
+        .where(and(eq(software.id, item.id), revisionGuard))
+        .returning({ id: software.id });
+
+      if (!updated) {
+        workerLogger.warn("langchain", `skipped stale summary for ${item.slug} (README updated concurrently)`);
+        continue;
+      }
+
+      summarized++;
+      workerLogger.info("langchain", `summarized & tagged ${item.slug}`, {
+        model,
+        tags: nextTags,
+        chars: aiSummary.length,
+      });
+    } catch (error) {
+      failed++;
+      workerLogger.warn("langchain", `summarization failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      // 模型异常时立刻退出本轮循环，交由外层调度执行指数退避重试
+      break;
+    }
+  }
+
+  return { summarized, failed };
+}
+
+export async function baiduSyncStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<number> {
+  if (!config.baidu) return 0;
+  const runner = resolveBypyRunner();
+  if (!runner) {
+    workerLogger.warn("baidu", "bypy not found; skipping Baidu Netdisk upload stage");
+    return 0;
+  }
+  if (!hasBypyAuth()) {
+    workerLogger.warn("baidu", "bypy is not authorized (~/.bypy/bypy.json missing); run `pnpm baidu:auth`");
+    return 0;
+  }
+
+  const hasCurrentVersionPkg = sql`EXISTS (
+    SELECT 1 FROM ${softwarePackages}
+    WHERE ${softwarePackages.softwareId} = ${software.id}
+      AND ${softwarePackages.version} = ${software.version}
+  )`;
+  const baiduCond = and(eq(software.published, true), eq(software.baiduUrl, ""), hasCurrentVersionPkg);
+  const rawTargets = await db()
+    .select({
+      id: software.id,
+      slug: software.slug,
+      version: software.version,
+      license: software.license,
+      sha256: software.sha256,
+    })
+    .from(software)
+    .where(config.targetSlug ? and(baiduCond, eq(software.slug, config.targetSlug)) : baiduCond)
+    .orderBy(asc(software.id))
+    .limit(Math.min(50, config.baiduLimit * 4));
+
+  const targets = rawTargets.filter((item) => {
+    if (!isRedistributableLicense(item.license)) {
+      workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
+        license: item.license,
+      });
+      return false;
+    }
+    return true;
+  }).slice(0, config.baiduLimit);
+
+  if (!targets.length) return 0;
+
+  const pkgRows = await db()
+    .select()
+    .from(softwarePackages)
+    .where(inArray(softwarePackages.softwareId, targets.map((t) => t.id)))
+    .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
+
+  let synced = 0;
+  for (const item of targets) {
+    if (isStopping()) break;
+    const pkgs = pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version);
+    if (!pkgs.length) continue;
+    if (config.dryRun) {
+      workerLogger.info("baidu", "dry-run would upload packages & create share link", { slug: item.slug, count: pkgs.length });
+      continue;
+    }
+    try {
+      const { baiduUrl, packageHashes } = await uploadAndSharePackagesToBaidu(item.slug, pkgs, runner, isStopping);
+      for (const h of packageHashes) {
+        if (!h.sha256) continue;
+        await db()
+          .update(softwarePackages)
+          .set({ sha256: h.sha256, updatedAt: sql`now()` })
+          .where(
+            and(
+              eq(softwarePackages.softwareId, item.id),
+              eq(softwarePackages.version, h.version),
+              eq(softwarePackages.fileName, h.fileName),
+            ),
+          );
+      }
+      const primaryHash = packageHashes.find((p) => Boolean(p.sha256))?.sha256 ?? "";
+      await db()
+        .update(software)
+        .set({
+          ...(baiduUrl ? { baiduUrl } : {}),
+          ...(!item.sha256 && primaryHash ? { sha256: primaryHash } : {}),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(software.id, item.id));
+      synced++;
+      workerLogger.info("baidu", `synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
+    } catch (error) {
+      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return synced;
+}
+
+interface RemoteWorkerState {
+  existingSlugs: string[];
+  existingRepos: string[];
+  tagPool: string[];
+  syncPackageTargets: Array<{
+    id: number;
+    slug: string;
+    repositoryUrl: string;
+    version: string;
+    platform: string;
+    officialUrl: string;
+    sha256: string;
+    hasPackages: boolean;
+  }>;
+  missingReadmeTargets: Array<{
+    id: number;
+    slug: string;
+    repositoryUrl: string;
+  }>;
+  summarizeTargets: Array<{
+    id: number;
+    slug: string;
+    name: string;
+    summary: string;
+    platform: string;
+    readme: string;
+    readmeUpdatedAt?: string | null;
+    tags: string[];
+  }>;
+  baiduTargets?: Array<{
+    id: number;
+    slug: string;
+    version: string;
+    license?: string;
+    sha256: string;
+    packages: BaiduSyncPackage[];
+  }>;
+}
+
+async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL): Promise<T> {
+  if (!config.workerToken) throw new Error("远程模式缺少 WORKER_TOKEN");
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${config.workerToken}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`拉取远程 Worker 数据失败 (${url.pathname}): HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState> {
+  const url = new URL(`${config.siteUrl}/api/worker/state`);
+  url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
+  url.searchParams.set("baiduLimit", String(config.baiduLimit));
+  if (config.targetSlug) url.searchParams.set("slug", config.targetSlug);
+  return fetchRemoteWorkerJson<RemoteWorkerState>(config, url);
+}
+
+async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput): Promise<void> {
+  if (!config.workerToken) throw new Error("远程模式缺少 WORKER_TOKEN 或 ADMIN_TOKEN");
+  const res = await fetch(`${config.siteUrl}/api/worker/ingest`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.workerToken}`,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`回传远程写入失败 (${payload.action}:${payload.slug}): HTTP ${res.status}`);
+}
+
+async function runRemoteWorkerSweep(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<SweepMetrics> {
+  const state = await fetchRemoteState(config);
+  let discovered = 0;
+  let packagesSynced = 0;
+  let readmesSynced = 0;
+  let summarized = 0;
+  let baiduSynced = 0;
+  let llmFailed = 0;
+  const queuedBaidu = [...(state.baiduTargets ?? [])];
+
+  if (config.discover && isLlmConfigured() && !config.targetSlug) {
+    const candidates = await discoverGithubSoftwareCandidates({
+      minStars: 100,
+      existingSlugs: new Set(state.existingSlugs),
+      existingRepos: new Set(state.existingRepos),
+      maxResults: config.discoverLimit,
+    });
+    for (const cand of candidates) {
+      if (isStopping()) break;
+      if (config.dryRun) {
+        workerLogger.info("discover", "dry-run matched GitHub candidate", { slug: cand.slug, stars: cand.stars });
+        continue;
+      }
+      try {
+        const { readme } = await fetchGithubReadme(cand.repositoryUrl);
+        const { aiSummary, oneLineSummary, tags, model } = await summarizeReadmeWithLocalModel({
+          name: cand.name,
+          summary: cand.description,
+          platform: cand.platform,
+          readme,
+          existingTags: state.tagPool,
+        });
+        const finalTags = tags.length > 0 ? tags : ["系统工具"];
+        const primarySha =
+          cand.packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256)?.sha256 ??
+          cand.packages.find((p) => Boolean(p.sha256))?.sha256 ??
+          "";
+        await postRemoteIngest(config, {
+          action: "discover",
+          slug: cand.slug,
+          name: cand.name,
+          summary: (oneLineSummary || cand.description).slice(0, 190),
+          description: cand.description,
+          category: finalTags[0] || "系统工具",
+          tags: finalTags,
+          repositoryUrl: cand.repositoryUrl,
+          license: cand.license,
+          platform: cand.platform,
+          version: cand.version,
+          officialUrl: cand.officialUrl,
+          sha256: primarySha,
+          readme,
+          aiSummary,
+          aiSummaryModel: model,
+          packages: cand.packages,
+        });
+        discovered++;
+        if (cand.packages.length > 0 && !queuedBaidu.some((t) => t.slug === cand.slug)) {
+          queuedBaidu.push({
+            id: 0,
+            slug: cand.slug,
+            version: cand.version,
+            sha256: primarySha,
+            packages: cand.packages.map((p) => ({
+              version: cand.version,
+              os: p.os,
+              arch: p.arch,
+              fileName: p.fileName,
+              sizeLabel: p.sizeLabel,
+              officialUrl: p.officialUrl,
+              sha256: p.sha256,
+            })),
+          });
+        }
+        workerLogger.info("discover", `remote auto-published ${cand.slug}`, { tags: finalTags, model });
+      } catch (error) {
+        workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  const loadPackagePage = async (after: number) => {
+    if (after === 0) return state.syncPackageTargets;
+    const url = new URL(`${config.siteUrl}/api/worker/package-targets`);
+    url.searchParams.set("after", String(after));
+    const { items } = await fetchRemoteWorkerJson<{ items: RemoteWorkerState["syncPackageTargets"] }>(config, url);
+    return items;
+  };
+  for await (const item of packageTargets(loadPackagePage, isStopping)) {
+    if (isStopping()) break;
+    let targetVersion = item.version;
+    let isNewLatestRelease = false;
+    try {
+      const latestTag = await fetchLatestGithubReleaseTag(item.repositoryUrl);
+      if (latestTag && latestTag !== item.version) {
+        targetVersion = latestTag;
+        isNewLatestRelease = true;
+      }
+    } catch {
+      // Keep existing version if tag probe fails.
+    }
+    if (item.hasPackages && !isNewLatestRelease) continue;
+    if (config.dryRun) {
+      workerLogger.info("packages", "dry-run would sync packages", { slug: item.slug });
+      continue;
+    }
+    try {
+      const { tag, packages } = await fetchGithubReleasePackages(item.repositoryUrl, targetVersion, item.platform);
+      const primaryPkg =
+        packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256) ??
+        packages.find((p) => Boolean(p.sha256));
+      const parsedRepo = parseGithubRepo(item.repositoryUrl);
+      const officialUrl =
+        isNewLatestRelease && parsedRepo
+          ? `https://github.com/${parsedRepo.owner}/${parsedRepo.repo}/releases/tag/${encodeURIComponent(tag)}`
+          : item.officialUrl;
+      let readme: string | undefined;
+      if (isNewLatestRelease) {
+        try {
+          readme = (await fetchGithubReadme(item.repositoryUrl)).readme.slice(0, MAX_README_LENGTH);
+        } catch {
+          // Preserve existing README on transient failure.
+        }
+      }
+      await postRemoteIngest(config, {
+        action: "packages",
+        slug: item.slug,
+        version: tag,
+        officialUrl,
+        sha256: primaryPkg?.sha256 ?? "",
+        readme,
+        isNewLatestRelease,
+        packages,
+      });
+      packagesSynced++;
+      workerLogger.info("packages", `remote synced packages for ${item.slug}`, { count: packages.length });
+    } catch (error) {
+      workerLogger.warn("packages", `sync failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  for (const item of state.missingReadmeTargets) {
+    if (isStopping()) break;
+    if (config.dryRun) {
+      workerLogger.info("readme", "dry-run would fetch README", { slug: item.slug });
+      continue;
+    }
+    try {
+      const { readme } = await fetchGithubReadme(item.repositoryUrl);
+      await postRemoteIngest(config, { action: "readme", slug: item.slug, readme });
+      readmesSynced++;
+      workerLogger.info("readme", `remote fetched README for ${item.slug}`, { chars: readme.length });
+    } catch (error) {
+      workerLogger.warn("readme", `fetch failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (isLlmConfigured()) {
+    for (const item of state.summarizeTargets) {
+      if (isStopping()) break;
+      if (!item.readme.trim()) continue;
+      if (config.dryRun) {
+        workerLogger.info("langchain", "dry-run would summarize & tag", { slug: item.slug });
+        continue;
+      }
+      try {
+        const { aiSummary, tags, model } = await summarizeReadmeWithLocalModel({
+          ...item,
+          existingTags: state.tagPool,
+        });
+        await postRemoteIngest(config, {
+          action: "summary",
+          slug: item.slug,
+          aiSummary,
+          tags,
+          model,
+          ...(item.readmeUpdatedAt ? { readmeUpdatedAt: item.readmeUpdatedAt } : {}),
+        });
+        summarized++;
+        workerLogger.info("langchain", `remote summarized & tagged ${item.slug}`, { model, tags });
+      } catch (error) {
+        llmFailed++;
+        workerLogger.warn("langchain", `summarization failed for ${item.slug}`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        break;
+      }
+    }
+  }
+
+  if (config.baidu && queuedBaidu.length > 0) {
+    const runner = resolveBypyRunner();
+    if (!runner) {
+      workerLogger.warn("baidu", "bypy not found; skipping Baidu Netdisk upload stage");
+    } else if (!hasBypyAuth()) {
+      workerLogger.warn("baidu", "bypy is not authorized (~/.bypy/bypy.json missing); run `pnpm baidu:auth`");
+    } else {
+      for (const item of queuedBaidu.slice(0, config.baiduLimit)) {
+        if (isStopping() || !item.packages.length) continue;
+        if (item.license !== undefined && !isRedistributableLicense(item.license)) {
+          workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
+            license: item.license,
+          });
+          continue;
+        }
+        if (config.dryRun) {
+          workerLogger.info("baidu", "dry-run would upload packages & create share link", {
+            slug: item.slug,
+            count: item.packages.length,
+          });
+          continue;
+        }
+        try {
+          const { baiduUrl, packageHashes } = await uploadAndSharePackagesToBaidu(
+            item.slug,
+            item.packages,
+            runner,
+            isStopping,
+          );
+          await postRemoteIngest(config, {
+            action: "baidu",
+            slug: item.slug,
+            baiduUrl,
+            packageHashes,
+          });
+          baiduSynced++;
+          workerLogger.info("baidu", `remote synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
+        } catch (error) {
+          workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+  }
+
+  return { discovered, packagesSynced, readmesSynced, summarized, baiduSynced, llmFailed };
+}
+
+/** 按顺序编排一轮完整的 GitHub 采集、包同步、README 拉取、LangChain AI 打标总结与百度网盘上传任务 */
+export async function runWorkerSweep(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<SweepMetrics> {
+  if (config.siteUrl) {
+    return runRemoteWorkerSweep(config, isStopping);
+  }
+  const discovered = await discoverGithubSoftwareStage(config, isStopping);
+  const packagesSynced = await syncPackagesStage(config, isStopping);
+  const readmesSynced = await syncReadmesStage(config, isStopping);
+  const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
+  const baiduSynced = await baiduSyncStage(config, isStopping);
+
+  return {
+    discovered,
+    packagesSynced,
+    readmesSynced,
+    summarized,
+    baiduSynced,
+    llmFailed: failed,
+  };
+}

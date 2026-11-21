@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
@@ -15,6 +15,12 @@ import {
   softwareInput,
 } from "../shared/software.ts";
 import { parseBaiduShareText } from "./baidu.ts";
+import {
+  queryCategoryCounts,
+  queryPublishedSoftware,
+  querySoftwareDetail,
+  queryTagCounts,
+} from "./catalog-queries.ts";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
   fetchGithubReadme,
@@ -36,19 +42,16 @@ const localAdminOnly = async (c: Context, next: Next) => {
   return next();
 };
 
-const adminAuth = bearerAuth({
-  verifyToken(token) {
-    const expected = process.env.ADMIN_TOKEN;
-    if (!expected) return false;
-    const actualBytes = Buffer.from(token);
-    const expectedBytes = Buffer.from(expected);
-    return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
-  },
-});
-
-function escapeLike(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+export function verifyBearerToken(token: string, expected: string | undefined): boolean {
+  if (!expected) return false;
+  const actualBytes = Buffer.from(token);
+  const expectedBytes = Buffer.from(expected);
+  return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
 }
+
+const adminAuth = bearerAuth({
+  verifyToken: (token) => verifyBearerToken(token, process.env.ADMIN_TOKEN),
+});
 
 export async function getDictionaryTagNames(): Promise<string[]> {
   const rows = await db()
@@ -68,6 +71,48 @@ export async function ensureTagsInDictionary(tagNames: string[]) {
       .insert(tagsTable)
       .values({ name, sortOrder })
       .onConflictDoNothing({ target: tagsTable.name });
+  }
+}
+
+export async function upsertPackagesList(
+  softwareId: number,
+  version: string,
+  packages: Array<{
+    os: string;
+    arch: string;
+    format: string;
+    fileName: string;
+    sizeLabel: string;
+    officialUrl: string;
+    sha256: string;
+  }>,
+) {
+  for (const pkg of packages) {
+    await db()
+      .insert(softwarePackages)
+      .values({
+        softwareId,
+        version,
+        os: pkg.os,
+        arch: pkg.arch,
+        format: pkg.format,
+        fileName: pkg.fileName,
+        sizeLabel: pkg.sizeLabel,
+        officialUrl: pkg.officialUrl,
+        sha256: pkg.sha256,
+      })
+      .onConflictDoUpdate({
+        target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
+        set: {
+          os: pkg.os,
+          arch: pkg.arch,
+          format: pkg.format,
+          sizeLabel: pkg.sizeLabel,
+          officialUrl: pkg.officialUrl,
+          ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
+          updatedAt: sql`now()`,
+        },
+      });
   }
 }
 
@@ -92,33 +137,7 @@ export async function syncPackagesForSoftware(
   if (!targetVersion) targetVersion = item.version;
 
   const { tag, packages } = await fetchGithubReleasePackages(item.repositoryUrl, targetVersion, item.platform);
-  for (const pkg of packages) {
-    await db()
-      .insert(softwarePackages)
-      .values({
-        softwareId: item.id,
-        version: tag,
-        os: pkg.os,
-        arch: pkg.arch,
-        format: pkg.format,
-        fileName: pkg.fileName,
-        sizeLabel: pkg.sizeLabel,
-        officialUrl: pkg.officialUrl,
-        sha256: pkg.sha256,
-      })
-      .onConflictDoUpdate({
-        target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
-        set: {
-          os: pkg.os,
-          arch: pkg.arch,
-          format: pkg.format,
-          sizeLabel: pkg.sizeLabel,
-          officialUrl: pkg.officialUrl,
-          ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
-          updatedAt: sql`now()`,
-        },
-      });
-  }
+  await upsertPackagesList(item.id, tag, packages);
 
   const primaryPkg =
     packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256) ??
@@ -140,7 +159,8 @@ export async function syncPackagesForSoftware(
       .set({
         version: tag,
         officialUrl: nextOfficialUrl,
-        ...(primaryPkg?.sha256 ? { sha256: primaryPkg.sha256 } : {}),
+        sha256: primaryPkg?.sha256 ?? "",
+        baiduUrl: "",
         readme: nextReadme,
         readmeUpdatedAt: sql`now()`,
         updatedAt: sql`now()`,
@@ -166,83 +186,23 @@ export const catalog = new Hono()
     catch { return c.json({ error: "数据库暂不可用" }, 503); }
   })
   .get("/categories", async (c) => {
-    const items = await db()
-      .select({ name: software.category, count: sql<number>`count(*)::int` })
-      .from(software)
-      .where(eq(software.published, true))
-      .groupBy(software.category)
-      .orderBy(asc(software.category));
+    const items = await queryCategoryCounts();
     return c.json({ items }, 200);
   })
   .get("/tags", async (c) => {
-    const dictRows = await db()
-      .select({ name: tagsTable.name, sortOrder: tagsTable.sortOrder })
-      .from(tagsTable)
-      .orderBy(asc(tagsTable.sortOrder), asc(tagsTable.id));
-    const pubRows = await db()
-      .select({ tags: software.tags })
-      .from(software)
-      .where(eq(software.published, true));
-
-    const counts = new Map<string, number>();
-    for (const d of dictRows) counts.set(d.name, 0);
-    for (const p of PRESET_TAGS) if (!counts.has(p)) counts.set(p, 0);
-    for (const row of pubRows) {
-      for (const t of row.tags ?? []) {
-        counts.set(t, (counts.get(t) ?? 0) + 1);
-      }
-    }
-    const items = Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+    const items = await queryTagCounts();
     return c.json({ items }, 200);
   })
   .get("/software", zValidator("query", catalogQuery), async (c) => {
-    const { q = "", category = "", tag = "", platform = "", mirror = "", sort = "default" } = c.req.valid("query");
-    const conditions = [eq(software.published, true)];
-    if (q) {
-      const pattern = `%${escapeLike(q)}%`;
-      conditions.push(
-        or(
-          ilike(software.name, pattern),
-          ilike(software.summary, pattern),
-          ilike(software.category, pattern),
-          ilike(software.platform, pattern),
-          sql`array_to_string(${software.tags}, ' ') ILIKE ${pattern}`,
-        )!,
-      );
-    }
-    if (category) conditions.push(eq(software.category, category));
-    if (tag) conditions.push(sql`${software.tags} @> ARRAY[${tag}]::text[]`);
-    if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
-    if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
-
-    const orderBy =
-      sort === "clicks"
-        ? [desc(software.clickCount), asc(software.id)]
-        : sort === "updated"
-          ? [desc(software.updatedAt), asc(software.id)]
-          : [asc(software.id)];
-
-    const items = await db()
-      .select()
-      .from(software)
-      .where(and(...conditions))
-      .orderBy(...orderBy)
-      .limit(100);
+    const query = c.req.valid("query");
+    const items = await queryPublishedSoftware(query);
     return c.json({ items }, 200);
   })
   .get("/software/:slug", zValidator("param", slugParam), async (c) => {
     const { slug } = c.req.valid("param");
-    const [item] = await db()
-      .select()
-      .from(software)
-      .where(and(eq(software.slug, slug), eq(software.published, true)));
-    if (!item) return c.json({ error: "软件不存在或已下架" }, 404);
-    const packages = await db()
-      .select()
-      .from(softwarePackages)
-      .where(eq(softwarePackages.softwareId, item.id))
-      .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-    return c.json({ item, packages }, 200);
+    const detail = await querySoftwareDetail(slug);
+    if (!detail) return c.json({ error: "软件不存在或已下架" }, 404);
+    return c.json(detail, 200);
   })
   .get(
     "/software/:slug/download/:kind",

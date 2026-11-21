@@ -17,6 +17,8 @@ function randomExtractCode(): string {
 }
 
 export function loadBaiduWebCookie(): string {
+  const envCookie = process.env.BAIDU_COOKIE?.trim();
+  if (envCookie) return envCookie;
   const cookiePath = path.join(os.homedir(), ".bypy", "cookie.txt");
   if (fs.existsSync(cookiePath)) {
     return fs.readFileSync(cookiePath, "utf8").trim();

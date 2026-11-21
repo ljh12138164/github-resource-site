@@ -1,13 +1,13 @@
 import type { MouseEvent } from "react";
 import { Download } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
-import type { Software } from "../../shared/software.ts";
+import type { SoftwareListItem } from "../../shared/software.ts";
 import { ProjectAvatar } from "./ProjectAvatar.tsx";
 import { Badge } from "./ui/badge.tsx";
 import { Card, CardFooter } from "./ui/card.tsx";
 
 interface SoftwareCardProps {
-  item: Software;
+  item: SoftwareListItem;
   fromSearch?: string;
 }
 

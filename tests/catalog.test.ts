@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import { hc } from "hono/client";
 import { app } from "../server/app.ts";
 import type { AppType } from "../server/app.ts";
-import { db, software, closeDb } from "../server/db.ts";
+import { db, software, softwarePackages, closeDb } from "../server/db.ts";
+import { loadWorkerConfig } from "../worker/config.ts";
+import { runWorkerSweep, syncPackagesStage } from "../worker/tasks.ts";
 
 const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
@@ -37,7 +39,10 @@ test("PostgreSQL catalog: protected writes, publish, search, download counts and
   const results = await client.api.software.$get({ query: { q: "集成测试工具", category: "集成测试" } });
   assert.equal(results.status, 200);
   if (results.status !== 200) throw new Error("List failed");
-  assert.equal((await results.json()).items[0]?.slug, slug);
+  const listedItem = (await results.json()).items[0];
+  assert.equal(listedItem?.slug, slug);
+  assert.equal(Object.hasOwn(listedItem!, "readme"), false);
+  assert.equal(Object.hasOwn(listedItem!, "aiSummary"), false);
 
   const target = `/api/software/${slug}/download/official`;
   const redirect = await app.request(target);
@@ -91,4 +96,112 @@ test("PostgreSQL catalog: protected writes, publish, search, download counts and
 
   const mcpList = await callMcp(13, "list_software", { q: slug, publishedOnly: true });
   assert.equal(JSON.parse(mcpList.result.content[0].text).items[0]?.slug, slug);
+});
+
+test("remote worker accepts long READMEs, skips stale summaries and picks eligible mirrors", async (t) => {
+  const previousToken = process.env.WORKER_TOKEN;
+  process.env.WORKER_TOKEN = "test-worker-token";
+  const slug = `worker-test-${Date.now()}`;
+  t.after(async () => {
+    if (previousToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = previousToken;
+    await db().delete(software).where(eq(software.slug, slug));
+    await closeDb();
+  });
+
+  const post = (payload: object) => app.request("/api/worker/ingest", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-worker-token", "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const [item] = await db().insert(software).values({
+    slug, name: "Worker test", summary: "Worker test", description: "", category: "Test",
+    repositoryUrl: "https://github.com/example/tool", license: "MIT", platform: "Windows",
+    version: "v2", officialUrl: "https://github.com/example/tool/releases", published: true,
+  }).returning();
+  assert.ok(item);
+
+  const url = `/api/worker/state?slug=${slug}`;
+  const state = async () => {
+    const response = await app.request(url, { headers: { Authorization: "Bearer test-worker-token" } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const readme = "a".repeat(180_000);
+  assert.equal((await post({ action: "readme", slug, readme })).status, 200);
+  const firstState = await state();
+  const readmeUpdatedAt = firstState.summarizeTargets[0].readmeUpdatedAt;
+  assert.equal(typeof readmeUpdatedAt, "string");
+  assert.equal(firstState.baiduTargets.length, 0);
+
+  assert.equal((await post({ action: "readme", slug, readme: "new README" })).status, 200);
+  const summary = { action: "summary", slug, aiSummary: "summary", tags: [], model: "test" };
+  assert.equal((await post({ ...summary, readmeUpdatedAt })).status, 409);
+  const newState = await state();
+  assert.equal(newState.summarizeTargets[0].readme, "new README");
+  assert.equal((await post({ ...summary, readmeUpdatedAt: newState.summarizeTargets[0].readmeUpdatedAt })).status, 200);
+
+  const pkg = {
+    softwareId: item.id, os: "Windows", fileName: "test.exe",
+    officialUrl: "https://github.com/example/tool/releases/download/v2/test.exe",
+  };
+  await db().insert(softwarePackages).values({ ...pkg, version: "v1" });
+  assert.equal((await state()).baiduTargets.length, 0);
+  await db().insert(softwarePackages).values({ ...pkg, version: "v2" });
+  assert.equal((await state()).baiduTargets[0].slug, slug);
+});
+
+test("local and remote workers check releases beyond the first 50 records", async (t) => {
+  const prefix = `package-page-${Date.now()}-`;
+  const previousToken = process.env.WORKER_TOKEN;
+  process.env.WORKER_TOKEN = "test-worker-token";
+  t.after(async () => {
+    if (previousToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = previousToken;
+    await db().delete(software).where(like(software.slug, `${prefix}%`));
+    await closeDb();
+  });
+
+  const records = Array.from({ length: 51 }, (_, index) => {
+    const slug = `${prefix}${index}`;
+    const repositoryUrl = `https://github.com/example/${slug}`;
+    return {
+      slug, name: slug, repositoryUrl, summary: "", description: "", category: "Test",
+      license: "MIT", platform: "Windows", version: "v1", officialUrl: `${repositoryUrl}/releases`,
+      readme: "Test README", aiSummary: "Test summary", tags: ["Test"], aiSummaryUpdatedAt: new Date().toISOString(),
+    };
+  });
+  const inserted = await db().insert(software).values(records).returning({ id: software.id });
+  await db().insert(softwarePackages).values(inserted.map(({ id }, index) => ({
+    softwareId: id, version: "v1", os: "Windows", fileName: "tool.exe",
+    officialUrl: `${records[index]!.officialUrl}/download/v1/tool.exe`,
+  })));
+
+  const last = records[records.length - 1]!;
+  const state = await app.request(`/api/worker/state?slug=${last.slug}`, {
+    headers: { Authorization: "Bearer test-worker-token" },
+  });
+  assert.equal(state.status, 200);
+  assert.equal((await state.json()).syncPackageTargets[0]?.hasPackages, true);
+
+  const checked = new Set<string>();
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.origin === "http://worker-test.local") return app.request(request);
+    assert.equal(url.origin, "https://github.com");
+    const repo = url.pathname.split("/")[2]!;
+    checked.add(repo);
+    return Object.defineProperty(new Response(), "url", {
+      value: url.href.replace(/\/latest$/, "/tag/v1"),
+    });
+  });
+
+  const config = loadWorkerConfig(["--once", "--dry-run", "--no-baidu"]);
+  await syncPackagesStage(config, () => false);
+  assert.deepEqual(records.map(({ slug }) => slug).filter((slug) => !checked.has(slug)), []);
+
+  checked.clear();
+  await runWorkerSweep({ ...config, siteUrl: "http://worker-test.local" }, () => false);
+  assert.deepEqual(records.map(({ slug }) => slug).filter((slug) => !checked.has(slug)), []);
 });

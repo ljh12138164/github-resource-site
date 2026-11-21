@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { PRESET_TAGS, type Software } from "../../shared/software.ts";
+import { PRESET_TAGS, type SoftwareListItem } from "../../shared/software.ts";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { api } from "../lib/api.ts";
 import { responseError } from "../lib/errors.ts";
 import { applyCatalogSeo } from "../lib/seo.ts";
+import { useInitialData } from "../lib/ssr-data.ts";
 
 const SORT_OPTIONS: Array<{ value: "default" | "clicks" | "updated"; label: string }> = [
   { value: "default", label: "综合排序" },
@@ -26,16 +27,44 @@ export default function Catalog() {
   const sort: "default" | "updated" | "clicks" =
     rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
 
-  const [items, setItems] = useState<Software[]>([]);
-  const [categoryCounts, setCategoryCounts] = useState<Record<string, number> | null>(null);
-  const [tagList, setTagList] = useState<string[]>([...PRESET_TAGS]);
-  const [totalCount, setTotalCount] = useState<number>(0);
+  const initialData = useInitialData();
+  const matchedInitial =
+    initialData?.route === "catalog" &&
+    initialData.query.q === activeQuery.trim() &&
+    initialData.query.category === category &&
+    initialData.query.tag === activeTag &&
+    initialData.query.sort === sort
+      ? initialData
+      : null;
+
+  const initialCategoryState = matchedInitial
+    ? (() => {
+        const counts: Record<string, number> = {};
+        let total = 0;
+        for (const row of matchedInitial.categories) {
+          counts[row.name] = row.count;
+          total += row.count;
+        }
+        return { counts, total };
+      })()
+    : null;
+
+  const [items, setItems] = useState<SoftwareListItem[]>(() => matchedInitial?.items ?? []);
+  const [categoryCounts, setCategoryCounts] = useState<Record<string, number> | null>(
+    () => initialCategoryState?.counts ?? null,
+  );
+  const [tagList, setTagList] = useState<string[]>(() =>
+    matchedInitial?.tags.length ? matchedInitial.tags.map((row) => row.name) : [...PRESET_TAGS],
+  );
+  const [totalCount, setTotalCount] = useState<number>(() => initialCategoryState?.total ?? 0);
   const [draftQuery, setDraftQuery] = useState(activeQuery);
   const [filtersOpen, setFiltersOpen] = useState(Boolean(category));
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!matchedInitial);
   const [error, setError] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const slashFocusAtRef = useRef<number>(0);
+  const skipInitialMetaRef = useRef(Boolean(matchedInitial));
+  const skipInitialListRef = useRef(Boolean(matchedInitial));
 
   useEffect(() => {
     setDraftQuery(activeQuery);
@@ -73,6 +102,10 @@ export default function Catalog() {
   }, [draftQuery, activeQuery, applyFilter]);
 
   useEffect(() => {
+    if (skipInitialMetaRef.current) {
+      skipInitialMetaRef.current = false;
+      return;
+    }
     const controller = new AbortController();
     api.api.categories
       .$get({}, { init: { signal: controller.signal } })
@@ -140,6 +173,10 @@ export default function Catalog() {
   );
 
   useEffect(() => {
+    if (skipInitialListRef.current) {
+      skipInitialListRef.current = false;
+      return;
+    }
     const controller = new AbortController();
     void loadCatalog(activeQuery, category, activeTag, sort, controller.signal);
     return () => controller.abort();

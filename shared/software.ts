@@ -75,6 +75,11 @@ export interface SoftwarePackage {
   updatedAt: string;
 }
 
+export type SoftwareListItem = Pick<
+  Software,
+  "slug" | "name" | "summary" | "category" | "tags" | "repositoryUrl" | "version" | "license" | "clickCount"
+>;
+
 export const catalogQuery = z.object({
   q: z.string().trim().max(100).optional(),
   category: z.string().trim().max(40).optional(),

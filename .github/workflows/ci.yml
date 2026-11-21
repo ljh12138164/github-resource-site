@@ -1,0 +1,41 @@
+name: Verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: resource
+          POSTGRES_PASSWORD: ci-local-test-only
+          POSTGRES_DB: resource_site
+        ports:
+          - 55432:5432
+        options: --health-cmd "pg_isready -U resource -d resource_site" --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Initialize isolated test database
+        run: |
+          printf '%s\n' 'DATABASE_URL=postgres://resource:ci-local-test-only@127.0.0.1:55432/resource_site' 'ADMIN_TOKEN=ci-test-token-only' > .env
+          pnpm db:init
+      - run: pnpm test
+      - run: pnpm test:db
+      - run: pnpm build
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: pnpm test:production
+      - name: Build release image
+        run: docker build --tag "github-resource-site:sha-${GITHUB_SHA}" .

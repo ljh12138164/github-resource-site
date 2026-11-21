@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout } from "node:timers/promises";
@@ -12,7 +12,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const port = probe.address().port;
   await new Promise((resolve) => probe.close(resolve));
 
-  const server = spawn(process.execPath, [".output/server/index.mjs"], {
+  const server = spawn("bun", ["run", ".output/server/index.mjs"], {
     env: { ...process.env, NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -20,7 +20,16 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   let logs = "";
   server.stdout.on("data", (chunk) => { logs += chunk; });
   server.stderr.on("data", (chunk) => { logs += chunk; });
-  t.after(async () => { server.kill(); await exited; });
+  t.after(async () => {
+    if (server.exitCode === null) {
+      if (process.platform === "win32" && server.pid) {
+        spawnSync("taskkill", ["/pid", String(server.pid), "/T", "/F"], { stdio: "ignore" });
+      } else {
+        server.kill();
+      }
+    }
+    await exited;
+  });
   const origin = `http://127.0.0.1:${port}`;
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -41,8 +50,20 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal((await detail.json()).item.name, "LocalSend");
 
   const html = await (await fetch(`${origin}/`)).text();
-  assert.match(html, /<div id="root"><\/div>/);
+  assert.match(html, /<div id="root">.+<\/div>/s);
+  assert.match(html, /id="__INITIAL_DATA__"/);
+  assert.match(html, /LocalSend/);
   assert.doesNotMatch(html, /资源管理/);
+
+  const detailHtmlRes = await fetch(`${origin}/software/localsend`);
+  assert.equal(detailHtmlRes.status, 200);
+  const detailHtml = await detailHtmlRes.text();
+  assert.match(detailHtml, /<title>LocalSend /);
+  assert.match(detailHtml, /application\/ld\+json/);
+
+  const filteredHtml = await (await fetch(`${origin}/?q=Notepad4`)).text();
+  assert.match(filteredHtml, /Notepad4/);
+  assert.doesNotMatch(filteredHtml, /"slug":"localsend"/);
 
   const robotsRes = await fetch(`${origin}/robots.txt`);
   assert.equal(robotsRes.status, 200);
@@ -65,7 +86,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const asset = html.match(/src="([^\"]+\.js)"/)?.[1];
   assert.ok(asset, html);
   assert.equal((await fetch(new URL(asset, origin))).status, 200);
-  assert.equal((await fetch(`${origin}/software/example`)).status, 200);
+  assert.equal((await fetch(`${origin}/software/example`)).status, 404);
   assert.equal((await fetch(`${origin}/assets/missing.js`)).status, 404);
   assert.equal((await fetch(`${origin}/admin`)).status, 200);
   assert.equal(

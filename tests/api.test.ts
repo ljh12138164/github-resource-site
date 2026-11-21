@@ -123,7 +123,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   assert.ok(!cleaned.includes("img.shields.io"));
   assert.ok(!cleaned.includes("old item"));
 
-  const { extractTagsFromLlmResponse } = await import("../server/summarize.ts");
+  const { extractTagsFromLlmResponse, parseLlmSummaryJson, createLangChainModel } = await import("../server/summarize.ts");
   assert.deepEqual(
     extractTagsFromLlmResponse("TAGS: 文件传输, 网络工具\nLocalSend 是局域网文件传输工具。"),
     {
@@ -132,9 +132,243 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
       body: "LocalSend 是局域网文件传输工具。",
     },
   );
+  assert.deepEqual(
+    parseLlmSummaryJson(
+      '```json\n{"oneLineSummary":"局域网加密传文件工具","tags":["文件传输","文件传输","网络工具"],"aiSummary":"LocalSend 用于在局域网设备间直接传输文件。"}\n```',
+    ),
+    {
+      oneLineSummary: "局域网加密传文件工具",
+      tags: ["文件传输", "网络工具"],
+      aiSummary: "LocalSend 用于在局域网设备间直接传输文件。",
+    },
+  );
+  assert.throws(() => parseLlmSummaryJson('{"oneLineSummary":"缺少标签和正文"}'));
+  assert.throws(() => createLangChainModel("https://llm.ljhboard.cn/v1", "qwen3.5-9b", ""));
+  const llm = createLangChainModel("https://llm.ljhboard.cn/v1", "qwen3.5-9b", "test-api-key");
+  assert.equal(llm.model, "qwen3.5-9b");
+  const localLlm = createLangChainModel("http://127.0.0.1:8080/v1", "qwen3.5-9b", "");
+  assert.equal(localLlm.model, "qwen3.5-9b");
+
+  const { loadWorkerConfig } = await import("../worker/config.ts");
+  const cfg = loadWorkerConfig(["--once", "--discover", "--discover-limit=3", "--dry-run"]);
+  assert.deepEqual(cfg, {
+    once: true,
+    discover: true,
+    discoverLimit: 3,
+    summarizeLimit: 5,
+    baidu: true,
+    baiduLimit: 2,
+    intervalMs: 30_000,
+    dryRun: true,
+    targetSlug: undefined,
+    siteUrl: undefined,
+    workerToken: process.env.WORKER_TOKEN?.trim() || undefined,
+    reviewDryRun: false,
+    reviewLimit: 21,
+    reviewOutDir: ".review-cache",
+    reviewBuckets: [],
+    forceRecheck: false,
+  });
+
+  const {
+    ensurePublicSearchQuery,
+    extractReadmeInstallClues,
+    isRedistributableLicense,
+    verifyRepoIngestEligibility,
+  } = await import("../server/github.ts");
+  const { parseRepoReviewJson } = await import("../server/summarize.ts");
+  assert.equal(ensurePublicSearchQuery("topic:cli stars:>=30"), "topic:cli stars:>=30 is:public");
+  assert.equal(ensurePublicSearchQuery("topic:cli is:public"), "topic:cli is:public");
+  assert.equal(isRedistributableLicense("MIT"), true);
+  assert.equal(isRedistributableLicense("GPL-3.0-only"), true);
+  assert.equal(isRedistributableLicense("NOASSERTION"), false);
+  assert.equal(isRedistributableLicense("Proprietary"), false);
+
+  const hugeFiller = "Background detail line.\n".repeat(250);
+  const longCode = Array.from({ length: 30 }, (_, i) => `echo line-${i + 1}`).join("\n");
+  const noisyReadme = [
+    '<p align="center"><picture><img src="https://example.com/logo.png"/></picture></p>',
+    "English | 简体中文 | 日本語 | Español",
+    "- [Overview](#overview)",
+    "- [Installation](#installation)",
+    "# DemoCLI",
+    "A standalone command-line tool for inspecting JSON streams.",
+    "## Screenshots",
+    "![shot](https://example.com/shot.png)",
+    "## Background",
+    hugeFiller,
+    "## Installation",
+    "```bash",
+    "pipx install democli",
+    "brew install democli",
+    "```",
+    "```bash",
+    longCode,
+    "```",
+    "## Sponsors",
+    "Thanks to all sponsors.",
+  ].join("\n");
+
+  const structuredClean = cleanReadmeForPrompt(noisyReadme, 2_000);
+  assert.ok(structuredClean.includes("# DemoCLI"));
+  assert.ok(structuredClean.includes("pipx install democli"), "Late Installation section must survive priority budgeting");
+  assert.ok(structuredClean.includes("... (truncated)"), "Code blocks over 20 lines should be truncated");
+  assert.ok(!structuredClean.includes("example.com/logo.png"));
+  assert.ok(!structuredClean.includes("Thanks to all sponsors."));
+  assert.ok(!structuredClean.includes("English | 简体中文"));
+  assert.ok(structuredClean.length <= 2_000);
+
+  const clues = extractReadmeInstallClues("Run `pipx install foo` or `docker compose up -d` or visit https://chromewebstore.google.com/detail/xyz");
+  assert.deepEqual(clues.packageManagers, ["pipx"]);
+  assert.deepEqual(clues.containerClues, ["docker_compose"]);
+  assert.deepEqual(clues.storeClues, ["chrome_web_store"]);
+
+  const cliCheck = verifyRepoIngestEligibility({
+    licenseSpdx: "MIT",
+    homepage: "",
+    releasePackagesCount: 0,
+    rootFiles: ["pyproject.toml"],
+    hasPackageJsonBin: false,
+    hasPyprojectScripts: true,
+    installClues: clues,
+  });
+  assert.equal(cliCheck.canIndex, true);
+  assert.equal(cliCheck.canMirrorPackages, false);
+
+  const noLicenseCheck = verifyRepoIngestEligibility({
+    licenseSpdx: "NOASSERTION",
+    homepage: "https://example.com",
+    releasePackagesCount: 2,
+    rootFiles: [],
+    hasPackageJsonBin: false,
+    hasPyprojectScripts: false,
+    installClues: { packageManagers: [], containerClues: [], storeClues: [] },
+  });
+  assert.equal(noLicenseCheck.canIndex, false);
+  assert.equal(noLicenseCheck.canMirrorPackages, false);
+
+  assert.deepEqual(
+    parseRepoReviewJson(
+      '<think>checking...</think>\n```json\n{"verdict":"approve","canRunStandalone":true,"softwareType":"cli","distributionChannels":["package_manager","package_manager"],"confidence":"high","reason":"支持 pipx install 直接作为命令行工具运行。"}\n```',
+    ),
+    {
+      verdict: "approve",
+      canRunStandalone: true,
+      softwareType: "cli",
+      distributionChannels: ["package_manager"],
+      confidence: "high",
+      reason: "支持 pipx install 直接作为命令行工具运行。",
+    },
+  );
+  assert.throws(() => parseRepoReviewJson('{"verdict":"maybe","canRunStandalone":true,"softwareType":"cli","reason":"x"}'));
 });
 
-test("admin and MCP APIs return 404 for proxied or remote hosts", async () => {
+test("worker API requires WORKER_TOKEN remotely and validates ingest payload", async () => {
+  const prevWorkerToken = process.env.WORKER_TOKEN;
+  process.env.WORKER_TOKEN = "test-worker-secret-token";
+  try {
+    const unauth = await app.request("/api/worker/state", {
+      headers: { "x-forwarded-for": "203.0.113.10" },
+    });
+    assert.equal(unauth.status, 401);
+
+    const wrongToken = await app.request("/api/worker/ingest", {
+      method: "POST",
+      headers: {
+        "x-forwarded-for": "203.0.113.10",
+        Authorization: "Bearer wrong-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "readme", slug: "localsend", readme: "ok" }),
+    });
+    assert.equal(wrongToken.status, 401);
+
+    const badPayload = await app.request("/api/worker/ingest", {
+      method: "POST",
+      headers: {
+        "x-forwarded-for": "203.0.113.10",
+        Authorization: "Bearer test-worker-secret-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "unknown", slug: "localsend" }),
+    });
+    assert.equal(badPayload.status, 400);
+
+    const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("../shared/worker.ts");
+    const validBaidu = workerIngestInput.parse({
+      action: "baidu",
+      slug: "localsend",
+      baiduUrl: "https://pan.baidu.com/s/1abcDEF?pwd=9x8y",
+      packageHashes: [{ version: "1.18.2", fileName: "LocalSend.exe", sha256: "a".repeat(64) }],
+    });
+    assert.equal(validBaidu.action, "baidu");
+
+    // 180,000 字符 README 与 summary 修订时间字段必须通过校验
+    assert.equal(
+      workerIngestInput.parse({ action: "readme", slug: "localsend", readme: "a".repeat(180_000) }).action,
+      "readme",
+    );
+    assert.equal(
+      workerIngestInput.parse({
+        action: "summary",
+        slug: "localsend",
+        aiSummary: "summary",
+        tags: [],
+        model: "qwen",
+        readmeUpdatedAt: "2026-11-21T17:00:00.000Z",
+      }).action,
+      "summary",
+    );
+
+    // 拒绝路径穿越文件名与非 GitHub Release 下载源
+    assert.throws(() =>
+      workerPackageInput.parse({
+        fileName: "../evil.exe",
+        os: "Windows",
+        arch: "x64",
+        format: "EXE",
+        sizeLabel: "1MB",
+        officialUrl: "https://github.com/localsend/localsend/releases/download/v1/LocalSend.exe",
+        sha256: "",
+      }),
+    );
+    assert.throws(() =>
+      workerPackageInput.parse({
+        fileName: "LocalSend.exe",
+        os: "Windows",
+        arch: "x64",
+        format: "EXE",
+        sizeLabel: "1MB",
+        officialUrl: "http://169.254.169.254/latest/meta-data",
+        sha256: "",
+      }),
+    );
+    assert.equal(
+      isAllowedPackageDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/foo"),
+      true,
+    );
+    assert.equal(isAllowedPackageDownloadUrl("https://evil.example/LocalSend.exe"), false);
+
+    // 未配置 WORKER_TOKEN 时禁止回退接受 ADMIN_TOKEN
+    delete process.env.WORKER_TOKEN;
+    const prevAdminToken = process.env.ADMIN_TOKEN;
+    process.env.ADMIN_TOKEN = "local-only-admin-secret";
+    try {
+      const adminOnWorkerApi = await app.request("/api/worker/state", {
+        headers: { Authorization: "Bearer local-only-admin-secret" },
+      });
+      assert.equal(adminOnWorkerApi.status, 401);
+    } finally {
+      if (prevAdminToken === undefined) delete process.env.ADMIN_TOKEN;
+      else process.env.ADMIN_TOKEN = prevAdminToken;
+    }
+  } finally {
+    if (prevWorkerToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = prevWorkerToken;
+  }
+});
+
+test("admin and MCP APIs return 404 for proxied, remote host, or non-loopback peer IP", async () => {
   for (const path of ["/api/admin/software", "/api/mcp"]) {
     const proxied = await app.request(path, {
       headers: { "x-forwarded-for": "203.0.113.10" },
@@ -145,4 +379,23 @@ test("admin and MCP APIs return 404 for proxied or remote hosts", async () => {
     const remoteHost = await app.request(`https://example.com${path}`);
     assert.equal(remoteHost.status, 404, path);
   }
+
+  const { isLocalDirectRequest, isLocalSocketAddress } = await import("../server/local-only.ts");
+  assert.equal(isLocalSocketAddress(undefined), false);
+  assert.equal(isLocalSocketAddress("127.0.0.1"), true);
+  assert.equal(isLocalSocketAddress("::ffff:127.0.0.1"), true);
+  assert.equal(isLocalSocketAddress("203.0.113.10"), false);
+
+  const noPeerReq = new Request("http://localhost:3000/admin");
+  assert.equal(isLocalDirectRequest(noPeerReq, { requirePeerIp: true }), false);
+
+  const remotePeerReq = Object.assign(new Request("http://localhost:3000/api/admin/software"), {
+    ip: "203.0.113.10",
+  });
+  assert.equal(isLocalDirectRequest(remotePeerReq, { requirePeerIp: true }), false);
+
+  const loopbackPeerReq = Object.assign(new Request("http://localhost:3000/api/admin/software"), {
+    ip: "127.0.0.1",
+  });
+  assert.equal(isLocalDirectRequest(loopbackPeerReq, { requirePeerIp: true }), true);
 });

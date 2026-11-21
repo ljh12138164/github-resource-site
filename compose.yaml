@@ -2,6 +2,7 @@ name: github-resource-site
 services:
   postgres:
     image: postgres:18-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: resource
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run pnpm setup first}
@@ -16,17 +17,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
   web:
     build: .
     image: github-resource-site:local
     profiles: ["app"]
+    restart: unless-stopped
     environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
       DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Run pnpm setup first}
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
     ports:
       - "127.0.0.1:3100:3000"
     depends_on:
       postgres:
         condition: service_healthy
+
 volumes:
   postgres-data:

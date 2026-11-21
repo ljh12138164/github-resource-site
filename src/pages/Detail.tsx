@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
-import type { Software, SoftwarePackage } from "../../shared/software.ts";
+import type { SoftwareListItem, SoftwarePackage } from "../../shared/software.ts";
 import { ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
@@ -20,6 +20,7 @@ import {
 } from "../lib/device.ts";
 import { responseError } from "../lib/errors.ts";
 import { SITE_DEFAULT_TITLE, applyDetailSeo } from "../lib/seo.ts";
+import { useInitialData } from "../lib/ssr-data.ts";
 
 type DetailResponse = InferResponseType<(typeof api.api.software)[":slug"]["$get"], 200>;
 type Item = DetailResponse["item"];
@@ -32,16 +33,24 @@ export default function Detail() {
       ? location.state.fromSearch
       : "";
 
-  const [item, setItem] = useState<Item | null>(null);
-  const [packages, setPackages] = useState<SoftwarePackage[]>([]);
-  const [selectedVersion, setSelectedVersion] = useState<string>("");
+  const initialData = useInitialData();
+  const matchedDetail =
+    initialData?.route === "detail" && initialData.item.slug === slug ? initialData : null;
+  const matchedNotFound = initialData?.route === "not-found" && initialData.pathname === location.pathname;
+
+  const [item, setItem] = useState<Item | null>(() => (matchedDetail?.item as Item | undefined) ?? null);
+  const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
+  const [selectedVersion, setSelectedVersion] = useState<string>(
+    () => matchedDetail?.item.version || matchedDetail?.packages[0]?.version || "",
+  );
   const [osTab, setOsTab] = useState<string>("all");
-  const [related, setRelated] = useState<Software[]>([]);
+  const [related, setRelated] = useState<SoftwareListItem[]>(() => matchedDetail?.related ?? []);
   const [device, setDevice] = useState<DetectedDevice | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(() => (matchedNotFound ? "软件不存在或已下架" : ""));
+  const [loading, setLoading] = useState(!matchedDetail && !matchedNotFound);
   const [copiedKey, setCopiedKey] = useState<string>("");
   const copyTimer = useRef<number | undefined>(undefined);
+  const skipInitialLoadRef = useRef(Boolean(matchedDetail || matchedNotFound));
 
   useEffect(() => {
     let active = true;
@@ -54,6 +63,16 @@ export default function Detail() {
   }, []);
 
   useEffect(() => {
+    if (skipInitialLoadRef.current) {
+      skipInitialLoadRef.current = false;
+      if (matchedDetail) {
+        applyDetailSeo(matchedDetail.item, matchedDetail.packages);
+      }
+      return () => {
+        document.title = SITE_DEFAULT_TITLE;
+        window.clearTimeout(copyTimer.current);
+      };
+    }
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -77,7 +96,7 @@ export default function Detail() {
         }
         const listRes = await api.api.software.$get({ query: {} });
         if (listRes.ok && !cancelled) {
-          const all = ((await listRes.json()).items as Software[]).filter((entry) => entry.slug !== data.item.slug);
+          const all = (await listRes.json()).items.filter((entry) => entry.slug !== data.item.slug);
           const sameCat = all.filter((entry) => entry.category === data.item.category);
           const others = all.filter((entry) => entry.category !== data.item.category);
           setRelated([...sameCat, ...others].slice(0, 3));

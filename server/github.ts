@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const README_CANDIDATES = [
   "README.md",
   "readme.md",
@@ -335,10 +337,58 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
   stars: number;
   license: string;
   archived: boolean;
+  disabled?: boolean;
+  fork?: boolean;
+  topics?: string[];
+  pushedAt?: string | null;
 }> {
   const parsed = parseGithubRepo(repositoryUrl);
   if (!parsed) throw new Error("无效的 GitHub 仓库地址");
   const { owner, repo } = parsed;
+
+  // 优先读取 GitHub REST 结构化元数据（精准获取 SPDX 许可证、私有状态、fork/archived/pushed_at）
+  try {
+    const apiRes = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      {
+        headers: buildGithubApiHeaders(),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (apiRes.ok) {
+      const data = (await apiRes.json()) as {
+        private?: boolean;
+        visibility?: string;
+        description?: string | null;
+        stargazers_count?: number;
+        license?: { spdx_id?: string | null } | null;
+        archived?: boolean;
+        disabled?: boolean;
+        fork?: boolean;
+        topics?: string[];
+        pushed_at?: string | null;
+      };
+      if (data.private || (data.visibility && data.visibility !== "public")) {
+        throw new Error(`拒绝处理非公开 GitHub 仓库: ${owner}/${repo}`);
+      }
+      const spdx = (data.license?.spdx_id ?? "").trim();
+      return {
+        owner,
+        repo,
+        description: (data.description ?? "").trim() || repo,
+        stars: data.stargazers_count ?? 0,
+        license: spdx === "NOASSERTION" ? "" : spdx,
+        archived: Boolean(data.archived),
+        disabled: Boolean(data.disabled),
+        fork: Boolean(data.fork),
+        topics: Array.isArray(data.topics) ? data.topics : [],
+        pushedAt: data.pushed_at ?? null,
+      };
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("非公开")) throw error;
+    // API 限流或网络异常时回退到公开主页 HTML 解析
+  }
 
   const res = await fetch(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
     headers: { "User-Agent": "oss-index" },
@@ -359,9 +409,18 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
     .replace(/^Contribute to [^ ]+ development by creating an account on GitHub\.$/i, "")
     .trim();
 
-  const licenseMatch =
-    html.match(/\b(MIT|Apache-2\.0|GPL-3\.0|GPL-2\.0|AGPL-3\.0|BSD-3-Clause|BSD-2-Clause|MPL-2\.0|ISC|LGPL-3\.0)\b/i);
-  const license = licenseMatch ? licenseMatch[1].toUpperCase().replace("BSD-3-CLAUSE", "BSD-3-Clause").replace("BSD-2-CLAUSE", "BSD-2-Clause").replace("APACHE-2.0", "Apache-2.0") : "";
+  // 仅从 GitHub 侧边栏 License 图标邻近区域提取许可证，避免误匹配 README 正文中提到的其他项目协议
+  const lawSegment = html.match(/octicon-law[\s\S]{0,400}<\/a>/i)?.[0] ?? "";
+  const licenseMatch = lawSegment.match(
+    /\b(MIT|Apache-2\.0|GPL-3\.0|GPL-2\.0|AGPL-3\.0|BSD-3-Clause|BSD-2-Clause|MPL-2\.0|ISC|LGPL-3\.0)\b/i,
+  );
+  const license = licenseMatch
+    ? licenseMatch[1]
+        .toUpperCase()
+        .replace("BSD-3-CLAUSE", "BSD-3-Clause")
+        .replace("BSD-2-CLAUSE", "BSD-2-Clause")
+        .replace("APACHE-2.0", "Apache-2.0")
+    : "";
   const archived = /This repository has been archived by the owner/i.test(html);
 
   return {
@@ -414,9 +473,13 @@ export async function discoverGithubSoftwareCandidates(options?: {
           const verdict = evaluateGithubRepoCandidate({
             name: repo,
             description: meta.description,
+            topics: meta.topics,
             stars: meta.stars,
             archived: meta.archived,
+            disabled: meta.disabled,
+            fork: meta.fork,
             licenseSpdx: meta.license || null,
+            pushedAt: meta.pushedAt ?? null,
             packagesCount: packages.length,
             minStars,
           });
@@ -432,7 +495,7 @@ export async function discoverGithubSoftwareCandidates(options?: {
             repositoryUrl: repoUrl,
             description: meta.description,
             stars: meta.stars,
-            license: meta.license || "MIT",
+            license: meta.license,
             platform,
             version: tag,
             officialUrl: `${repoUrl}/releases/tag/${encodeURIComponent(tag)}`,
@@ -450,4 +513,473 @@ export async function discoverGithubSoftwareCandidates(options?: {
   }
 
   return results;
+}
+
+export interface GithubSearchRepo {
+  id: number;
+  fullName: string;
+  owner: string;
+  name: string;
+  htmlUrl: string;
+  description: string;
+  homepage: string;
+  stars: number;
+  language: string;
+  topics: string[];
+  licenseSpdx: string;
+  archived: boolean;
+  disabled: boolean;
+  fork: boolean;
+  isPrivate: boolean;
+  visibility: string;
+  pushedAt: string;
+  defaultBranch: string;
+  matchedBuckets: string[];
+}
+
+export interface SearchBucketDef {
+  id: string;
+  label: string;
+  query: string;
+}
+
+function buildGithubApiHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    "User-Agent": "oss-index",
+    Accept: "application/vnd.github+json",
+    ...extra,
+  };
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+/** 生成覆盖通用宽搜、低 Star、CLI、自托管、桌面/移动、浏览器扩展与易混淆对照组的默认搜索桶 */
+export function buildDefaultReviewBuckets(now = new Date()): SearchBucketDef[] {
+  const sinceDate = new Date(now.getTime() - 365 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  return [
+    {
+      id: "general_high",
+      label: "宽搜（中高 Star，不限 Topic）",
+      query: `stars:200..2500 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+    {
+      id: "general_low",
+      label: "宽搜（低 Star 区间 30~199）",
+      query: `stars:30..199 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+    {
+      id: "cli",
+      label: "CLI 专项",
+      query: `topic:cli stars:>=30 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+    {
+      id: "self_hosted",
+      label: "自托管专项",
+      query: `topic:self-hosted stars:>=30 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+    {
+      id: "desktop_mobile",
+      label: "桌面/移动端专项",
+      query: `topic:desktop-app stars:>=30 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+    {
+      id: "browser_ext",
+      label: "浏览器扩展专项",
+      query: `topic:browser-extension stars:>=20 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+    {
+      id: "confusing_controls",
+      label: "易混淆对照组（库/模板/教程/清单）",
+      query: `awesome OR tutorial OR template OR sdk in:name,description stars:50..5000 pushed:>=${sinceDate} archived:false fork:false`,
+    },
+  ];
+}
+
+interface RawGithubSearchResponse {
+  total_count?: number;
+  incomplete_results?: boolean;
+  items?: Array<{
+    id?: number;
+    full_name?: string;
+    name?: string;
+    owner?: { login?: string };
+    html_url?: string;
+    description?: string | null;
+    homepage?: string | null;
+    stargazers_count?: number;
+    language?: string | null;
+    topics?: string[];
+    license?: { spdx_id?: string | null } | null;
+    archived?: boolean;
+    disabled?: boolean;
+    fork?: boolean;
+    private?: boolean;
+    visibility?: string | null;
+    pushed_at?: string | null;
+    default_branch?: string | null;
+  }>;
+}
+
+/** 强制在搜索语句中限定 `is:public`，防止带私有权限的 GITHUB_TOKEN 误搜私有仓库 */
+export function ensurePublicSearchQuery(query: string): string {
+  const cleaned = query.trim();
+  return /\bis:public\b/i.test(cleaned) ? cleaned : `${cleaned} is:public`.trim();
+}
+
+/** 调用 GitHub Repository Search API 按 Star 降序拉取公开候选仓库，保留唯一数值 ID 用于去重 */
+export async function searchGithubRepositories(
+  query: string,
+  options?: { perPage?: number; page?: number; bucketId?: string },
+): Promise<{ totalCount: number; items: GithubSearchRepo[] }> {
+  const perPage = Math.max(1, Math.min(100, options?.perPage ?? 20));
+  const page = Math.max(1, Math.min(10, options?.page ?? 1));
+  const url = new URL("https://api.github.com/search/repositories");
+  url.searchParams.set("q", ensurePublicSearchQuery(query));
+  url.searchParams.set("sort", "stars");
+  url.searchParams.set("order", "desc");
+  url.searchParams.set("per_page", String(perPage));
+  url.searchParams.set("page", String(page));
+
+  const res = await fetch(url, {
+    headers: buildGithubApiHeaders(),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    const remaining = res.headers.get("x-ratelimit-remaining");
+    const hint =
+      res.status === 403 || res.status === 429
+        ? `（触发 GitHub Search API 限流，remaining=${remaining ?? "?"}，建议配置仅公开读权限的 GITHUB_TOKEN）`
+        : "";
+    throw new Error(`GitHub Search API 请求失败: HTTP ${res.status}${hint}`);
+  }
+
+  const data = (await res.json()) as RawGithubSearchResponse;
+  const bucketId = options?.bucketId ?? "custom";
+  const items: GithubSearchRepo[] = [];
+
+  for (const item of data.items ?? []) {
+    if (typeof item.id !== "number" || !item.full_name || !item.name || !item.owner?.login || !item.html_url) {
+      continue;
+    }
+    const visibility = (item.visibility ?? (item.private ? "private" : "public")).toLowerCase();
+    if (item.private === true || visibility !== "public") {
+      continue;
+    }
+    items.push({
+      id: item.id,
+      fullName: item.full_name,
+      owner: item.owner.login,
+      name: item.name,
+      htmlUrl: item.html_url,
+      description: (item.description ?? "").trim(),
+      homepage: (item.homepage ?? "").trim(),
+      stars: item.stargazers_count ?? 0,
+      language: (item.language ?? "").trim(),
+      topics: Array.isArray(item.topics) ? item.topics : [],
+      licenseSpdx: (item.license?.spdx_id ?? "").trim(),
+      archived: Boolean(item.archived),
+      disabled: Boolean(item.disabled),
+      fork: Boolean(item.fork),
+      isPrivate: false,
+      visibility,
+      pushedAt: item.pushed_at ?? "",
+      defaultBranch: item.default_branch || "HEAD",
+      matchedBuckets: [bucketId],
+    });
+  }
+
+  return { totalCount: data.total_count ?? items.length, items };
+}
+
+export interface ReadmeInstallClues {
+  packageManagers: string[];
+  containerClues: string[];
+  storeClues: string[];
+}
+
+/** 从 README 原文静态提取包管理器、容器镜像与商店分发线索，辅助 AI 评审与程序核验 */
+export function extractReadmeInstallClues(readme: string): ReadmeInstallClues {
+  const packageManagers: string[] = [];
+  const containerClues: string[] = [];
+  const storeClues: string[] = [];
+
+  const pmMatchers: Array<[string, RegExp]> = [
+    ["pipx", /\bpipx\s+(?:install|run)\b/i],
+    ["uv_tool", /\buv\s+(?:tool\s+install|x)\b/i],
+    ["brew", /\bbrew\s+install\b/i],
+    ["cargo", /\bcargo\s+(?:install|binstall)\b/i],
+    ["npm_global", /\b(?:npm|pnpm)\s+(?:i|install|add)\s+(?:-[a-z]*g[a-z]*|--global)\b/i],
+    ["npx", /\bnpx\s+[a-z0-9@/_-]+/i],
+    ["go_install", /\bgo\s+install\b/i],
+    ["winget", /\bwinget\s+install\b/i],
+    ["scoop", /\bscoop\s+install\b/i],
+    ["choco", /\bchoco\s+install\b/i],
+    ["apt", /\b(?:apt|apt-get)\s+install\b/i],
+    ["flatpak", /\bflatpak\s+install\b/i],
+    ["snap", /\bsnap\s+install\b/i],
+    ["nix", /\bnix\s+(?:profile\s+install|run)\b/i],
+  ];
+  for (const [name, re] of pmMatchers) {
+    if (re.test(readme)) packageManagers.push(name);
+  }
+
+  const containerMatchers: Array<[string, RegExp]> = [
+    ["docker_run", /\bdocker\s+run\b/i],
+    ["docker_compose", /\bdocker[\s-]+compose\b/i],
+    ["ghcr", /\bghcr\.io\/[a-z0-9_.-]+\/[a-z0-9_.-]+/i],
+    ["docker_hub", /\bhub\.docker\.com\/r\//i],
+  ];
+  for (const [name, re] of containerMatchers) {
+    if (re.test(readme)) containerClues.push(name);
+  }
+
+  const storeMatchers: Array<[string, RegExp]> = [
+    ["chrome_web_store", /chromewebstore\.google\.com|chrome\.google\.com\/webstore/i],
+    ["firefox_amo", /addons\.mozilla\.org/i],
+    ["app_store", /apps\.apple\.com/i],
+    ["google_play", /play\.google\.com\/store\/apps/i],
+    ["f_droid", /f-droid\.org\/(?:[a-z-]+\/)?packages\//i],
+    ["flathub", /flathub\.org\/apps\//i],
+    ["microsoft_store", /apps\.microsoft\.com/i],
+  ];
+  for (const [name, re] of storeMatchers) {
+    if (re.test(readme)) storeClues.push(name);
+  }
+
+  return { packageManagers, containerClues, storeClues };
+}
+
+export interface RepoInspectionClues {
+  readme: string;
+  readmeHash: string;
+  releaseTag: string;
+  releasePackagesCount: number;
+  releaseFormats: string[];
+  rootFiles: string[];
+  hasPackageJsonBin: boolean;
+  hasPyprojectScripts: boolean;
+  installClues: ReadmeInstallClues;
+}
+
+const NOTABLE_ROOT_FILES = new Set([
+  "dockerfile",
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+  "package.json",
+  "pyproject.toml",
+  "cargo.toml",
+  "go.mod",
+  "manifest.json",
+  "wxt.config.ts",
+  "tauri.conf.json",
+  "electron-builder.yml",
+  "electron-builder.json",
+]);
+
+async function fetchRawRepoFile(owner: string, repo: string, branch: string, fileName: string): Promise<string> {
+  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${fileName}`;
+  const res = await fetch(url, {
+    headers: { "User-Agent": "oss-index" },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) return "";
+  return (await res.text()).slice(0, 40_000);
+}
+
+/** 采集公开仓库的 README、内容哈希、Release 资产、根目录部署/入口文件及可执行脚本线索 */
+export async function inspectGithubRepoClues(repo: GithubSearchRepo): Promise<RepoInspectionClues> {
+  if (repo.isPrivate || (repo.visibility && repo.visibility !== "public")) {
+    throw new Error(`拒绝读取非公开仓库内容: ${repo.fullName}`);
+  }
+  // 使用 GITHUB_TOKEN 时在拉取 README 前再次核验仓库公开状态，防止误将私有代码外发给模型
+  if (process.env.GITHUB_TOKEN?.trim()) {
+    const metaRes = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`,
+      {
+        headers: buildGithubApiHeaders(),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!metaRes.ok) {
+      throw new Error(`无法核验仓库公开状态 (${metaRes.status}): ${repo.fullName}`);
+    }
+    const meta = (await metaRes.json()) as { private?: boolean; visibility?: string };
+    if (meta.private || (meta.visibility && meta.visibility !== "public")) {
+      throw new Error(`拒绝读取非公开仓库内容: ${repo.fullName}`);
+    }
+  }
+
+  let readme = "";
+  try {
+    readme = (await fetchGithubReadme(repo.htmlUrl)).readme;
+  } catch {
+    readme = "";
+  }
+  const readmeHash = createHash("sha256").update(readme).digest("hex").slice(0, 16);
+
+  let releaseTag = "";
+  let releasePackagesCount = 0;
+  let releaseFormats: string[] = [];
+  try {
+    const rel = await fetchGithubReleasePackages(repo.htmlUrl);
+    releaseTag = rel.tag;
+    releasePackagesCount = rel.packages.length;
+    releaseFormats = Array.from(new Set(rel.packages.map((p) => `${p.os}:${p.format}`))).slice(0, 12);
+  } catch {
+    // 许多 CLI / 自托管 / 扩展项目不发布 GitHub Release 资产，属正常情况
+  }
+
+  const rootFiles: string[] = [];
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents`,
+      {
+        headers: buildGithubApiHeaders(),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (res.ok) {
+      const entries = (await res.json()) as Array<{ name?: string; type?: string }>;
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          const name = entry.name?.trim();
+          if (name && NOTABLE_ROOT_FILES.has(name.toLowerCase())) {
+            rootFiles.push(name);
+          }
+        }
+      }
+    }
+  } catch {
+    // 根目录探测为增强线索，偶发限流时不阻断评审
+  }
+
+  const lowerRoot = new Set(rootFiles.map((f) => f.toLowerCase()));
+  let hasPackageJsonBin = false;
+  let hasPyprojectScripts = false;
+
+  if (lowerRoot.has("package.json")) {
+    try {
+      const rawPkg = await fetchRawRepoFile(repo.owner, repo.name, repo.defaultBranch, "package.json");
+      if (rawPkg) {
+        const parsed = JSON.parse(rawPkg) as { bin?: unknown };
+        hasPackageJsonBin = Boolean(
+          parsed.bin &&
+            (typeof parsed.bin === "string" ||
+              (typeof parsed.bin === "object" && Object.keys(parsed.bin as Record<string, unknown>).length > 0)),
+        );
+      }
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+
+  if (lowerRoot.has("pyproject.toml")) {
+    try {
+      const rawPy = await fetchRawRepoFile(repo.owner, repo.name, repo.defaultBranch, "pyproject.toml");
+      hasPyprojectScripts = /\[(?:project\.scripts|tool\.poetry\.scripts|project\.gui-scripts)\]/i.test(rawPy);
+    } catch {
+      // Ignore transient fetch errors
+    }
+  }
+
+  return {
+    readme,
+    readmeHash,
+    releaseTag,
+    releasePackagesCount,
+    releaseFormats,
+    rootFiles,
+    hasPackageJsonBin,
+    hasPyprojectScripts,
+    installClues: extractReadmeInstallClues(readme),
+  };
+}
+
+const REDISTRIBUTABLE_SPDX_PREFIXES = [
+  "MIT",
+  "Apache-2.0",
+  "GPL-2.0",
+  "GPL-3.0",
+  "LGPL-2.1",
+  "LGPL-3.0",
+  "AGPL-3.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "MPL-2.0",
+  "ISC",
+  "Unlicense",
+  "0BSD",
+  "Zlib",
+  "WTFPL",
+  "CC0-1.0",
+];
+
+export interface IngestVerification {
+  licenseValid: boolean;
+  redistributable: boolean;
+  verifiedChannels: string[];
+  canIndex: boolean;
+  canMirrorPackages: boolean;
+  reasons: string[];
+}
+
+/** 判断 SPDX 许可证是否位于允许站内/网盘再分发的标准开源协议白名单内 */
+export function isRedistributableLicense(licenseSpdx: string | null | undefined): boolean {
+  const spdx = (licenseSpdx ?? "").trim();
+  if (!spdx || spdx.toUpperCase() === "NOASSERTION") return false;
+  return REDISTRIBUTABLE_SPDX_PREFIXES.some(
+    (prefix) => spdx.toUpperCase() === prefix.toUpperCase() || spdx.toUpperCase().startsWith(`${prefix.toUpperCase()}-`),
+  );
+}
+
+/** 程序硬核验许可证与实际发行渠道：区分「仅索引并跳转官方渠道」与「允许站内下载/网盘再分发」 */
+export function verifyRepoIngestEligibility(input: {
+  licenseSpdx: string;
+  homepage: string;
+  releasePackagesCount: number;
+  rootFiles: string[];
+  hasPackageJsonBin: boolean;
+  hasPyprojectScripts: boolean;
+  installClues: ReadmeInstallClues;
+}): IngestVerification {
+  const spdx = input.licenseSpdx.trim();
+  const licenseValid = Boolean(spdx && spdx !== "NOASSERTION");
+  const redistributable = isRedistributableLicense(spdx);
+
+  const verifiedChannels: string[] = [];
+  if (input.releasePackagesCount > 0) verifiedChannels.push("github_release");
+  if (/^https?:\/\//i.test(input.homepage)) verifiedChannels.push("website");
+  if (
+    input.installClues.packageManagers.length > 0 ||
+    input.hasPackageJsonBin ||
+    input.hasPyprojectScripts
+  ) {
+    verifiedChannels.push("package_manager");
+  }
+  const hasDockerRoot = input.rootFiles.some((f) => /dockerfile|compose\.ya?ml/i.test(f));
+  if (input.installClues.containerClues.length > 0 || hasDockerRoot) {
+    verifiedChannels.push("docker");
+  }
+  if (input.installClues.storeClues.length > 0) {
+    verifiedChannels.push("store");
+  }
+
+  const reasons: string[] = [];
+  if (!licenseValid) reasons.push("缺少明确 SPDX 开源许可证");
+  if (verifiedChannels.length === 0) reasons.push("未核验到 Release/包管理器/容器/商店/官网发行渠道");
+  if (input.releasePackagesCount > 0 && !redistributable) {
+    reasons.push(`许可证 (${spdx || "无"}) 未在可再分发白名单内，不可做站内镜像分发`);
+  }
+
+  return {
+    licenseValid,
+    redistributable,
+    verifiedChannels,
+    canIndex: licenseValid && verifiedChannels.length > 0,
+    canMirrorPackages: redistributable && input.releasePackagesCount > 0,
+    reasons,
+  };
 }

@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { repositoryInput } from "../shared/repository.ts";
 import { catalog } from "./catalog.ts";
+import { workerApi } from "./worker-api.ts";
 
 export const app = new Hono()
   .basePath("/api")
@@ -33,6 +34,7 @@ export const app = new Hono()
       }, 200);
     },
   )
+  .route("/worker", workerApi)
   .route("/", catalog)
   .notFound((c) => c.json({ error: "接口不存在" }, 404))
   .onError((error, c) => {

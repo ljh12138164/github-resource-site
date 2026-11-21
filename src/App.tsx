@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import { SITE_BRAND_NAME, SITE_SUBTITLE } from "./lib/seo.ts";
+import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
 import Catalog from "./pages/Catalog.tsx";
 import Detail from "./pages/Detail.tsx";
 
@@ -57,7 +58,7 @@ function NotFound() {
   );
 }
 
-function AppShell() {
+export function AppShell() {
   const { pathname } = useLocation();
   const isCatalog = pathname === "/" || pathname.startsWith("/software/");
   const allowLocalAdmin = isLocalBrowserHost();
@@ -118,10 +119,12 @@ function AppShell() {
   );
 }
 
-export default function App() {
+export default function App({ initialData = null }: { initialData?: InitialPageData | null }) {
   return (
-    <BrowserRouter>
-      <AppShell />
-    </BrowserRouter>
+    <InitialDataProvider value={initialData}>
+      <BrowserRouter>
+        <AppShell />
+      </BrowserRouter>
+    </InitialDataProvider>
   );
 }
