@@ -96,7 +96,7 @@ async function main() {
       const metrics = await runWorkerSweep(config, () => stopping);
       const durationMs = Date.now() - startedAt;
       consecutiveFailures = metrics.llmFailed > 0 ? consecutiveFailures + 1 : 0;
-      workerStatus.finishSweep({ durationMs, ...metrics }, consecutiveFailures);
+      workerStatus.finishSweep({ durationMs, ...metrics }, consecutiveFailures, metrics.fatalStopReason);
 
       workerLogger.info("sweep", "completed sweep", {
         durationMs,
@@ -108,6 +108,14 @@ async function main() {
         pan123Synced: metrics.pan123Synced,
         consecutiveFailures,
       });
+
+      if (metrics.fatalStopReason) {
+        workerLogger.error("lifecycle", "网盘分享链接创建/转存失败，停止任务（退出码 78，PM2 不会自动重启）", {
+          reason: metrics.fatalStopReason,
+        });
+        process.exitCode = 78;
+        break;
+      }
 
       if (config.once || stopping) break;
       // 模型接口异常时按 2^n 倍延长等待（最高 8 倍），避免压垮本地推理节点

@@ -204,7 +204,11 @@ class WorkerStatusTracker {
     this.currentTask = null;
   }
 
-  finishSweep(metrics: NonNullable<WorkerStatusSnapshot["lastMetrics"]>, consecutiveFailures: number) {
+  finishSweep(
+    metrics: NonNullable<WorkerStatusSnapshot["lastMetrics"]>,
+    consecutiveFailures: number,
+    fatalStopReason?: string,
+  ) {
     this.lastMetrics = metrics;
     this.consecutiveFailures = consecutiveFailures;
     this.currentTask = null;
@@ -220,7 +224,7 @@ class WorkerStatusTracker {
           baiduSynced: metrics.baiduSynced,
           pan123Synced: metrics.pan123Synced,
           llmFailed: metrics.llmFailed,
-          status: metrics.llmFailed > 0 ? "failed" : "done",
+          status: fatalStopReason || metrics.llmFailed > 0 ? "failed" : "done",
         });
       } catch {
         // 忽略历史落盘异常

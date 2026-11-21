@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "../shared/worker.ts";
-import { downloadAndHashPackage, type BaiduSyncPackage } from "./baidu.ts";
+import { downloadAndHashPackage, ShareLinkError, type BaiduSyncPackage } from "./baidu.ts";
 import { workerLogger } from "./logger.ts";
 
 const OPEN_API_BASE = "https://open-api.123pan.com";
@@ -230,19 +230,26 @@ async function uploadLocalFileToPan123(
 
 /** 为指定软件目录创建「永久有效、无提取码、不扣分享流量包」的公开分享链接 */
 async function createPan123ShareLink(slug: string, dirId: number): Promise<string> {
-  const data = await pan123Request<{ shareID?: number; shareKey?: string }>("/api/v1/share/create", {
-    method: "POST",
-    body: {
-      shareName: slug,
-      shareExpire: 0, // 0 = 永久有效
-      fileIDList: String(dirId),
-      sharePwd: "", // 无提取码，直达文件列表
-    },
-  });
-  if (!data.shareKey) {
-    throw new Error(`123云盘创建分享未返回 shareKey: ${slug}`);
+  try {
+    const data = await pan123Request<{ shareID?: number; shareKey?: string }>("/api/v1/share/create", {
+      method: "POST",
+      body: {
+        shareName: slug,
+        shareExpire: 0, // 0 = 永久有效
+        fileIDList: String(dirId),
+        sharePwd: "", // 无提取码，直达文件列表
+      },
+    });
+    const shareUrl = data.shareKey ? buildPan123ShareUrl(data.shareKey) : "";
+    if (!shareUrl) {
+      throw new ShareLinkError(`123云盘创建分享未返回 shareKey: ${slug}`);
+    }
+    return shareUrl;
+  } catch (error) {
+    if (error instanceof ShareLinkError) throw error;
+    const msg = error instanceof Error ? error.message : String(error);
+    throw new ShareLinkError(`123云盘分享链接创建失败 (${slug}): ${msg}`);
   }
-  return buildPan123ShareUrl(data.shareKey);
 }
 
 /**

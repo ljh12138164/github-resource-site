@@ -234,6 +234,26 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     const finishedSweeps = stateDb.getRecentSweeps(5);
     assert.equal(finishedSweeps[0].status, "done");
     assert.equal(finishedSweeps[0].pan123Synced, 1);
+
+    const { ShareLinkError } = await import("../worker/baidu.ts");
+    const shareErr = new ShareLinkError("share failed");
+    assert.equal(shareErr.name, "ShareLinkError");
+    workerStatus.beginSweep();
+    workerStatus.finishSweep(
+      {
+        durationMs: 100,
+        discovered: 0,
+        packagesSynced: 0,
+        readmesSynced: 0,
+        summarized: 0,
+        baiduSynced: 0,
+        pan123Synced: 0,
+        llmFailed: 0,
+      },
+      0,
+      shareErr.message,
+    );
+    assert.equal(stateDb.getRecentSweeps(5)[0].status, "failed");
     // 确认 DELETE 日志模式下不会产生 -wal / -shm 伴生文件，方便单文件推送到 GitHub
     assert.equal(fs.existsSync(`${tmpDbPath}-wal`), false);
     assert.equal(fs.existsSync(`${tmpDbPath}-shm`), false);

@@ -14,6 +14,7 @@ import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } fr
 import {
   hasBypyAuth,
   resolveBypyRunner,
+  ShareLinkError,
   uploadAndSharePackagesToBaidu,
   type BaiduSyncPackage,
 } from "./baidu.ts";
@@ -31,6 +32,7 @@ export interface SweepMetrics {
   baiduSynced: number;
   pan123Synced: number;
   llmFailed: number;
+  fatalStopReason?: string;
 }
 
 /**
@@ -415,9 +417,13 @@ export async function baiduSyncStage(
       synced++;
       workerLogger.info("baidu", `synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
     } catch (error) {
-      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const msg = error instanceof Error ? error.message : String(error);
+      workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
+      if (error instanceof ShareLinkError) {
+        workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
+        throw error;
+      }
+      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, { error: msg });
     }
   }
   return synced;
@@ -531,6 +537,10 @@ export async function pan123SyncStage(
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       workerStatus.upsertQueueItem("pan123", item.slug, "failed", msg);
+      if (error instanceof ShareLinkError) {
+        workerLogger.error("pan123", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
+        throw error;
+      }
       workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, { error: msg });
     } finally {
       workerStatus.clearCurrentTask();
@@ -631,6 +641,7 @@ async function runRemoteWorkerSweep(
   let baiduSynced = 0;
   let pan123Synced = 0;
   let llmFailed = 0;
+  let fatalStopReason: string | undefined;
   const queuedBaidu = [...(state.baiduTargets ?? [])];
   const queuedPan123 = [...(state.pan123Targets ?? [])];
   workerStatus.setQueue(
@@ -940,6 +951,11 @@ async function runRemoteWorkerSweep(
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
+          if (error instanceof ShareLinkError) {
+            fatalStopReason = msg;
+            workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
+            break;
+          }
           workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, { error: msg });
         } finally {
           workerStatus.clearCurrentTask();
@@ -948,7 +964,7 @@ async function runRemoteWorkerSweep(
     }
   }
 
-  if (config.pan123 && queuedPan123.length > 0) {
+  if (!fatalStopReason && config.pan123 && queuedPan123.length > 0) {
     workerStatus.setPhase("pan123");
     if (!hasPan123Config()) {
       workerLogger.warn(
@@ -997,6 +1013,11 @@ async function runRemoteWorkerSweep(
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           workerStatus.upsertQueueItem("pan123", item.slug, "failed", msg);
+          if (error instanceof ShareLinkError) {
+            fatalStopReason = msg;
+            workerLogger.error("pan123", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
+            break;
+          }
           workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, { error: msg });
         } finally {
           workerStatus.clearCurrentTask();
@@ -1005,7 +1026,16 @@ async function runRemoteWorkerSweep(
     }
   }
 
-  return { discovered, packagesSynced, readmesSynced, summarized, baiduSynced, pan123Synced, llmFailed };
+  return {
+    discovered,
+    packagesSynced,
+    readmesSynced,
+    summarized,
+    baiduSynced,
+    pan123Synced,
+    llmFailed,
+    ...(fatalStopReason ? { fatalStopReason } : {}),
+  };
 }
 
 /** 按顺序编排一轮完整的 GitHub 采集、包同步、README 拉取、LangChain AI 打标总结、百度网盘与 123云盘上传任务 */
@@ -1020,8 +1050,19 @@ export async function runWorkerSweep(
   const packagesSynced = await syncPackagesStage(config, isStopping);
   const readmesSynced = await syncReadmesStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
-  const baiduSynced = await baiduSyncStage(config, isStopping);
-  const pan123Synced = await pan123SyncStage(config, isStopping);
+  let baiduSynced = 0;
+  let pan123Synced = 0;
+  let fatalStopReason: string | undefined;
+  try {
+    baiduSynced = await baiduSyncStage(config, isStopping);
+    pan123Synced = await pan123SyncStage(config, isStopping);
+  } catch (error) {
+    if (error instanceof ShareLinkError) {
+      fatalStopReason = error.message;
+    } else {
+      throw error;
+    }
+  }
 
   return {
     discovered,
@@ -1031,5 +1072,6 @@ export async function runWorkerSweep(
     baiduSynced,
     pan123Synced,
     llmFailed: failed,
+    ...(fatalStopReason ? { fatalStopReason } : {}),
   };
 }

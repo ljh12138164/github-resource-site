@@ -10,6 +10,14 @@ import { workerLogger } from "./logger.ts";
 const MAX_REDIRECT_HOPS = 5;
 const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB safety cap
 
+/** 网盘分享链接创建失败（如 Cookie/Token 过期或接口拒绝）时抛出，触发 Worker 立即停止任务 */
+export class ShareLinkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ShareLinkError";
+  }
+}
+
 export interface BypyRunner {
   cmd: string;
   prefixArgs: string[];
@@ -249,13 +257,21 @@ export async function uploadAndSharePackagesToBaidu(
     }
 
     onProgress?.(`正在生成网盘公开分享链接 /apps/bypy/oss-index/${slug}`);
-    const share = await createBaiduShareLink(`/apps/bypy/oss-index/${slug}`);
-    if (!share) {
-      workerLogger.warn("baidu", `uploaded ${slug}, but share link was not created (check ~/.bypy/cookie.txt or BAIDU_COOKIE)`);
+    let share: { shareUrl: string; pwd: string } | null;
+    try {
+      share = await createBaiduShareLink(`/apps/bypy/oss-index/${slug}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new ShareLinkError(`百度网盘分享链接创建失败 (${slug}): ${msg}`);
+    }
+    if (!share?.shareUrl) {
+      throw new ShareLinkError(
+        `百度网盘分享链接创建失败 (${slug})，请检查 ~/.bypy/cookie.txt 或 BAIDU_COOKIE 是否已过期`,
+      );
     }
 
     return {
-      baiduUrl: share?.shareUrl ?? "",
+      baiduUrl: share.shareUrl,
       packageHashes,
     };
   } finally {
