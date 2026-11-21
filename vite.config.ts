@@ -31,6 +31,8 @@ function aiWorkerBuildPlugin(): Plugin {
   const nodeExternals = new Set([
     ...builtinModules,
     ...builtinModules.map((m) => `node:${m}`),
+    "node:sqlite",
+    "bun:sqlite",
   ]);
 
   return {

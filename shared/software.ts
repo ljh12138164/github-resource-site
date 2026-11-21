@@ -28,6 +28,25 @@ export const baiduShareUrlSchema = z.union([
   httpsUrl.refine((value) => new URL(value).hostname === "pan.baidu.com", "请输入百度网盘地址"),
 ]);
 
+export const PAN123_SHARE_HOSTS = new Set([
+  "www.123pan.com",
+  "123pan.com",
+  "www.123pan.cn",
+  "123pan.cn",
+  "www.123684.com",
+  "www.123865.com",
+  "www.123912.com",
+  "www.123912.cn",
+]);
+
+export const pan123ShareUrlSchema = z.union([
+  z.literal(""),
+  httpsUrl.refine(
+    (value) => PAN123_SHARE_HOSTS.has(new URL(value).hostname.toLowerCase()),
+    "请输入 123云盘官方分享地址",
+  ),
+]);
+
 export const tagItemSchema = z.string().trim().min(1).max(24);
 
 export const softwareInput = z.strictObject({
@@ -43,6 +62,7 @@ export const softwareInput = z.strictObject({
   version: z.string().trim().min(1).max(80),
   officialUrl: httpsUrl,
   baiduUrl: baiduShareUrlSchema.default(""),
+  pan123Url: pan123ShareUrlSchema.default(""),
   sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
   readme: z.string().max(200000).default(""),
   aiSummary: z.string().max(20000).default(""),
@@ -70,6 +90,7 @@ export interface SoftwarePackage {
   sizeLabel: string;
   officialUrl: string;
   baiduUrl: string;
+  pan123Url: string;
   sha256: string;
   clickCount: number;
   updatedAt: string;
@@ -85,12 +106,12 @@ export const catalogQuery = z.object({
   category: z.string().trim().max(40).optional(),
   tag: z.string().trim().max(24).optional(),
   platform: z.string().trim().max(40).optional(),
-  mirror: z.enum(["baidu", ""]).optional(),
+  mirror: z.enum(["baidu", "pan123", ""]).optional(),
   sort: z.enum(["default", "updated", "clicks"]).optional(),
 });
 
 export const slugParam = z.object({ slug: slugSchema });
-export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu"]) });
+export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu", "pan123"]) });
 export const downloadQuery = z.object({
   packageId: z
     .string()

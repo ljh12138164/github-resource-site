@@ -158,6 +158,8 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     summarizeLimit: 5,
     baidu: true,
     baiduLimit: 2,
+    pan123: true,
+    pan123Limit: 2,
     intervalMs: 30_000,
     dryRun: true,
     targetSlug: undefined,
@@ -170,35 +172,75 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     forceRecheck: false,
     statusHost: "127.0.0.1",
     statusPort: 0,
+    stateDbPath: "data/worker-state.sqlite",
   });
   assert.equal(loadWorkerConfig([]).statusPort, 3810);
+  assert.equal(loadWorkerConfig(["--no-pan123", "--no-state-db"]).pan123, false);
+  assert.equal(loadWorkerConfig(["--no-pan123", "--no-state-db"]).stateDbPath, "");
 
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { WorkerStateDb } = await import("../worker/state-db.ts");
   const { startWorkerStatusServer, workerStatus } = await import("../worker/status.ts");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-state-test-"));
+  const tmpDbPath = path.join(tmpDir, "worker-state.sqlite");
+  const stateDb = await WorkerStateDb.open(tmpDbPath);
+  workerStatus.attachStateDb(stateDb);
   workerStatus.configure({ mode: "remote", siteUrl: "https://software.ljhboard.cn" });
   workerStatus.beginSweep();
-  workerStatus.setPhase("baidu");
-  workerStatus.setQueue("baidu", ["flow-launcher"]);
-  workerStatus.setCurrentTask("baidu", "flow-launcher", "上传中");
+  workerStatus.setPhase("pan123");
+  workerStatus.setQueue("pan123", ["flow-launcher"]);
+  workerStatus.upsertQueueItem("pan123", "flow-launcher", "running", "上传分片 1/2");
+  workerStatus.upsertQueueItem("pan123", "flow-launcher", "done", "已上传并分享");
+  workerStatus.setCurrentTask("pan123", "flow-launcher", "上传中");
   const statusSrv = await startWorkerStatusServer("127.0.0.1", 0);
   try {
     const jsonRes = await fetch(`${statusSrv.url}/api/status`);
     assert.equal(jsonRes.status, 200);
     const snap = await jsonRes.json();
-    assert.equal(snap.phase, "baidu");
+    assert.equal(snap.phase, "pan123");
     assert.equal(snap.currentTask.slug, "flow-launcher");
-    assert.equal(snap.queues.baidu[0].slug, "flow-launcher");
+    assert.equal(snap.queues.pan123[0].slug, "flow-launcher");
+    assert.equal(snap.history.recentSweeps.length, 1);
+    assert.equal(snap.history.recentTasks.length, 1);
+    assert.equal(snap.history.recentTasks[0].stage, "pan123");
+    assert.equal(snap.history.recentTasks[0].status, "done");
 
     const htmlRes = await fetch(`${statusSrv.url}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     assert.match(html, /OpenPick ai-worker/);
     assert.match(html, /flow-launcher/);
+    assert.match(html, /SQLite 任务执行记录/);
 
     const fragRes = await fetch(`${statusSrv.url}/fragment`);
     assert.equal(fragRes.status, 200);
     assert.match(await fragRes.text(), /上传中/);
+
+    workerStatus.finishSweep(
+      {
+        durationMs: 1234,
+        discovered: 1,
+        packagesSynced: 2,
+        readmesSynced: 1,
+        summarized: 1,
+        baiduSynced: 0,
+        pan123Synced: 1,
+        llmFailed: 0,
+      },
+      0,
+    );
+    const finishedSweeps = stateDb.getRecentSweeps(5);
+    assert.equal(finishedSweeps[0].status, "done");
+    assert.equal(finishedSweeps[0].pan123Synced, 1);
+    // 确认 DELETE 日志模式下不会产生 -wal / -shm 伴生文件，方便单文件推送到 GitHub
+    assert.equal(fs.existsSync(`${tmpDbPath}-wal`), false);
+    assert.equal(fs.existsSync(`${tmpDbPath}-shm`), false);
   } finally {
+    workerStatus.closeStateDb();
     await statusSrv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
   const {
@@ -327,6 +369,8 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     assert.equal(badPayload.status, 400);
 
     const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("../shared/worker.ts");
+    const { pan123ShareUrlSchema } = await import("../shared/software.ts");
+    const { buildPan123ShareUrl } = await import("../worker/pan123.ts");
     const validBaidu = workerIngestInput.parse({
       action: "baidu",
       slug: "localsend",
@@ -334,6 +378,16 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
       packageHashes: [{ version: "1.18.2", fileName: "LocalSend.exe", sha256: "a".repeat(64) }],
     });
     assert.equal(validBaidu.action, "baidu");
+
+    const validPan123 = workerIngestInput.parse({
+      action: "pan123",
+      slug: "localsend",
+      pan123Url: buildPan123ShareUrl("abc1-XYZ9"),
+      packageHashes: [{ version: "1.18.2", fileName: "LocalSend.exe", sha256: "b".repeat(64) }],
+    });
+    assert.equal(validPan123.action, "pan123");
+    assert.equal(pan123ShareUrlSchema.parse("https://www.123865.com/s/abc1-XYZ9"), "https://www.123865.com/s/abc1-XYZ9");
+    assert.throws(() => pan123ShareUrlSchema.parse("https://evil.example/s/abc1"));
 
     // 180,000 字符 README 与 summary 修订时间字段必须通过校验
     assert.equal(

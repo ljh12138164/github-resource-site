@@ -2,6 +2,7 @@ import { closeDb } from "../server/db.ts";
 import { loadWorkerConfig } from "./config.ts";
 import { workerLogger } from "./logger.ts";
 import { runDryRunReview } from "./review.ts";
+import { WorkerStateDb } from "./state-db.ts";
 import { startWorkerStatusServer, workerStatus } from "./status.ts";
 import { runWorkerSweep } from "./tasks.ts";
 
@@ -52,6 +53,19 @@ async function main() {
     llmUrl: process.env.LLM_URL?.trim(),
   });
 
+  if (config.stateDbPath) {
+    try {
+      const stateDb = await WorkerStateDb.open(config.stateDbPath);
+      workerStatus.attachStateDb(stateDb);
+      workerLogger.info("lifecycle", `worker state SQLite ready at ${stateDb.filePath}`);
+    } catch (error) {
+      workerLogger.warn("lifecycle", "failed to open worker SQLite state DB; continuing in memory only", {
+        stateDbPath: config.stateDbPath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   let statusServer: { url: string; close: () => Promise<void> } | null = null;
   if (config.statusPort > 0) {
     try {
@@ -72,6 +86,7 @@ async function main() {
     dryRun: config.dryRun,
     intervalMs: config.intervalMs,
     statusUrl: statusServer?.url ?? "disabled",
+    stateDb: config.stateDbPath || "disabled",
   });
 
   try {
@@ -90,6 +105,7 @@ async function main() {
         readmesSynced: metrics.readmesSynced,
         summarized: metrics.summarized,
         baiduSynced: metrics.baiduSynced,
+        pan123Synced: metrics.pan123Synced,
         consecutiveFailures,
       });
 
@@ -102,6 +118,7 @@ async function main() {
     } while (!stopping);
   } finally {
     workerStatus.setPhase("stopped");
+    workerStatus.closeStateDb();
     if (statusServer) {
       await statusServer.close();
     }

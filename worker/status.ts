@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setLogSink, type LogEntry } from "./logger.ts";
+import type { SweepHistoryRecord, TaskHistoryRecord, WorkerStateDb } from "./state-db.ts";
 import { renderWorkerStatusFragment, renderWorkerStatusPage } from "./status-ui.ts";
 
-export type QueueName = "discover" | "packages" | "readmes" | "summarize" | "baidu";
+export type QueueName = "discover" | "packages" | "readmes" | "summarize" | "baidu" | "pan123";
 export type QueueItemStatus = "pending" | "running" | "done" | "skipped" | "failed";
 export type WorkerPhase =
   | "starting"
@@ -12,6 +13,7 @@ export type WorkerPhase =
   | "readme"
   | "summarize"
   | "baidu"
+  | "pan123"
   | "sleeping"
   | "stopping"
   | "stopped";
@@ -50,15 +52,21 @@ export interface WorkerStatusSnapshot {
     readmesSynced: number;
     summarized: number;
     baiduSynced: number;
+    pan123Synced: number;
     llmFailed: number;
   } | null;
+  history: {
+    dbPath: string;
+    recentSweeps: SweepHistoryRecord[];
+    recentTasks: TaskHistoryRecord[];
+  };
   recentLogs: LogEntry[];
 }
 
 const MAX_LOGS = 120;
 
 function emptyQueues(): Record<QueueName, QueueItem[]> {
-  return { discover: [], packages: [], readmes: [], summarize: [], baidu: [] };
+  return { discover: [], packages: [], readmes: [], summarize: [], baidu: [], pan123: [] };
 }
 
 class WorkerStatusTracker {
@@ -76,6 +84,9 @@ class WorkerStatusTracker {
   private queues: Record<QueueName, QueueItem[]> = emptyQueues();
   private lastMetrics: WorkerStatusSnapshot["lastMetrics"] = null;
   private recentLogs: LogEntry[] = [];
+  private stateDb: WorkerStateDb | null = null;
+  private currentSweepId = 0;
+  private taskStartMs = new Map<string, { ms: number; iso: string }>();
 
   constructor() {
     setLogSink((entry) => {
@@ -94,11 +105,42 @@ class WorkerStatusTracker {
     this.llmUrl = opts.llmUrl ?? "";
   }
 
+  attachStateDb(db: WorkerStateDb | null) {
+    this.stateDb = db;
+  }
+
+  closeStateDb() {
+    if (!this.stateDb) return;
+    try {
+      if (this.currentSweepId > 0) {
+        this.stateDb.markSweepStopped(this.currentSweepId, new Date().toISOString());
+        this.currentSweepId = 0;
+      }
+      this.stateDb.close();
+    } catch {
+      // 忽略退出时的 SQLite 关闭异常
+    } finally {
+      this.stateDb = null;
+    }
+  }
+
   beginSweep() {
     this.sweepCount++;
     this.nextSweepAt = null;
     this.queues = emptyQueues();
     this.currentTask = null;
+    this.taskStartMs.clear();
+    if (this.stateDb) {
+      try {
+        this.currentSweepId = this.stateDb.startSweep({
+          startedAt: new Date().toISOString(),
+          mode: this.mode,
+          siteUrl: this.siteUrl,
+        });
+      } catch {
+        this.currentSweepId = 0;
+      }
+    }
   }
 
   setPhase(phase: WorkerPhase) {
@@ -114,7 +156,8 @@ class WorkerStatusTracker {
   }
 
   upsertQueueItem(name: QueueName, slug: string, status: QueueItemStatus, detail?: string) {
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
     const list = this.queues[name];
     const existing = list.find((item) => item.slug === slug);
     if (existing) {
@@ -123,6 +166,28 @@ class WorkerStatusTracker {
       existing.updatedAt = now;
     } else {
       list.push({ slug, status, detail, updatedAt: now });
+    }
+
+    const key = `${name}:${slug}`;
+    if (status === "running" && !this.taskStartMs.has(key)) {
+      this.taskStartMs.set(key, { ms: nowMs, iso: now });
+    }
+    if (this.stateDb && status !== "pending") {
+      const started = this.taskStartMs.get(key) ?? { ms: nowMs, iso: now };
+      try {
+        this.stateDb.upsertTask({
+          sweepId: this.currentSweepId,
+          stage: name,
+          slug,
+          status,
+          detail: detail ?? existing?.detail ?? "",
+          startedAt: started.iso,
+          updatedAt: now,
+          durationMs: Math.max(0, nowMs - started.ms),
+        });
+      } catch {
+        // SQLite 写入异常不应中断主任务流水线
+      }
     }
   }
 
@@ -143,6 +208,26 @@ class WorkerStatusTracker {
     this.lastMetrics = metrics;
     this.consecutiveFailures = consecutiveFailures;
     this.currentTask = null;
+    if (this.stateDb && this.currentSweepId > 0) {
+      try {
+        this.stateDb.finishSweep(this.currentSweepId, {
+          finishedAt: new Date().toISOString(),
+          durationMs: metrics.durationMs,
+          discovered: metrics.discovered,
+          packagesSynced: metrics.packagesSynced,
+          readmesSynced: metrics.readmesSynced,
+          summarized: metrics.summarized,
+          baiduSynced: metrics.baiduSynced,
+          pan123Synced: metrics.pan123Synced,
+          llmFailed: metrics.llmFailed,
+          status: metrics.llmFailed > 0 ? "failed" : "done",
+        });
+      } catch {
+        // 忽略历史落盘异常
+      } finally {
+        this.currentSweepId = 0;
+      }
+    }
   }
 
   setSleeping(waitMs: number) {
@@ -153,6 +238,16 @@ class WorkerStatusTracker {
 
   snapshot(): WorkerStatusSnapshot {
     const now = Date.now();
+    let recentSweeps: SweepHistoryRecord[] = [];
+    let recentTasks: TaskHistoryRecord[] = [];
+    if (this.stateDb) {
+      try {
+        recentSweeps = this.stateDb.getRecentSweeps(12);
+        recentTasks = this.stateDb.getRecentTasks(30);
+      } catch {
+        // 忽略读取异常
+      }
+    }
     return {
       pid: process.pid,
       mode: this.mode,
@@ -173,8 +268,14 @@ class WorkerStatusTracker {
         readmes: [...this.queues.readmes],
         summarize: [...this.queues.summarize],
         baidu: [...this.queues.baidu],
+        pan123: [...this.queues.pan123],
       },
       lastMetrics: this.lastMetrics,
+      history: {
+        dbPath: this.stateDb?.filePath ?? "",
+        recentSweeps,
+        recentTasks,
+      },
       recentLogs: [...this.recentLogs],
     };
   }

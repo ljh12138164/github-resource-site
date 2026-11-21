@@ -288,7 +288,20 @@ export default function Detail() {
                                           <ArrowUpRight size={14} />
                                         </a>
                                       </Button>
-                                      {pkg.baiduUrl || item.baiduUrl ? (
+                                      {(pkg.pan123Url || item.pan123Url) && (
+                                        <Button asChild variant="verified" size="sm">
+                                          <a
+                                            href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123?packageId=${pkg.id}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            onClick={recordLocalClick}
+                                          >
+                                            <span>123云盘下载</span>
+                                            <ArrowUpRight size={14} />
+                                          </a>
+                                        </Button>
+                                      )}
+                                      {(pkg.baiduUrl || item.baiduUrl) && (
                                         <Button asChild variant="verified" size="sm">
                                           <a
                                             href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}
@@ -300,7 +313,8 @@ export default function Detail() {
                                             <ArrowUpRight size={14} />
                                           </a>
                                         </Button>
-                                      ) : (
+                                      )}
+                                      {!pkg.pan123Url && !item.pan123Url && !pkg.baiduUrl && !item.baiduUrl && (
                                         <Badge className="py-1.5 px-3">暂无网盘镜像</Badge>
                                       )}
                                     </div>
@@ -333,6 +347,20 @@ export default function Detail() {
                           <ArrowUpRight size={15} />
                         </a>
                       </Button>
+
+                      {item.pan123Url && (
+                        <Button asChild variant="verified" size="sm">
+                          <a
+                            href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={recordLocalClick}
+                          >
+                            <span>123云盘备用总链</span>
+                            <ArrowUpRight size={15} />
+                          </a>
+                        </Button>
+                      )}
 
                       {item.baiduUrl && (
                         <Button asChild variant="verified" size="sm">
@@ -452,6 +480,18 @@ export default function Detail() {
                                         直链下载
                                       </a>
                                     </Button>
+                                    {(pkg.pan123Url || item.pan123Url) && (
+                                      <Button asChild variant="verified" size="xs">
+                                        <a
+                                          href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123?packageId=${pkg.id}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={recordLocalClick}
+                                        >
+                                          123云盘
+                                        </a>
+                                      </Button>
+                                    )}
                                     {(pkg.baiduUrl || item.baiduUrl) && (
                                       <Button asChild variant="verified" size="xs">
                                         <a

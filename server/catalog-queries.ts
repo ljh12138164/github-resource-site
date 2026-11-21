@@ -76,6 +76,7 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
   if (tag) conditions.push(sql`${software.tags} @> ARRAY[${tag}]::text[]`);
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
   if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
+  if (mirror === "pan123") conditions.push(sql`${software.pan123Url} <> ''`);
 
   const orderBy =
     sort === "clicks"

@@ -25,6 +25,7 @@ const fields = [
   { name: "repositoryUrl", label: "GitHub 仓库地址", value: "", type: "url", wide: true, placeholder: "https://github.com/owner/repo" },
   { name: "officialUrl", label: "官方发布页或下载地址", value: "", type: "url", wide: true, placeholder: "https://github.com/owner/repo/releases" },
   { name: "baiduUrl", label: "百度网盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://pan.baidu.com/s/..." },
+  { name: "pan123Url", label: "123云盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://www.123pan.com/s/..." },
   { name: "sha256", label: "主包 SHA-256 校验值（可留空）", value: "", type: "text", wide: true, placeholder: "64 位十六进制哈希" },
 ] as const;
 

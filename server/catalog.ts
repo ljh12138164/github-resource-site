@@ -161,6 +161,7 @@ export async function syncPackagesForSoftware(
         officialUrl: nextOfficialUrl,
         sha256: primaryPkg?.sha256 ?? "",
         baiduUrl: "",
+        pan123Url: "",
         readme: nextReadme,
         readmeUpdatedAt: sql`now()`,
         updatedAt: sql`now()`,
@@ -217,7 +218,8 @@ export const catalog = new Hono()
         .where(and(eq(software.slug, slug), eq(software.published, true)));
       if (!item) return c.json({ error: "该下载入口暂不可用" }, 404);
 
-      let target = kind === "official" ? item.officialUrl : item.baiduUrl;
+      let target =
+        kind === "official" ? item.officialUrl : kind === "pan123" ? item.pan123Url : item.baiduUrl;
       let pkgIdNum: number | null = null;
 
       if (packageId) {
@@ -227,7 +229,12 @@ export const catalog = new Hono()
           .from(softwarePackages)
           .where(and(eq(softwarePackages.id, pkgIdNum), eq(softwarePackages.softwareId, item.id)));
         if (!pkg) return c.json({ error: "指定的安装包不存在" }, 404);
-        target = kind === "official" ? pkg.officialUrl : pkg.baiduUrl || item.baiduUrl;
+        target =
+          kind === "official"
+            ? pkg.officialUrl
+            : kind === "pan123"
+              ? pkg.pan123Url || item.pan123Url
+              : pkg.baiduUrl || item.baiduUrl;
       }
 
       if (!target) return c.json({ error: "该下载入口暂不可用" }, 404);

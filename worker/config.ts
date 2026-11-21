@@ -8,6 +8,8 @@ const workerConfigSchema = z.object({
   summarizeLimit: z.number().int().min(1).max(20),
   baidu: z.boolean(),
   baiduLimit: z.number().int().min(1).max(10),
+  pan123: z.boolean(),
+  pan123Limit: z.number().int().min(1).max(10),
   intervalMs: z.number().int().min(5_000).max(3_600_000),
   dryRun: z.boolean(),
   targetSlug: z.string().trim().optional(),
@@ -20,6 +22,7 @@ const workerConfigSchema = z.object({
   forceRecheck: z.boolean(),
   statusHost: z.string().trim().min(1),
   statusPort: z.number().int().min(0).max(65535),
+  stateDbPath: z.string().trim(),
 });
 
 export type WorkerConfig = z.infer<typeof workerConfigSchema>;
@@ -42,11 +45,13 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
   const noDiscoverFlag = argv.includes("--no-discover");
   const discover = noDiscoverFlag ? false : discoverFlag || !once;
   const baidu = !argv.includes("--no-baidu");
+  const pan123 = !argv.includes("--no-pan123");
   const dryRun = argv.includes("--dry-run");
 
   const discoverLimit = Number(readFlagValue(argv, "--discover-limit") ?? process.env.AI_DISCOVER_LIMIT ?? 2);
   const summarizeLimit = Number(readFlagValue(argv, "--summarize-limit") ?? process.env.AI_SUMMARIZE_LIMIT ?? 5);
   const baiduLimit = Number(readFlagValue(argv, "--baidu-limit") ?? process.env.AI_BAIDU_LIMIT ?? 2);
+  const pan123Limit = Number(readFlagValue(argv, "--pan123-limit") ?? process.env.AI_PAN123_LIMIT ?? 2);
   const intervalMs = Number(readFlagValue(argv, "--interval") ?? process.env.AI_WORKER_INTERVAL_MS ?? 30_000);
   const targetSlug = readFlagValue(argv, "--slug");
   const rawSiteUrl = (readFlagValue(argv, "--site-url") ?? process.env.SITE_URL)?.trim().replace(/\/+$/, "");
@@ -66,6 +71,9 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
   const explicitStatusPort = readFlagValue(argv, "--status-port") ?? process.env.AI_WORKER_STATUS_PORT;
   const defaultStatusPort = once || reviewDryRun ? 0 : 3810;
   const statusPort = explicitStatusPort !== undefined ? Number(explicitStatusPort) : defaultStatusPort;
+  const stateDbPath = argv.includes("--no-state-db")
+    ? ""
+    : (readFlagValue(argv, "--state-db") ?? process.env.AI_WORKER_STATE_DB ?? "data/worker-state.sqlite").trim();
 
   return workerConfigSchema.parse({
     once,
@@ -74,6 +82,8 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     summarizeLimit,
     baidu,
     baiduLimit,
+    pan123,
+    pan123Limit,
     intervalMs,
     dryRun,
     targetSlug,
@@ -86,5 +96,6 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     forceRecheck,
     statusHost,
     statusPort,
+    stateDbPath,
   });
 }

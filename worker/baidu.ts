@@ -81,7 +81,11 @@ async function fetchAllowedReleaseResponse(initialUrl: string): Promise<Response
   throw new Error(`安装包下载重定向次数超过上限 (${MAX_REDIRECT_HOPS}): ${initialUrl}`);
 }
 
-async function downloadAndVerify(url: string, expectedSha256: string, destPath: string): Promise<string> {
+export async function downloadAndHashPackage(
+  url: string,
+  expectedSha256: string,
+  destPath: string,
+): Promise<{ sha256: string; md5: string; size: number }> {
   const res = await fetchAllowedReleaseResponse(url);
   if (!res.ok) {
     throw new Error(`下载失败 (${res.status}): ${url}`);
@@ -94,7 +98,8 @@ async function downloadAndVerify(url: string, expectedSha256: string, destPath: 
     throw new Error(`下载响应无正文流: ${url}`);
   }
 
-  const hash = createHash("sha256");
+  const sha256Hash = createHash("sha256");
+  const md5Hash = createHash("md5");
   const out = fs.createWriteStream(destPath);
   const reader = res.body.getReader();
   let totalBytes = 0;
@@ -107,7 +112,8 @@ async function downloadAndVerify(url: string, expectedSha256: string, destPath: 
       if (totalBytes > MAX_PACKAGE_BYTES) {
         throw new Error(`安装包体积超过安全上限 (${MAX_PACKAGE_BYTES} bytes): ${url}`);
       }
-      hash.update(value);
+      sha256Hash.update(value);
+      md5Hash.update(value);
       if (!out.write(value)) {
         await new Promise<void>((resolve, reject) => {
           const onDrain = () => {
@@ -141,12 +147,16 @@ async function downloadAndVerify(url: string, expectedSha256: string, destPath: 
     throw error;
   }
 
-  const actualSha256 = hash.digest("hex").toLowerCase();
+  const actualSha256 = sha256Hash.digest("hex").toLowerCase();
   if (expectedSha256 && actualSha256 !== expectedSha256.toLowerCase()) {
     fs.rmSync(destPath, { force: true });
     throw new Error(`SHA-256 校验不一致: 期望 ${expectedSha256}，实际 ${actualSha256}`);
   }
-  return actualSha256;
+  return {
+    sha256: actualSha256,
+    md5: md5Hash.digest("hex").toLowerCase(),
+    size: totalBytes,
+  };
 }
 
 /** 异步执行 bypy 上传，使用 `-q -s 512M` 绕过百度 PCS 禁用分片接口（Error 31064），同时保持状态页和退出信号实时响应 */
@@ -225,7 +235,7 @@ export async function uploadAndSharePackagesToBaidu(
       workerLogger.info("baidu", `downloading ${pkg.fileName} for ${slug}`, {
         size: pkg.sizeLabel || "unknown",
       });
-      const sha256 = await downloadAndVerify(pkg.officialUrl, pkg.sha256, localFile);
+      const { sha256 } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localFile);
       packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
 
       const remotePath = `oss-index/${slug}/${pkg.version}/${pkg.fileName}`;

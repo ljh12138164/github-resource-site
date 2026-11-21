@@ -22,6 +22,7 @@ const stateQuery = z.object({
   slug: z.string().trim().max(80).optional(),
   summarizeLimit: z.coerce.number().int().min(1).max(20).optional(),
   baiduLimit: z.coerce.number().int().min(1).max(10).optional(),
+  pan123Limit: z.coerce.number().int().min(1).max(10).optional(),
 });
 
 const packageTargetsQuery = z.object({
@@ -56,7 +57,7 @@ export const workerApi = new Hono()
     return c.json({ items: await queryPackageTargets(after) }, 200);
   })
   .get("/state", zValidator("query", stateQuery), async (c) => {
-    const { slug, summarizeLimit = 5, baiduLimit = 2 } = c.req.valid("query");
+    const { slug, summarizeLimit = 5, baiduLimit = 2, pan123Limit = 2 } = c.req.valid("query");
 
     const [allRows, tagPool, syncPackageTargets] = await Promise.all([
       db().select({ slug: software.slug, repositoryUrl: software.repositoryUrl }).from(software),
@@ -99,52 +100,57 @@ export const workerApi = new Hono()
       WHERE ${softwarePackages.softwareId} = ${software.id}
         AND ${softwarePackages.version} = ${software.version}
     )`;
-    const baiduCond = and(eq(software.published, true), eq(software.baiduUrl, ""), hasCurrentVersionPkg);
-    const rawBaiduCandidates = await db()
-      .select({
-        id: software.id,
-        slug: software.slug,
-        version: software.version,
-        license: software.license,
-        sha256: software.sha256,
-      })
-      .from(software)
-      .where(slug ? and(baiduCond, eq(software.slug, slug)) : baiduCond)
-      .orderBy(asc(software.id))
-      .limit(Math.min(50, baiduLimit * 4));
 
-    const baiduCandidates = rawBaiduCandidates
-      .filter((item) => isRedistributableLicense(item.license))
-      .slice(0, baiduLimit);
+    const queryMirrorTargets = async (urlCol: typeof software.baiduUrl | typeof software.pan123Url, limit: number) => {
+      const cond = and(eq(software.published, true), eq(urlCol, ""), hasCurrentVersionPkg);
+      const raw = await db()
+        .select({
+          id: software.id,
+          slug: software.slug,
+          version: software.version,
+          license: software.license,
+          sha256: software.sha256,
+        })
+        .from(software)
+        .where(slug ? and(cond, eq(software.slug, slug)) : cond)
+        .orderBy(asc(software.id))
+        .limit(Math.min(50, limit * 4));
 
-    const baiduIds = baiduCandidates.map((item) => item.id);
-    const baiduPkgs = baiduIds.length
-      ? await db()
-          .select({
-            softwareId: softwarePackages.softwareId,
-            version: softwarePackages.version,
-            os: softwarePackages.os,
-            arch: softwarePackages.arch,
-            fileName: softwarePackages.fileName,
-            sizeLabel: softwarePackages.sizeLabel,
-            officialUrl: softwarePackages.officialUrl,
-            sha256: softwarePackages.sha256,
-          })
-          .from(softwarePackages)
-          .where(inArray(softwarePackages.softwareId, baiduIds))
-          .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName))
-      : [];
+      const eligible = raw.filter((item) => isRedistributableLicense(item.license)).slice(0, limit);
+      const ids = eligible.map((item) => item.id);
+      const pkgs = ids.length
+        ? await db()
+            .select({
+              softwareId: softwarePackages.softwareId,
+              version: softwarePackages.version,
+              os: softwarePackages.os,
+              arch: softwarePackages.arch,
+              fileName: softwarePackages.fileName,
+              sizeLabel: softwarePackages.sizeLabel,
+              officialUrl: softwarePackages.officialUrl,
+              sha256: softwarePackages.sha256,
+            })
+            .from(softwarePackages)
+            .where(inArray(softwarePackages.softwareId, ids))
+            .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName))
+        : [];
 
-    const baiduTargets = baiduCandidates
-      .map((item) => ({
-        id: item.id,
-        slug: item.slug,
-        version: item.version,
-        license: item.license,
-        sha256: item.sha256,
-        packages: baiduPkgs.filter((p) => p.softwareId === item.id && p.version === item.version),
-      }))
-      .filter((item) => item.packages.length > 0);
+      return eligible
+        .map((item) => ({
+          id: item.id,
+          slug: item.slug,
+          version: item.version,
+          license: item.license,
+          sha256: item.sha256,
+          packages: pkgs.filter((p) => p.softwareId === item.id && p.version === item.version),
+        }))
+        .filter((item) => item.packages.length > 0);
+    };
+
+    const [baiduTargets, pan123Targets] = await Promise.all([
+      queryMirrorTargets(software.baiduUrl, baiduLimit),
+      queryMirrorTargets(software.pan123Url, pan123Limit),
+    ]);
 
     return c.json(
       {
@@ -155,6 +161,7 @@ export const workerApi = new Hono()
         missingReadmeTargets,
         summarizeTargets,
         baiduTargets,
+        pan123Targets,
       },
       200,
     );
@@ -215,6 +222,7 @@ export const workerApi = new Hono()
               officialUrl: payload.officialUrl,
               sha256: payload.sha256,
               baiduUrl: "",
+              pan123Url: "",
               ...(payload.readme !== undefined ? { readme: payload.readme, readmeUpdatedAt: sql`now()` } : {}),
               updatedAt: sql`now()`,
             })
@@ -266,7 +274,7 @@ export const workerApi = new Hono()
         return c.json({ ok: true }, 200);
       }
 
-      // action === "baidu"
+      // action === "baidu" | "pan123"
       for (const pkg of payload.packageHashes) {
         if (!pkg.sha256) continue;
         await db()
@@ -285,7 +293,8 @@ export const workerApi = new Hono()
       await db()
         .update(software)
         .set({
-          ...(payload.baiduUrl ? { baiduUrl: payload.baiduUrl } : {}),
+          ...(payload.action === "baidu" && payload.baiduUrl ? { baiduUrl: payload.baiduUrl } : {}),
+          ...(payload.action === "pan123" && payload.pan123Url ? { pan123Url: payload.pan123Url } : {}),
           ...(!existing.sha256 && primaryHash ? { sha256: primaryHash } : {}),
           updatedAt: sql`now()`,
         })

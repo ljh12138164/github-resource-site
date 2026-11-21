@@ -7,6 +7,7 @@ import {
   Clock,
   CloudUpload,
   Compass,
+  Database,
   FileText,
   Loader2,
   Package,
@@ -23,6 +24,7 @@ const PHASE_META: Record<WorkerPhase, { label: string; tone: string }> = {
   readme: { label: "拉取 README", tone: "run" },
   summarize: { label: "AI 总结打标", tone: "run" },
   baidu: { label: "百度网盘上传", tone: "run" },
+  pan123: { label: "123云盘上传", tone: "run" },
   sleeping: { label: "休眠待命", tone: "ok" },
   stopping: { label: "正在优雅退出", tone: "warn" },
   stopped: { label: "已停止", tone: "mut" },
@@ -34,6 +36,7 @@ const QUEUE_META: Array<{ key: QueueName; title: string; icon: typeof Package }>
   { key: "readmes", title: "README 补拉", icon: FileText },
   { key: "summarize", title: "AI 总结打标", icon: Sparkles },
   { key: "baidu", title: "百度网盘上传", icon: CloudUpload },
+  { key: "pan123", title: "123云盘上传", icon: CloudUpload },
 ];
 
 const STATUS_LABEL: Record<QueueItemStatus, string> = {
@@ -169,7 +172,7 @@ function WorkerDashboardBody({ snapshot }: { snapshot: WorkerStatusSnapshot }) {
           ? h(
               "span",
               { className: "count" },
-              `上轮统计：发现 ${m.discovered} · 包 ${m.packagesSynced} · README ${m.readmesSynced} · AI ${m.summarized} · 网盘 ${m.baiduSynced}（${Math.round(m.durationMs / 1000)}s）`,
+              `上轮统计：发现 ${m.discovered} · 包 ${m.packagesSynced} · README ${m.readmesSynced} · AI ${m.summarized} · 百度 ${m.baiduSynced} · 123盘 ${m.pan123Synced}（${Math.round(m.durationMs / 1000)}s）`,
             )
           : null,
       ),
@@ -197,6 +200,58 @@ function WorkerDashboardBody({ snapshot }: { snapshot: WorkerStatusSnapshot }) {
         h(QueueCard, { key: q.key, title: q.title, icon: q.icon, items: snapshot.queues[q.key] }),
       ),
     ),
+    snapshot.history.dbPath
+      ? h(
+          "section",
+          { className: "card" },
+          h(
+            "div",
+            { className: "card-head" },
+            h("span", { className: "card-title" }, h(Database, { size: 14 }), "SQLite 任务执行记录"),
+            h("span", { className: "count", title: snapshot.history.dbPath }, snapshot.history.dbPath),
+          ),
+          snapshot.history.recentTasks.length === 0
+            ? h("div", { className: "empty" }, "暂无已持久化的历史任务记录")
+            : h(
+                "div",
+                { className: "hist-wrap" },
+                h(
+                  "table",
+                  { className: "hist-table" },
+                  h(
+                    "thead",
+                    null,
+                    h(
+                      "tr",
+                      null,
+                      h("th", null, "轮次"),
+                      h("th", null, "阶段"),
+                      h("th", null, "软件"),
+                      h("th", null, "状态"),
+                      h("th", null, "耗时"),
+                      h("th", null, "详情"),
+                    ),
+                  ),
+                  h(
+                    "tbody",
+                    null,
+                    ...snapshot.history.recentTasks.slice(0, 20).map((row) =>
+                      h(
+                        "tr",
+                        { key: row.id },
+                        h("td", null, `#${row.sweepId}`),
+                        h("td", null, row.stage),
+                        h("td", { className: "hist-slug" }, row.slug),
+                        h("td", { className: `st ${row.status}` }, STATUS_LABEL[row.status as QueueItemStatus] ?? row.status),
+                        h("td", null, `${(row.durationMs / 1000).toFixed(1)}s`),
+                        h("td", { className: "hist-detail", title: row.detail }, row.detail || "-"),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        )
+      : null,
     h(
       "section",
       { className: "card" },
@@ -277,6 +332,12 @@ button:hover { border-color:var(--run); }
 .st.skipped { color:var(--mut); opacity:.7; }
 .st.failed { color:var(--err); }
 .empty { color:var(--mut); font-size:12px; padding:4px 0; }
+.hist-wrap { max-height:240px; overflow:auto; }
+.hist-table { width:100%; border-collapse:collapse; font-size:12px; }
+.hist-table th,.hist-table td { text-align:left; padding:5px 8px; border-bottom:1px solid #1d2532; }
+.hist-table th { color:var(--mut); font-weight:600; position:sticky; top:0; background:var(--card); }
+.hist-slug { font-weight:600; color:var(--fg); }
+.hist-detail { color:var(--mut); max-width:360px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .logs { background:#080b10; border:1px solid #1d2532; border-radius:7px; padding:10px; max-height:340px; overflow:auto; font-size:12px; }
 .log { white-space:pre-wrap; word-break:break-all; padding:3px 0; border-bottom:1px solid #121822; }
 .log.warn { color:var(--warn); }
