@@ -13,6 +13,7 @@ import { isLlmConfigured, summarizeReadmeWithLocalModel } from "../server/summar
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "../shared/worker.ts";
 import {
   hasBypyAuth,
+  maybeKeepAliveBaiduSession,
   resolveBypyRunner,
   ShareLinkError,
   uploadAndSharePackagesToBaidu,
@@ -342,6 +343,9 @@ export async function baiduSyncStage(
   if (!hasBypyAuth()) {
     workerLogger.warn("baidu", "bypy is not authorized (~/.bypy/bypy.json missing); run `pnpm baidu:auth`");
     return 0;
+  }
+  if (!config.dryRun) {
+    await maybeKeepAliveBaiduSession();
   }
 
   const hasCurrentVersionPkg = sql`EXISTS (
@@ -901,7 +905,18 @@ async function runRemoteWorkerSweep(
     }
   }
 
-  if (config.baidu && queuedBaidu.length > 0) {
+  if (config.baidu && !config.dryRun) {
+    try {
+      await maybeKeepAliveBaiduSession();
+    } catch (error) {
+      if (error instanceof ShareLinkError) {
+        fatalStopReason = error.message;
+        workerLogger.error("baidu", "百度网盘 Cookie 保活失败，立即停止任务", { error: error.message });
+      }
+    }
+  }
+
+  if (!fatalStopReason && config.baidu && queuedBaidu.length > 0) {
     workerStatus.setPhase("baidu");
     const runner = resolveBypyRunner();
     if (!runner) {

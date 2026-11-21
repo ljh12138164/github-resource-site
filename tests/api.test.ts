@@ -236,6 +236,21 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     assert.equal(finishedSweeps[0].pan123Synced, 1);
 
     const { ShareLinkError } = await import("../worker/baidu.ts");
+    const { mergeBaiduSetCookies } = await import("../server/baidu.ts");
+    const mergedCookie = mergeBaiduSetCookies(
+      "BDUSS=abc; STOKEN=old_stoken; PANPSC=old_panpsc",
+      [
+        "PANPSC=new_panpsc; Path=/; HttpOnly",
+        "STOKEN=new_stoken; Domain=.pan.baidu.com; Path=/",
+        "EXPIRED=deleted; Max-Age=0; Path=/",
+      ],
+      false,
+    );
+    assert.deepEqual(mergedCookie.updatedKeys, ["PANPSC", "STOKEN"]);
+    assert.match(mergedCookie.cookie, /PANPSC=new_panpsc/);
+    assert.match(mergedCookie.cookie, /STOKEN=new_stoken/);
+    assert.doesNotMatch(mergedCookie.cookie, /EXPIRED/);
+
     const shareErr = new ShareLinkError("share failed");
     assert.equal(shareErr.name, "ShareLinkError");
     workerStatus.beginSweep();

@@ -3,12 +3,33 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createBaiduShareLink } from "../server/baidu.ts";
+import { createBaiduShareLink, keepAliveBaiduCookie, loadBaiduWebCookie } from "../server/baidu.ts";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "../shared/worker.ts";
 import { workerLogger } from "./logger.ts";
 
 const MAX_REDIRECT_HOPS = 5;
 const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB safety cap
+const BAIDU_KEEPALIVE_INTERVAL_MS = 3 * 3600_000; // 每 3 小时轻量心跳一次，刷新 PANPSC/STOKEN
+let lastBaiduKeepAliveMs = 0;
+
+/** 定期对 `~/.bypy/cookie.txt` 执行轻量保活（刷新滚动 Set-Cookie），若发现登录态彻底失效则抛出 ShareLinkError 停止任务 */
+export async function maybeKeepAliveBaiduSession(force = false): Promise<void> {
+  if (!loadBaiduWebCookie()) return;
+  const now = Date.now();
+  if (!force && lastBaiduKeepAliveMs > 0 && now - lastBaiduKeepAliveMs < BAIDU_KEEPALIVE_INTERVAL_MS) {
+    return;
+  }
+  const res = await keepAliveBaiduCookie();
+  lastBaiduKeepAliveMs = now;
+  if (!res.valid) {
+    throw new ShareLinkError(
+      `百度网盘 Cookie 保活校验失败 (errno=${res.errno})，登录态已失效，请更新 ~/.bypy/cookie.txt`,
+    );
+  }
+  if (res.updatedKeys.length > 0) {
+    workerLogger.info("baidu", "refreshed Baidu web session cookies", { updatedKeys: res.updatedKeys });
+  }
+}
 
 /** 网盘分享链接创建失败（如 Cookie/Token 过期或接口拒绝）时抛出，触发 Worker 立即停止任务 */
 export class ShareLinkError extends Error {
@@ -224,6 +245,10 @@ export async function uploadAndSharePackagesToBaidu(
   baiduUrl: string;
   packageHashes: Array<{ version: string; fileName: string; sha256: string }>;
 }> {
+  // 上传大体积安装包前先做服务端登录态校验与滚动 Cookie 刷新，杜绝传完几百 MB 后才发现 Cookie 失效
+  onProgress?.("前置校验百度网盘 Cookie 登录态与保活");
+  await maybeKeepAliveBaiduSession(true);
+
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `oss-pkg-${slug}-`));
   const packageHashes: Array<{ version: string; fileName: string; sha256: string }> = [];
 
