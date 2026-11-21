@@ -1,0 +1,103 @@
+import { z } from "zod";
+
+export const PRESET_TAGS = [
+  "文件传输",
+  "快捷启动",
+  "文件搜索",
+  "文本编辑器",
+  "开发工具",
+  "终端命令行",
+  "远程控制",
+  "笔记与知识库",
+  "影音媒体",
+  "截图与录屏",
+  "系统工具",
+  "安全与密码",
+  "网络工具",
+  "AI 工具",
+] as const;
+
+export const slugSchema = z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const httpsUrl = z.url().max(2000).refine((value) => {
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password;
+}, "请输入不含账号密码的 HTTPS 地址");
+
+export const baiduShareUrlSchema = z.union([
+  z.literal(""),
+  httpsUrl.refine((value) => new URL(value).hostname === "pan.baidu.com", "请输入百度网盘地址"),
+]);
+
+export const tagItemSchema = z.string().trim().min(1).max(24);
+
+export const softwareInput = z.strictObject({
+  slug: slugSchema,
+  name: z.string().trim().min(1).max(100),
+  summary: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(1).max(12000),
+  category: z.string().trim().min(1).max(40),
+  tags: z.array(tagItemSchema).max(8).default([]),
+  repositoryUrl: httpsUrl.refine((value) => new URL(value).hostname === "github.com", "请输入 GitHub 项目地址"),
+  license: z.string().trim().min(1).max(100),
+  platform: z.string().trim().min(1).max(80),
+  version: z.string().trim().min(1).max(80),
+  officialUrl: httpsUrl,
+  baiduUrl: baiduShareUrlSchema.default(""),
+  sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
+  readme: z.string().max(200000).default(""),
+  aiSummary: z.string().max(20000).default(""),
+  published: z.boolean().default(false),
+});
+
+export type SoftwareInput = z.infer<typeof softwareInput>;
+export type Software = SoftwareInput & {
+  id: number;
+  clickCount: number;
+  updatedAt: string;
+  readmeUpdatedAt?: string | null;
+  aiSummaryUpdatedAt?: string | null;
+  aiSummaryModel?: string;
+};
+
+export interface SoftwarePackage {
+  id: number;
+  softwareId: number;
+  version: string;
+  os: string;
+  arch: string;
+  format: string;
+  fileName: string;
+  sizeLabel: string;
+  officialUrl: string;
+  baiduUrl: string;
+  sha256: string;
+  clickCount: number;
+  updatedAt: string;
+}
+
+export const catalogQuery = z.object({
+  q: z.string().trim().max(100).optional(),
+  category: z.string().trim().max(40).optional(),
+  tag: z.string().trim().max(24).optional(),
+  platform: z.string().trim().max(40).optional(),
+  mirror: z.enum(["baidu", ""]).optional(),
+  sort: z.enum(["default", "updated", "clicks"]).optional(),
+});
+
+export const slugParam = z.object({ slug: slugSchema });
+export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu"]) });
+export const downloadQuery = z.object({
+  packageId: z
+    .string()
+    .max(10)
+    .regex(/^[1-9]\d*$/)
+    .optional(),
+});
+export const idParam = z.object({
+  id: z.string().max(10).regex(/^[1-9]\d*$/).refine((id) => Number(id) <= 2147483647),
+});
+
+export const baiduBackfillInput = z.strictObject({
+  text: z.string().trim().min(1).max(20000),
+  packageId: z.number().int().positive().optional(),
+});

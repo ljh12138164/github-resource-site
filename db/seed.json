@@ -1,0 +1,44 @@
+[
+  {
+    "slug": "localsend",
+    "name": "LocalSend",
+    "category": "文件传输",
+    "tags": ["文件传输", "网络工具"],
+    "summary": "在局域网里跨设备传文件与文本，不依赖外网文件服务器。",
+    "description": "LocalSend 用于同一局域网内的设备之间分享文件与文本。\n\n常见用法\n1. 在发送和接收设备安装对应系统的官方版本。\n2. 确认两台设备连在同一个局域网内。\n3. 选好文件与接收设备，在接收端确认即可。\n\n下载前请核对系统和架构，并保留原始安装包里的许可证与第三方声明。",
+    "repositoryUrl": "https://github.com/localsend/localsend",
+    "license": "Apache-2.0",
+    "platform": "Windows / macOS / Linux / Android / iOS",
+    "version": "v1.18.2",
+    "officialUrl": "https://github.com/localsend/localsend/releases/tag/v1.18.2",
+    "published": true
+  },
+  {
+    "slug": "flow-launcher",
+    "name": "Flow Launcher",
+    "category": "办公效率",
+    "tags": ["快捷启动", "文件搜索", "系统工具"],
+    "summary": "用键盘快速搜应用、本地文件和扩展插件，支持 Windows。",
+    "description": "Flow Launcher 是 Windows 上的开源快捷启动器。\n\n常见用法\n1. 从官方发布页下载适合系统的安装包。\n2. 安装后在设置里确认呼出快捷键。\n3. 输入应用名或文件名就能直接检索。\n\n第三方插件各有独立来源与权限要求，安装前请留意说明。",
+    "repositoryUrl": "https://github.com/Flow-Launcher/Flow.Launcher",
+    "license": "MIT",
+    "platform": "Windows",
+    "version": "v2.1.4",
+    "officialUrl": "https://github.com/Flow-Launcher/Flow.Launcher/releases/tag/v2.1.4",
+    "published": true
+  },
+  {
+    "slug": "notepad4",
+    "name": "Notepad4",
+    "category": "开发工具",
+    "tags": ["文本编辑器", "开发工具"],
+    "summary": "轻量级 Windows 文本与代码编辑器，支持语法高亮、代码折叠与多种字符编码。",
+    "description": "Notepad4 基于 Scintilla，适合日常查看文本、配置文件与代码。\n\n常见用法\n1. 从官方发布页选好对应系统架构和语言的压缩包。\n2. 解压到独立文件夹后运行程序。\n3. 打开文件后按需要切换字符编码和高亮语言。\n\n较新版本可能不再支持部分过旧的 Windows 系统，兼容范围以该版本发布说明为准。原始发行里的组件许可需一并保留。",
+    "repositoryUrl": "https://github.com/zufuliu/notepad4",
+    "license": "BSD-3-Clause（含组件声明）",
+    "platform": "Windows",
+    "version": "v26.10r6392",
+    "officialUrl": "https://github.com/zufuliu/notepad4/releases/tag/v26.10r6392",
+    "published": true
+  }
+]

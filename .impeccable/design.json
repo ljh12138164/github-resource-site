@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-21T04:10:30Z",
+  "title": "Design System: OSS.INDEX",
+  "extensions": {
+    "colorMeta": {
+      "signal": {
+        "role": "primary",
+        "displayName": "Signal Vermilion",
+        "canonical": "oklch(55.4% 0.2245 28.9)",
+        "tonalRamp": [
+          "oklch(15% 0.2245 28.9)",
+          "oklch(26% 0.2245 28.9)",
+          "oklch(38% 0.2245 28.9)",
+          "oklch(50% 0.2245 28.9)",
+          "oklch(62% 0.2245 28.9)",
+          "oklch(74% 0.2245 28.9)",
+          "oklch(85% 0.2245 28.9)",
+          "oklch(95% 0.2245 28.9)"
+        ]
+      },
+      "signal-hover": {
+        "role": "primary",
+        "displayName": "Signal Vermilion Hover",
+        "canonical": "oklch(48.9% 0.198 28.9)",
+        "tonalRamp": [
+          "oklch(15% 0.198 28.9)",
+          "oklch(26% 0.198 28.9)",
+          "oklch(38% 0.198 28.9)",
+          "oklch(50% 0.198 28.9)",
+          "oklch(62% 0.198 28.9)",
+          "oklch(74% 0.198 28.9)",
+          "oklch(85% 0.198 28.9)",
+          "oklch(95% 0.198 28.9)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Uncoated Newsprint",
+        "canonical": "oklch(95.3% 0.0121 43.3)",
+        "tonalRamp": [
+          "oklch(15% 0.0121 43.3)",
+          "oklch(26% 0.0121 43.3)",
+          "oklch(38% 0.0121 43.3)",
+          "oklch(50% 0.0121 43.3)",
+          "oklch(62% 0.0121 43.3)",
+          "oklch(74% 0.0121 43.3)",
+          "oklch(85% 0.0121 43.3)",
+          "oklch(95% 0.0121 43.3)"
+        ]
+      },
+      "paper-dim": {
+        "role": "neutral",
+        "displayName": "Dimmed Newsprint",
+        "canonical": "oklch(92.4% 0.0148 44.2)",
+        "tonalRamp": [
+          "oklch(15% 0.0148 44.2)",
+          "oklch(26% 0.0148 44.2)",
+          "oklch(38% 0.0148 44.2)",
+          "oklch(50% 0.0148 44.2)",
+          "oklch(62% 0.0148 44.2)",
+          "oklch(74% 0.0148 44.2)",
+          "oklch(85% 0.0148 44.2)",
+          "oklch(95% 0.0148 44.2)"
+        ]
+      },
+      "surface-focus": {
+        "role": "neutral",
+        "displayName": "Warm Sheet Focus",
+        "canonical": "oklch(99.5% 0.0034 67.8)",
+        "tonalRamp": [
+          "oklch(15% 0.0034 67.8)",
+          "oklch(26% 0.0034 67.8)",
+          "oklch(38% 0.0034 67.8)",
+          "oklch(50% 0.0034 67.8)",
+          "oklch(62% 0.0034 67.8)",
+          "oklch(74% 0.0034 67.8)",
+          "oklch(85% 0.0034 67.8)",
+          "oklch(95% 0.0034 67.8)"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "Crisp Plate White",
+        "canonical": "oklch(100% 0 0)",
+        "tonalRamp": [
+          "oklch(20% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(50% 0 0)",
+          "oklch(65% 0 0)",
+          "oklch(80% 0 0)",
+          "oklch(90% 0 0)",
+          "oklch(96% 0 0)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Editorial Ink",
+        "canonical": "oklch(15% 0 0)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(26% 0 0)",
+          "oklch(38% 0 0)",
+          "oklch(50% 0 0)",
+          "oklch(62% 0 0)",
+          "oklch(74% 0 0)",
+          "oklch(85% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Archive Ink",
+        "canonical": "oklch(48.5% 0.0031 106.5)",
+        "tonalRamp": [
+          "oklch(15% 0.0031 106.5)",
+          "oklch(26% 0.0031 106.5)",
+          "oklch(38% 0.0031 106.5)",
+          "oklch(50% 0.0031 106.5)",
+          "oklch(62% 0.0031 106.5)",
+          "oklch(74% 0.0031 106.5)",
+          "oklch(85% 0.0031 106.5)",
+          "oklch(95% 0.0031 106.5)"
+        ]
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Faint Rule Ink",
+        "canonical": "oklch(73% 0.0071 106.6)",
+        "tonalRamp": [
+          "oklch(15% 0.0071 106.6)",
+          "oklch(26% 0.0071 106.6)",
+          "oklch(38% 0.0071 106.6)",
+          "oklch(50% 0.0071 106.6)",
+          "oklch(62% 0.0071 106.6)",
+          "oklch(74% 0.0071 106.6)",
+          "oklch(85% 0.0071 106.6)",
+          "oklch(95% 0.0071 106.6)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Smooth Geometric Display",
+        "purpose": "Phudu 700 uppercase brand mark (OSS.INDEX) and stacked OPEN SOURCE hero headline."
+      },
+      "headline": {
+        "displayName": "Smooth Sheet Headline",
+        "purpose": "Detail software title, 404 heading, and local admin workbench heading preserving mixed case."
+      },
+      "title": {
+        "displayName": "Smooth Row Title",
+        "purpose": "Mixed-case software titles inside clickable Catalog ledger rows."
+      },
+      "body": {
+        "displayName": "CJK Editorial Body",
+        "purpose": "Natural Chinese summaries, instructions, and form labels."
+      },
+      "label": {
+        "displayName": "Section & Field Label",
+        "purpose": "Section headers, form field labels, and category matrix buttons."
+      },
+      "mono": {
+        "displayName": "Technical Monospace",
+        "purpose": "JetBrains Mono tabular-nums for row numerals (01-03), versions, licenses, counts, click metrics, and SHA-256 checksums."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "160ms ease-out",
+        "purpose": "Button fills, row background steps, border color shifts, and focus states."
+      },
+      {
+        "name": "press-snap",
+        "value": "120ms ease-out",
+        "purpose": "1px mechanical press feedback on active .btn-signal buttons."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "Clamped transitions under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile",
+        "value": "720px"
+      },
+      {
+        "name": "ledger",
+        "value": "900px"
+      },
+      {
+        "name": "desktop",
+        "value": "1181px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Signal Primary CTA",
+      "kind": "button",
+      "refersTo": "button-signal",
+      "description": "Sharp 2px ink-bordered vermilion primary submit button.",
+      "html": "<button type=\"button\" class=\"ds-btn-signal\">搜索</button>",
+      "css": ".ds-btn-signal { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border: 2px solid var(--color-ink, #0b0b0b); border-radius: 0; padding: 8px 18px; background-color: var(--color-signal, #d70808); color: var(--color-paper, #f7ede9); font-family: var(--font-cjk, 'PingFang SC', 'Microsoft YaHei UI', sans-serif); font-size: 16px; font-weight: 700; letter-spacing: 0.1em; cursor: pointer; transition: background-color 160ms ease-out, transform 120ms ease-out; } .ds-btn-signal:hover:not(:disabled) { background-color: var(--color-signal-hover, #b60606); } .ds-btn-signal:active:not(:disabled) { transform: translate(1px, 1px); } .ds-btn-signal:focus-visible { outline: 2px solid var(--color-signal, #d70808); outline-offset: 2px; }"
+    },
+    {
+      "name": "Official Release Button",
+      "kind": "button",
+      "refersTo": "button-official",
+      "description": "Sharp 1.5px ink-bordered upstream release action button.",
+      "html": "<a class=\"ds-btn-official\" href=\"#official\"><span>官方发布页</span><svg width=\"17\" height=\"17\" viewBox=\"0 0 14 14\" fill=\"none\" aria-hidden=\"true\"><path d=\"M4 3H11V10M10.5 3.5L3 11\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"/></svg></a>",
+      "css": ".ds-btn-official { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 14px; border: 1.5px solid var(--color-ink, #0b0b0b); border-radius: 0; background-color: var(--color-paper, #f7ede9); color: var(--color-ink, #0b0b0b); font-family: var(--font-cjk, 'PingFang SC', 'Microsoft YaHei UI', sans-serif); font-size: 15px; font-weight: 600; letter-spacing: 0.04em; text-decoration: none; white-space: nowrap; transition: background-color 160ms ease-out, color 160ms ease-out; } .ds-btn-official:hover { background-color: var(--color-ink, #0b0b0b); color: var(--color-paper, #f7ede9); } .ds-btn-official:focus-visible { outline: 2px solid var(--color-signal, #d70808); outline-offset: 2px; }"
+    },
+    {
+      "name": "Pending Netdisk Note",
+      "kind": "chip",
+      "refersTo": "mirror-status-note",
+      "description": "Compact dashed non-interactive caption indicating no Baidu Netdisk mirror is bound.",
+      "html": "<span class=\"ds-mirror-note\" aria-disabled=\"true\">暂无备用网盘</span>",
+      "css": ".ds-mirror-note { display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; border: 1px dashed var(--color-ink-faint, #a8a8a3); border-radius: 0; font-family: var(--font-cjk, 'PingFang SC', 'Microsoft YaHei UI', sans-serif); font-size: 13px; color: var(--color-ink-muted, #5f5f5d); white-space: nowrap; cursor: default; }"
+    },
+    {
+      "name": "GitHub Project Avatar",
+      "kind": "custom",
+      "refersTo": "project-avatar",
+      "description": "Framed white square displaying a GitHub repository owner icon or fallback monogram.",
+      "html": "<div class=\"ds-project-avatar\"><span>LS</span></div>",
+      "css": ".ds-project-avatar { display: inline-flex; align-items: center; justify-content: center; width: 72px; height: 72px; padding: 6px; border: 1px solid var(--color-ink, #0b0b0b); border-radius: 0; background-color: #ffffff; font-family: var(--font-mono, 'JetBrains Mono', monospace); font-size: 18px; font-weight: 600; color: var(--color-ink, #0b0b0b); }"
+    },
+    {
+      "name": "Category Matrix Filter",
+      "kind": "chip",
+      "refersTo": "filter-cell",
+      "description": "Ruled 50px filter buttons displaying category labels and monospace counts.",
+      "html": "<div class=\"ds-filter-grid\" role=\"group\"><button type=\"button\" class=\"ds-filter-cell is-active\"><span>全部</span><span class=\"ds-filter-count\">3</span></button><button type=\"button\" class=\"ds-filter-cell\"><span>文件传输</span><span class=\"ds-filter-count\">1</span></button></div>",
+      "css": ".ds-filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--color-ink, #0b0b0b); border-left: 1px solid var(--color-ink, #0b0b0b); background-color: var(--color-paper, #f7ede9); } .ds-filter-cell { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 50px; padding: 0 12px; border: 0; border-right: 1px solid var(--color-ink, #0b0b0b); border-bottom: 1px solid var(--color-ink, #0b0b0b); background-color: var(--color-paper, #f7ede9); color: var(--color-ink, #0b0b0b); font-family: var(--font-cjk, 'PingFang SC', 'Microsoft YaHei UI', sans-serif); font-size: 15px; cursor: pointer; } .ds-filter-cell:hover { background-color: var(--color-paper-dim, #efe3de); } .ds-filter-cell.is-active { background-color: var(--color-ink, #0b0b0b); color: var(--color-paper, #f7ede9); font-weight: 600; } .ds-filter-count { font-family: var(--font-mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; font-weight: 600; }"
+    },
+    {
+      "name": "Software Ledger Row",
+      "kind": "card",
+      "refersTo": "ledger-row",
+      "description": "Full-row clickable 1px-ruled editorial record with GitHub project avatar and download controls.",
+      "html": "<article class=\"ds-ledger-row\"><div class=\"ds-row-idx\">01</div><div class=\"ds-row-main\"><h2 class=\"ds-row-title\">LocalSend</h2><p class=\"ds-row-summary\">在局域网里跨设备传文件与文本，不依赖外网文件服务器。</p></div><div class=\"ds-row-actions\"><a class=\"ds-btn-official\" href=\"#official\">官方发布页</a></div></article>",
+      "css": ".ds-ledger-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) 230px; border-top: 1px solid var(--color-ink, #0b0b0b); border-bottom: 1px solid var(--color-ink, #0b0b0b); background-color: var(--color-paper, #f7ede9); color: var(--color-ink, #0b0b0b); cursor: pointer; transition: background-color 160ms ease-out; } .ds-ledger-row:hover { background-color: var(--color-paper-dim, #efe3de); } .ds-row-idx { display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--color-ink, #0b0b0b); font-family: var(--font-mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; font-size: 24px; font-weight: 600; } .ds-row-main { padding: 16px 20px; border-right: 1px solid var(--color-ink, #0b0b0b); } .ds-row-title { margin: 0 0 6px; font-size: 32px; font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; } .ds-row-summary { margin: 0; font-size: 16px; line-height: 1.45; } .ds-row-actions { display: flex; align-items: center; justify-content: center; padding: 12px 16px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Uncoated Newsprint Index",
+    "overview": "OSS.INDEX (seed `7e725926`) presents a curated Chinese GitHub open-source software directory as a crisp uncoated newsprint ledger ruled by `1px` ink-black editorial hairlines. Every page runs edge-to-edge on warm `#f7ede9` newsprint without outer SaaS cards, rounded pills, blurred drop shadows, or decorative generated art.",
+    "keyCharacteristics": [
+      "Warm uncoated newsprint canvas ruled edge-to-edge with `1px solid #0b0b0b` architectural hairlines and `1px dashed #a8a8a3` internal mobile dividers",
+      "Uniform smooth typography (`Phudu` display marks, smooth sans software titles and CJK copy, `JetBrains Mono` `tabular-nums`) with zero pixelated fonts",
+      "Direct GitHub project avatars framed cleanly on white `#ffffff` with initial fallback via `ProjectAvatar`",
+      "URL-synchronized live search (`/` shortcut, `Escape` / clear control, 220ms debounce) and full-row navigation to details preserving active filters",
+      "Unambiguous download state hierarchy: `官方发布页` and active `百度网盘` action buttons vs. a compact muted dashed `暂无备用网盘` status caption"
+    ],
+    "rules": [
+      {
+        "name": "The Rationed Vermilion Rule",
+        "body": "Signal vermilion (`#d70808`) appears solely on primary form submissions, verified available Baidu Netdisk mirror actions, `2px solid` `:focus-visible` focus rings, hover accents, and error banners.",
+        "section": "colors"
+      },
+      {
+        "name": "The Honest Image Ground Rule",
+        "body": "External GitHub project icons sit on `#ffffff` inside a `1px solid #0b0b0b` frame rather than blending onto colored paper or using synthetic generated illustrations, with an inline monogram fallback if offline.",
+        "section": "colors"
+      },
+      {
+        "name": "The Uniform Smoothness Rule",
+        "body": "Jaggies and synthetic pixel fonts are omitted; geometric display (`Phudu`), clean mixed-case sans titles, and `tabular-nums` monospace (`JetBrains Mono`) share smooth rendering across all screen densities.",
+        "section": "typography"
+      },
+      {
+        "name": "The Zero-Blur Ledger Rule",
+        "body": "Drop shadows, Gaussian blurs, and translucent scrims remain banned across all components.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep typography smooth (`Phudu`, smooth sans UI fonts, and `JetBrains Mono`) and preserve exact technical casing (`LocalSend`, `Notepad4`, `Apache-2.0`).",
+      "**Do** source project logos dynamically from the item's `repositoryUrl` via `<ProjectAvatar>` with an error fallback, keeping zero synthetic illustrations.",
+      "**Do** keep `/admin`, `/api/admin/*`, and `/api/mcp` absent from public navigation and restricted to non-proxied loopback requests unless explicitly configured.",
+      "**Do** distinguish active download buttons from the compact dashed `暂无备用网盘` caption, preserve URL search state when entering Detail, and report clipboard/network failures explicitly."
+    ],
+    "donts": [
+      "**Don't** add pixel/bitmap fonts, decorative generated images, blurred shadows, rounded corners, or unverified metrics (fake download counts, stars, commissions, or scan badges).",
+      "**Don't** expose internal token env variable names, auth headers, or MCP endpoints in frontend markup.",
+      "**Don't** suppress `:focus-visible` outlines (`outline: none`) or drop full-row hover/click parity."
+    ]
+  }
+}

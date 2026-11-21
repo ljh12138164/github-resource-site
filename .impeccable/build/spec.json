@@ -1,0 +1,2428 @@
+{
+  "tool": "comp-spec",
+  "version": 1,
+  "createdAt": "2026-11-15T09:36:57.891Z",
+  "comp": ".impeccable/mocks/comp-1-ledger.png",
+  "warnings": [],
+  "uncoveredInkCells": [
+    "A4",
+    "A5",
+    "A6",
+    "A8"
+  ],
+  "compSize": {
+    "width": 1586,
+    "height": 992
+  },
+  "aspect": 1.5988,
+  "orientation": "landscape",
+  "palette": [
+    {
+      "hex": "#f7ede9",
+      "coverage": 0.8464
+    },
+    {
+      "hex": "#0b0b0b",
+      "coverage": 0.1036
+    },
+    {
+      "hex": "#d70808",
+      "coverage": 0.0263
+    },
+    {
+      "hex": "#5f5f5d",
+      "coverage": 0.0125
+    },
+    {
+      "hex": "#a8a8a3",
+      "coverage": 0.0113
+    }
+  ],
+  "bands": [
+    {
+      "y": 0.025,
+      "strength": 0.4974
+    },
+    {
+      "y": 0.05,
+      "strength": 0.368
+    },
+    {
+      "y": 0.0875,
+      "strength": 0.617
+    },
+    {
+      "y": 0.1125,
+      "strength": 0.2766
+    },
+    {
+      "y": 0.1375,
+      "strength": 0.4558
+    },
+    {
+      "y": 0.2125,
+      "strength": 0.7564
+    },
+    {
+      "y": 0.2625,
+      "strength": 0.276
+    },
+    {
+      "y": 0.2875,
+      "strength": 0.3594
+    },
+    {
+      "y": 0.3125,
+      "strength": 0.5536
+    },
+    {
+      "y": 0.35,
+      "strength": 0.4989
+    },
+    {
+      "y": 0.4,
+      "strength": 0.5639
+    },
+    {
+      "y": 0.4625,
+      "strength": 0.3057
+    },
+    {
+      "y": 0.5125,
+      "strength": 0.5036
+    },
+    {
+      "y": 0.5375,
+      "strength": 0.299
+    },
+    {
+      "y": 0.5625,
+      "strength": 0.4363
+    },
+    {
+      "y": 0.5875,
+      "strength": 0.3141
+    },
+    {
+      "y": 0.65,
+      "strength": 0.3937
+    },
+    {
+      "y": 0.6875,
+      "strength": 0.3998
+    },
+    {
+      "y": 0.725,
+      "strength": 0.2251
+    },
+    {
+      "y": 0.75,
+      "strength": 0.4168
+    },
+    {
+      "y": 0.7875,
+      "strength": 0.4923
+    },
+    {
+      "y": 0.8125,
+      "strength": 0.233
+    },
+    {
+      "y": 0.8875,
+      "strength": 0.6177
+    },
+    {
+      "y": 0.9375,
+      "strength": 0.6541
+    },
+    {
+      "y": 0.9875,
+      "strength": 0.8264
+    }
+  ],
+  "regions": [
+    {
+      "id": "brand-mark",
+      "kind": "text",
+      "note": "OSS.INDEX display brand title",
+      "grid": "A0:B0",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 0,
+        "y": 0,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f6ede9",
+          "coverage": 0.7155
+        },
+        {
+          "hex": "#090909",
+          "coverage": 0.2301
+        },
+        {
+          "hex": "#c8c6c2",
+          "coverage": 0.028
+        },
+        {
+          "hex": "#9c9b97",
+          "coverage": 0.0165
+        },
+        {
+          "hex": "#3f3c3c",
+          "coverage": 0.0098
+        }
+      ],
+      "detail": {
+        "energy": 49.3106
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 8,
+          "capHeightPx": 40.7,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.6996,
+          "advTall": 0.6996,
+          "advX": null,
+          "gap": 0.1227,
+          "xRatio": 0.8111,
+          "stemW": 0.2132,
+          "contrast": 1.0813,
+          "serif": null,
+          "densTall": 0.6561,
+          "densX": null,
+          "weight": 0.6561
+        },
+        "widthClass": "normal",
+        "weightClass": "bold"
+      }
+    },
+    {
+      "id": "brand-sub",
+      "kind": "text",
+      "note": "开源软件精选 subtitle in top bar",
+      "grid": "C0:D0",
+      "coverBox": {
+        "x": 0.2,
+        "y": 0,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.2264,
+        "y": 0.0181,
+        "w": 0.1248,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 359,
+        "y": 18,
+        "w": 198,
+        "h": 42
+      },
+      "aspect": 4.7143,
+      "palette": [
+        {
+          "hex": "#f6efea",
+          "coverage": 0.6856
+        },
+        {
+          "hex": "#0a0a0a",
+          "coverage": 0.165
+        },
+        {
+          "hex": "#c7c7c4",
+          "coverage": 0.0602
+        },
+        {
+          "hex": "#393938",
+          "coverage": 0.0446
+        },
+        {
+          "hex": "#6c6a69",
+          "coverage": 0.0446
+        }
+      ],
+      "detail": {
+        "energy": 63.9899
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 7,
+          "capHeightPx": 25,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 1.041,
+          "advTall": 1.041,
+          "advX": null,
+          "gap": 0.1602,
+          "xRatio": 0.8001,
+          "stemW": 0.1312,
+          "contrast": 1.1099,
+          "serif": 0.9185,
+          "densTall": 0.5167,
+          "densX": null,
+          "weight": 0.5167
+        },
+        "widthClass": "wide",
+        "weightClass": "medium"
+      }
+    },
+    {
+      "id": "nav-catalog",
+      "kind": "control",
+      "note": "软件目录 top navigation link",
+      "grid": "F0:G0",
+      "coverBox": {
+        "x": 0.5,
+        "y": 0,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.5946,
+        "y": 0.0181,
+        "w": 0.0757,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 943,
+        "y": 18,
+        "w": 120,
+        "h": 42
+      },
+      "aspect": 2.8571,
+      "palette": [
+        {
+          "hex": "#f6eee9",
+          "coverage": 0.7292
+        },
+        {
+          "hex": "#0e0e0e",
+          "coverage": 0.1408
+        },
+        {
+          "hex": "#c9c8c2",
+          "coverage": 0.0542
+        },
+        {
+          "hex": "#6a6967",
+          "coverage": 0.0469
+        },
+        {
+          "hex": "#949290",
+          "coverage": 0.0289
+        }
+      ],
+      "detail": {
+        "energy": 36.5667
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "nav-admin",
+      "kind": "control",
+      "note": "资源管理 top navigation link",
+      "grid": "H0:H0",
+      "coverBox": {
+        "x": 0.7,
+        "y": 0,
+        "w": 0.1,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.7226,
+        "y": 0.0181,
+        "w": 0.0757,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 1146,
+        "y": 18,
+        "w": 120,
+        "h": 42
+      },
+      "aspect": 2.8571,
+      "palette": [
+        {
+          "hex": "#f7efea",
+          "coverage": 0.6756
+        },
+        {
+          "hex": "#0f0e0e",
+          "coverage": 0.172
+        },
+        {
+          "hex": "#8a8a87",
+          "coverage": 0.0789
+        },
+        {
+          "hex": "#c7c9c6",
+          "coverage": 0.043
+        },
+        {
+          "hex": "#464543",
+          "coverage": 0.0305
+        }
+      ],
+      "detail": {
+        "energy": 41.8952
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "mode-toggle",
+      "kind": "control",
+      "note": "[ 点阵 / 平滑 ] typography mode switch button",
+      "grid": "I0:J0",
+      "box": {
+        "x": 0.8,
+        "y": 0,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 0,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f6ece9",
+          "coverage": 0.8268
+        },
+        {
+          "hex": "#090909",
+          "coverage": 0.0794
+        },
+        {
+          "hex": "#565654",
+          "coverage": 0.0453
+        },
+        {
+          "hex": "#b9b9b4",
+          "coverage": 0.041
+        },
+        {
+          "hex": "#888686",
+          "coverage": 0.0075
+        }
+      ],
+      "detail": {
+        "energy": 44.2133
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "hero-headline",
+      "kind": "text",
+      "note": "OPEN SOURCE two-line pixel display headline",
+      "grid": "A1:C2",
+      "box": {
+        "x": 0,
+        "y": 0.1,
+        "w": 0.3,
+        "h": 0.2
+      },
+      "px": {
+        "x": 0,
+        "y": 99,
+        "w": 476,
+        "h": 198
+      },
+      "aspect": 2.404,
+      "palette": [
+        {
+          "hex": "#f6ede9",
+          "coverage": 0.5635
+        },
+        {
+          "hex": "#080808",
+          "coverage": 0.413
+        },
+        {
+          "hex": "#90908d",
+          "coverage": 0.01
+        },
+        {
+          "hex": "#51514e",
+          "coverage": 0.0094
+        },
+        {
+          "hex": "#c4c4c0",
+          "coverage": 0.0041
+        }
+      ],
+      "detail": {
+        "energy": 44.4708
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 2,
+          "glyphs": 10,
+          "capHeightPx": 89.2,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.7729,
+          "advTall": 0.7729,
+          "advX": null,
+          "gap": 0.126,
+          "xRatio": 0.8003,
+          "stemW": 0.2334,
+          "contrast": 1.1164,
+          "serif": 2.594,
+          "densTall": 0.6553,
+          "densX": null,
+          "weight": 0.6553
+        },
+        "widthClass": "normal",
+        "weightClass": "bold",
+        "chosen": {
+          "family": "Phudu",
+          "weight": 700,
+          "fontSizePx": 127,
+          "source": "catalog",
+          "estimatedSize": true,
+          "stamp": "00c0b12012be"
+        }
+      }
+    },
+    {
+      "id": "hero-subtitle",
+      "kind": "text",
+      "note": "GitHub 开源软件精选目录 subtitle",
+      "grid": "A3:C3",
+      "coverBox": {
+        "x": 0,
+        "y": 0.3,
+        "w": 0.3,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.0151,
+        "y": 0.3246,
+        "w": 0.285,
+        "h": 0.0484
+      },
+      "px": {
+        "x": 24,
+        "y": 322,
+        "w": 452,
+        "h": 48
+      },
+      "aspect": 9.4167,
+      "palette": [
+        {
+          "hex": "#f5efea",
+          "coverage": 0.6234
+        },
+        {
+          "hex": "#0c0b0b",
+          "coverage": 0.2595
+        },
+        {
+          "hex": "#939290",
+          "coverage": 0.0545
+        },
+        {
+          "hex": "#c7c7c3",
+          "coverage": 0.0376
+        },
+        {
+          "hex": "#64635f",
+          "coverage": 0.0249
+        }
+      ],
+      "detail": {
+        "energy": 113.8856
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 15,
+          "capHeightPx": 32.2,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.7756,
+          "advTall": 0.8066,
+          "advX": 0.5895,
+          "gap": 0.1551,
+          "xRatio": 0.6904,
+          "stemW": 0.1692,
+          "contrast": 1.2753,
+          "serif": 0.8973,
+          "densTall": 0.5705,
+          "densX": 0.6475,
+          "weight": 0.5705
+        },
+        "widthClass": "normal",
+        "weightClass": "bold"
+      }
+    },
+    {
+      "id": "hero-halftone",
+      "kind": "plate",
+      "note": "60LPI halftone dot-matrix density gradient graphic panel on newsprint ground",
+      "grid": "D1:E3",
+      "box": {
+        "x": 0.331,
+        "y": 0.087,
+        "w": 0.129,
+        "h": 0.304
+      },
+      "px": {
+        "x": 525,
+        "y": 86,
+        "w": 205,
+        "h": 302
+      },
+      "aspect": 0.6788,
+      "palette": [
+        {
+          "hex": "#f3efe9",
+          "coverage": 0.783
+        },
+        {
+          "hex": "#0f0e0e",
+          "coverage": 0.1292
+        },
+        {
+          "hex": "#bcbab6",
+          "coverage": 0.0334
+        },
+        {
+          "hex": "#81807d",
+          "coverage": 0.0331
+        },
+        {
+          "hex": "#4a4947",
+          "coverage": 0.0214
+        }
+      ],
+      "detail": {
+        "energy": 47.8688
+      },
+      "medium": "raster",
+      "plate": "assets\\plates\\hero-halftone.png",
+      "text": null
+    },
+    {
+      "id": "search-input",
+      "kind": "control",
+      "note": "搜索软件名称或用途... search input field",
+      "grid": "E1:I1",
+      "coverBox": {
+        "x": 0.4,
+        "y": 0.1,
+        "w": 0.5,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.4943,
+        "y": 0.1542,
+        "w": 0.2194,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 784,
+        "y": 153,
+        "w": 348,
+        "h": 42
+      },
+      "aspect": 8.2857,
+      "palette": [
+        {
+          "hex": "#f6eee9",
+          "coverage": 0.7389
+        },
+        {
+          "hex": "#373635",
+          "coverage": 0.1265
+        },
+        {
+          "hex": "#c6c5c0",
+          "coverage": 0.0629
+        },
+        {
+          "hex": "#848381",
+          "coverage": 0.0386
+        },
+        {
+          "hex": "#605d5c",
+          "coverage": 0.033
+        }
+      ],
+      "detail": {
+        "energy": 77.2867
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "search-submit",
+      "kind": "control",
+      "note": "检索 stepped vermilion primary submit button",
+      "grid": "I1:J1",
+      "box": {
+        "x": 0.8,
+        "y": 0.1,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 99,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f7ede9",
+          "coverage": 0.6988
+        },
+        {
+          "hex": "#d60809",
+          "coverage": 0.2455
+        },
+        {
+          "hex": "#080808",
+          "coverage": 0.0357
+        },
+        {
+          "hex": "#6a6868",
+          "coverage": 0.0145
+        },
+        {
+          "hex": "#959088",
+          "coverage": 0.0055
+        }
+      ],
+      "detail": {
+        "energy": 30.0774
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "filter-all",
+      "kind": "control",
+      "note": "全部 3 active category filter tab",
+      "grid": "E2:F3",
+      "coverBox": {
+        "x": 0.4,
+        "y": 0.2,
+        "w": 0.2,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.4754,
+        "y": 0.2601,
+        "w": 0.1242,
+        "h": 0.0968
+      },
+      "px": {
+        "x": 754,
+        "y": 258,
+        "w": 197,
+        "h": 96
+      },
+      "aspect": 2.0521,
+      "palette": [
+        {
+          "hex": "#090909",
+          "coverage": 0.6516
+        },
+        {
+          "hex": "#f7eeea",
+          "coverage": 0.3151
+        },
+        {
+          "hex": "#a8a8a8",
+          "coverage": 0.0167
+        },
+        {
+          "hex": "#4f4f4f",
+          "coverage": 0.0133
+        },
+        {
+          "hex": "#282818",
+          "coverage": 0.0033
+        }
+      ],
+      "detail": {
+        "energy": 25.2557
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "filter-transfer",
+      "kind": "control",
+      "note": "文件传输 1 category filter tab",
+      "grid": "F2:G3",
+      "coverBox": {
+        "x": 0.5,
+        "y": 0.2,
+        "w": 0.2,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.5,
+        "y": 0.2601,
+        "w": 0.1999,
+        "h": 0.0968
+      },
+      "px": {
+        "x": 793,
+        "y": 258,
+        "w": 317,
+        "h": 96
+      },
+      "aspect": 3.3021,
+      "palette": [
+        {
+          "hex": "#f7ede9",
+          "coverage": 0.5697
+        },
+        {
+          "hex": "#0a090a",
+          "coverage": 0.3888
+        },
+        {
+          "hex": "#afafae",
+          "coverage": 0.0196
+        },
+        {
+          "hex": "#4e4e4d",
+          "coverage": 0.0169
+        },
+        {
+          "hex": "#828280",
+          "coverage": 0.005
+        }
+      ],
+      "detail": {
+        "energy": 45.8815
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "filter-office",
+      "kind": "control",
+      "note": "办公效率 1 category filter tab",
+      "grid": "H2:H3",
+      "coverBox": {
+        "x": 0.7,
+        "y": 0.2,
+        "w": 0.1,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.6999,
+        "y": 0.2601,
+        "w": 0.1003,
+        "h": 0.0968
+      },
+      "px": {
+        "x": 1110,
+        "y": 258,
+        "w": 159,
+        "h": 96
+      },
+      "aspect": 1.6563,
+      "palette": [
+        {
+          "hex": "#f7edea",
+          "coverage": 0.8544
+        },
+        {
+          "hex": "#151516",
+          "coverage": 0.0882
+        },
+        {
+          "hex": "#7e7a78",
+          "coverage": 0.0296
+        },
+        {
+          "hex": "#3d3d3d",
+          "coverage": 0.0142
+        },
+        {
+          "hex": "#cececb",
+          "coverage": 0.0136
+        }
+      ],
+      "detail": {
+        "energy": 28.284
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "filter-dev",
+      "kind": "control",
+      "note": "开发工具 1 category filter tab",
+      "grid": "I2:J3",
+      "box": {
+        "x": 0.8,
+        "y": 0.2,
+        "w": 0.2,
+        "h": 0.2
+      },
+      "px": {
+        "x": 1269,
+        "y": 198,
+        "w": 317,
+        "h": 198
+      },
+      "aspect": 1.601,
+      "palette": [
+        {
+          "hex": "#f8ece9",
+          "coverage": 0.893
+        },
+        {
+          "hex": "#5e5e5e",
+          "coverage": 0.0349
+        },
+        {
+          "hex": "#0a0a0a",
+          "coverage": 0.0312
+        },
+        {
+          "hex": "#d80808",
+          "coverage": 0.0273
+        },
+        {
+          "hex": "#9a9996",
+          "coverage": 0.0136
+        }
+      ],
+      "detail": {
+        "energy": 29.5069
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "row1-index",
+      "kind": "text",
+      "note": "01 row index number",
+      "grid": "A4:A5",
+      "box": {
+        "x": 0.014,
+        "y": 0.482,
+        "w": 0.034,
+        "h": 0.044
+      },
+      "px": {
+        "x": 22,
+        "y": 478,
+        "w": 54,
+        "h": 44
+      },
+      "aspect": 1.2273,
+      "palette": [
+        {
+          "hex": "#f4eee8",
+          "coverage": 0.6852
+        },
+        {
+          "hex": "#080808",
+          "coverage": 0.2407
+        },
+        {
+          "hex": "#c8c4c1",
+          "coverage": 0.0333
+        },
+        {
+          "hex": "#9a9a98",
+          "coverage": 0.0259
+        },
+        {
+          "hex": "#646460",
+          "coverage": 0.0148
+        }
+      ],
+      "detail": {
+        "energy": 13.6482
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": null,
+        "measuredAt": "2026-11-15T09:37:16.446Z",
+        "note": "no separable lettering in the crop; size by the region box"
+      }
+    },
+    {
+      "id": "row1-halftone",
+      "kind": "plate",
+      "note": "halftone diagonal gradient square motif for row 01",
+      "grid": "A4:B5",
+      "box": {
+        "x": 0.066,
+        "y": 0.442,
+        "w": 0.083,
+        "h": 0.132
+      },
+      "px": {
+        "x": 105,
+        "y": 438,
+        "w": 132,
+        "h": 131
+      },
+      "aspect": 1.0076,
+      "palette": [
+        {
+          "hex": "#f3efeb",
+          "coverage": 0.6189
+        },
+        {
+          "hex": "#0f0f0f",
+          "coverage": 0.1828
+        },
+        {
+          "hex": "#b4b3b1",
+          "coverage": 0.0955
+        },
+        {
+          "hex": "#747371",
+          "coverage": 0.0701
+        },
+        {
+          "hex": "#403d3d",
+          "coverage": 0.0327
+        }
+      ],
+      "detail": {
+        "energy": 64.8621
+      },
+      "medium": "raster",
+      "plate": "assets\\plates\\row1-halftone.png",
+      "text": null
+    },
+    {
+      "id": "row1-title",
+      "kind": "text",
+      "note": "LocalSend pixel software title",
+      "grid": "B4:D4",
+      "coverBox": {
+        "x": 0.1,
+        "y": 0.4,
+        "w": 0.3,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.1721,
+        "y": 0.4365,
+        "w": 0.1892,
+        "h": 0.0635
+      },
+      "px": {
+        "x": 273,
+        "y": 433,
+        "w": 300,
+        "h": 63
+      },
+      "aspect": 4.7619,
+      "palette": [
+        {
+          "hex": "#f5ede9",
+          "coverage": 0.6339
+        },
+        {
+          "hex": "#090909",
+          "coverage": 0.2874
+        },
+        {
+          "hex": "#535351",
+          "coverage": 0.0341
+        },
+        {
+          "hex": "#b8b6b2",
+          "coverage": 0.0283
+        },
+        {
+          "hex": "#888681",
+          "coverage": 0.0163
+        }
+      ],
+      "detail": {
+        "energy": 54.4676
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 9,
+          "capHeightPx": 45.4,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.6173,
+          "advTall": 0.6063,
+          "advX": 0.6173,
+          "gap": 0.1102,
+          "xRatio": 0.7355,
+          "stemW": 0.1968,
+          "contrast": 1.0885,
+          "serif": 1.5394,
+          "densTall": 0.5856,
+          "densX": 0.6567,
+          "weight": 0.5856
+        },
+        "widthClass": "normal",
+        "weightClass": "bold"
+      }
+    },
+    {
+      "id": "row1-summary",
+      "kind": "text",
+      "note": "在局域网内跨设备传输文件，不依赖外部文件服务器。",
+      "grid": "B5:E5",
+      "coverBox": {
+        "x": 0.1,
+        "y": 0.5,
+        "w": 0.4,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.1683,
+        "y": 0.5121,
+        "w": 0.3317,
+        "h": 0.0363
+      },
+      "px": {
+        "x": 267,
+        "y": 508,
+        "w": 526,
+        "h": 36
+      },
+      "aspect": 14.6111,
+      "palette": [
+        {
+          "hex": "#f5eee9",
+          "coverage": 0.7578
+        },
+        {
+          "hex": "#100f0f",
+          "coverage": 0.1115
+        },
+        {
+          "hex": "#bbbab6",
+          "coverage": 0.0517
+        },
+        {
+          "hex": "#807f7e",
+          "coverage": 0.0488
+        },
+        {
+          "hex": "#4b4a49",
+          "coverage": 0.0302
+        }
+      ],
+      "detail": {
+        "energy": 80.8042
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 27,
+          "capHeightPx": 18.2,
+          "inkIsDark": true,
+          "allCaps": true,
+          "advance": 1.0168,
+          "advTall": 1.0168,
+          "advX": null,
+          "gap": 0.1649,
+          "xRatio": null,
+          "stemW": 0.1304,
+          "contrast": 1.0784,
+          "serif": 0.8873,
+          "densTall": 0.485,
+          "densX": null,
+          "weight": 0.485
+        },
+        "widthClass": "wide",
+        "weightClass": "medium"
+      }
+    },
+    {
+      "id": "row1-meta",
+      "kind": "text",
+      "note": "v1.18.2 Apache-2.0 version and license metadata",
+      "grid": "F4:F5",
+      "coverBox": {
+        "x": 0.5,
+        "y": 0.4,
+        "w": 0.1,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.5151,
+        "y": 0.4607,
+        "w": 0.0757,
+        "h": 0.0363
+      },
+      "px": {
+        "x": 817,
+        "y": 457,
+        "w": 120,
+        "h": 36
+      },
+      "aspect": 3.3333,
+      "palette": [
+        {
+          "hex": "#f6eee8",
+          "coverage": 0.8163
+        },
+        {
+          "hex": "#cfcdc8",
+          "coverage": 0.0793
+        },
+        {
+          "hex": "#0e0e0e",
+          "coverage": 0.0543
+        },
+        {
+          "hex": "#989696",
+          "coverage": 0.0334
+        },
+        {
+          "hex": "#4c4c4c",
+          "coverage": 0.0167
+        }
+      ],
+      "detail": {
+        "energy": 24.5164
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 5,
+          "capHeightPx": 18.3,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.6541,
+          "advTall": 0.6405,
+          "advX": 0.6814,
+          "gap": 0.1772,
+          "xRatio": 0.7266,
+          "stemW": 0.1563,
+          "contrast": 1.0669,
+          "serif": null,
+          "densTall": 0.4396,
+          "densX": 0.435,
+          "weight": 0.4396
+        },
+        "widthClass": "normal",
+        "weightClass": "regular"
+      }
+    },
+    {
+      "id": "row1-cat",
+      "kind": "text",
+      "note": "文件传输 · 跨平台 category and platform metadata",
+      "grid": "G4:H5",
+      "coverBox": {
+        "x": 0.6,
+        "y": 0.4,
+        "w": 0.2,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.6532,
+        "y": 0.4728,
+        "w": 0.1438,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 1036,
+        "y": 469,
+        "w": 228,
+        "h": 42
+      },
+      "aspect": 5.4286,
+      "palette": [
+        {
+          "hex": "#f6eee9",
+          "coverage": 0.7947
+        },
+        {
+          "hex": "#0e0d0d",
+          "coverage": 0.1207
+        },
+        {
+          "hex": "#504f4e",
+          "coverage": 0.0323
+        },
+        {
+          "hex": "#b9b8b3",
+          "coverage": 0.0276
+        },
+        {
+          "hex": "#8a8988",
+          "coverage": 0.0247
+        }
+      ],
+      "detail": {
+        "energy": 55.7141
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 8,
+          "capHeightPx": 22.7,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 1.0121,
+          "advTall": 1.0121,
+          "advX": null,
+          "gap": 0.154,
+          "xRatio": 0.827,
+          "stemW": 0.1221,
+          "contrast": 1.0663,
+          "serif": 0.9753,
+          "densTall": 0.4312,
+          "densX": null,
+          "weight": 0.4312
+        },
+        "widthClass": "wide",
+        "weightClass": "regular"
+      }
+    },
+    {
+      "id": "row1-btn-official",
+      "kind": "control",
+      "note": "官方发布页 ↗ official download button",
+      "grid": "I4:J4",
+      "box": {
+        "x": 0.8,
+        "y": 0.4,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 397,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f6ece8",
+          "coverage": 0.8483
+        },
+        {
+          "hex": "#0d0c0d",
+          "coverage": 0.0803
+        },
+        {
+          "hex": "#7d7e79",
+          "coverage": 0.0407
+        },
+        {
+          "hex": "#31312f",
+          "coverage": 0.0168
+        },
+        {
+          "hex": "#50504e",
+          "coverage": 0.0139
+        }
+      ],
+      "detail": {
+        "energy": 48.7482
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "row1-btn-mirror",
+      "kind": "control",
+      "note": "网盘整理中 mirror status indicator",
+      "grid": "I5:J5",
+      "box": {
+        "x": 0.8,
+        "y": 0.5,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 496,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f7ecea",
+          "coverage": 0.5852
+        },
+        {
+          "hex": "#d60809",
+          "coverage": 0.3404
+        },
+        {
+          "hex": "#db4146",
+          "coverage": 0.0423
+        },
+        {
+          "hex": "#5b5b59",
+          "coverage": 0.0183
+        },
+        {
+          "hex": "#e57875",
+          "coverage": 0.0139
+        }
+      ],
+      "detail": {
+        "energy": 30.1057
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "row2-index",
+      "kind": "text",
+      "note": "02 row index number",
+      "grid": "A6:A7",
+      "box": {
+        "x": 0.014,
+        "y": 0.682,
+        "w": 0.034,
+        "h": 0.044
+      },
+      "px": {
+        "x": 22,
+        "y": 677,
+        "w": 54,
+        "h": 44
+      },
+      "aspect": 1.2273,
+      "palette": [
+        {
+          "hex": "#f5ece8",
+          "coverage": 0.7704
+        },
+        {
+          "hex": "#0c0c0c",
+          "coverage": 0.1667
+        },
+        {
+          "hex": "#38382f",
+          "coverage": 0.0259
+        },
+        {
+          "hex": "#666661",
+          "coverage": 0.0259
+        },
+        {
+          "hex": "#adadad",
+          "coverage": 0.0111
+        }
+      ],
+      "detail": {
+        "energy": 10.0471
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": null,
+        "measuredAt": "2026-11-15T09:37:17.673Z",
+        "note": "no separable lettering in the crop; size by the region box"
+      }
+    },
+    {
+      "id": "row2-halftone",
+      "kind": "plate",
+      "note": "9x9 dot-matrix grid square motif for row 02",
+      "grid": "A6:B7",
+      "box": {
+        "x": 0.07,
+        "y": 0.629,
+        "w": 0.077,
+        "h": 0.126
+      },
+      "px": {
+        "x": 111,
+        "y": 624,
+        "w": 122,
+        "h": 125
+      },
+      "aspect": 0.976,
+      "palette": [
+        {
+          "hex": "#f6efea",
+          "coverage": 0.922
+        },
+        {
+          "hex": "#0d0d0d",
+          "coverage": 0.0483
+        },
+        {
+          "hex": "#c4c3bc",
+          "coverage": 0.0122
+        },
+        {
+          "hex": "#7a7a79",
+          "coverage": 0.0099
+        },
+        {
+          "hex": "#494846",
+          "coverage": 0.0076
+        }
+      ],
+      "detail": {
+        "energy": 22.0574
+      },
+      "medium": "raster",
+      "plate": "assets\\plates\\row2-halftone.png",
+      "text": null
+    },
+    {
+      "id": "row2-title",
+      "kind": "text",
+      "note": "Flow Launcher pixel software title",
+      "grid": "B6:D6",
+      "coverBox": {
+        "x": 0.1,
+        "y": 0.6,
+        "w": 0.3,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.1721,
+        "y": 0.63,
+        "w": 0.087,
+        "h": 0.0605
+      },
+      "px": {
+        "x": 273,
+        "y": 625,
+        "w": 138,
+        "h": 60
+      },
+      "aspect": 2.3,
+      "palette": [
+        {
+          "hex": "#f4ede8",
+          "coverage": 0.6572
+        },
+        {
+          "hex": "#090909",
+          "coverage": 0.2329
+        },
+        {
+          "hex": "#3a3938",
+          "coverage": 0.0501
+        },
+        {
+          "hex": "#7e7c79",
+          "coverage": 0.0468
+        },
+        {
+          "hex": "#b0afa8",
+          "coverage": 0.0131
+        }
+      ],
+      "detail": {
+        "energy": 24.3224
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 4,
+          "capHeightPx": 44.6,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.5824,
+          "advTall": 0.4928,
+          "advX": 0.6832,
+          "gap": 0.1344,
+          "xRatio": 0.755,
+          "stemW": 0.191,
+          "contrast": 1.0276,
+          "serif": 0.8924,
+          "densTall": 0.5739,
+          "densX": 0.6318,
+          "weight": 0.5739
+        },
+        "widthClass": "normal",
+        "weightClass": "bold"
+      }
+    },
+    {
+      "id": "row2-summary",
+      "kind": "text",
+      "note": "使用键盘搜索应用、文件和插件提供的内容。",
+      "grid": "B7:E7",
+      "coverBox": {
+        "x": 0.1,
+        "y": 0.7,
+        "w": 0.4,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.1683,
+        "y": 0.6996,
+        "w": 0.3026,
+        "h": 0.0363
+      },
+      "px": {
+        "x": 267,
+        "y": 694,
+        "w": 480,
+        "h": 36
+      },
+      "aspect": 13.3333,
+      "palette": [
+        {
+          "hex": "#f6eeea",
+          "coverage": 0.7472
+        },
+        {
+          "hex": "#0b0b0b",
+          "coverage": 0.0965
+        },
+        {
+          "hex": "#383837",
+          "coverage": 0.0635
+        },
+        {
+          "hex": "#70706e",
+          "coverage": 0.0581
+        },
+        {
+          "hex": "#c5c4be",
+          "coverage": 0.0347
+        }
+      ],
+      "detail": {
+        "energy": 83.7614
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 21,
+          "capHeightPx": 19.4,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 1.0052,
+          "advTall": 1.0181,
+          "advX": null,
+          "gap": 0.1804,
+          "xRatio": 0.8189,
+          "stemW": 0.1243,
+          "contrast": 1.0976,
+          "serif": 2.3743,
+          "densTall": 0.511,
+          "densX": null,
+          "weight": 0.511
+        },
+        "widthClass": "wide",
+        "weightClass": "medium"
+      }
+    },
+    {
+      "id": "row2-meta",
+      "kind": "text",
+      "note": "v2.1.4 MIT version and license metadata",
+      "grid": "F6:F7",
+      "coverBox": {
+        "x": 0.5,
+        "y": 0.6,
+        "w": 0.1,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.5151,
+        "y": 0.6482,
+        "w": 0.0643,
+        "h": 0.0363
+      },
+      "px": {
+        "x": 817,
+        "y": 643,
+        "w": 102,
+        "h": 36
+      },
+      "aspect": 2.8333,
+      "palette": [
+        {
+          "hex": "#f7efe9",
+          "coverage": 0.8695
+        },
+        {
+          "hex": "#141414",
+          "coverage": 0.0911
+        },
+        {
+          "hex": "#3f3838",
+          "coverage": 0.0172
+        },
+        {
+          "hex": "#7e7b7e",
+          "coverage": 0.0123
+        },
+        {
+          "hex": "#ccccc4",
+          "coverage": 0.0099
+        }
+      ],
+      "detail": {
+        "energy": 19.5974
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 4,
+          "capHeightPx": 18.8,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.6654,
+          "advTall": 0.6654,
+          "advX": 0.6654,
+          "gap": 0.1597,
+          "xRatio": 0.7112,
+          "stemW": 0.1577,
+          "contrast": 0.973,
+          "serif": null,
+          "densTall": 0.4441,
+          "densX": 0.4369,
+          "weight": 0.4441
+        },
+        "widthClass": "normal",
+        "weightClass": "regular"
+      }
+    },
+    {
+      "id": "row2-cat",
+      "kind": "text",
+      "note": "办公效率 · Windows category and platform metadata",
+      "grid": "G6:H7",
+      "coverBox": {
+        "x": 0.6,
+        "y": 0.6,
+        "w": 0.2,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.6532,
+        "y": 0.6603,
+        "w": 0.1469,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 1036,
+        "y": 655,
+        "w": 233,
+        "h": 42
+      },
+      "aspect": 5.5476,
+      "palette": [
+        {
+          "hex": "#f5ede9",
+          "coverage": 0.8044
+        },
+        {
+          "hex": "#0e0d0d",
+          "coverage": 0.0959
+        },
+        {
+          "hex": "#5f5f5e",
+          "coverage": 0.0498
+        },
+        {
+          "hex": "#b6b4b3",
+          "coverage": 0.0397
+        },
+        {
+          "hex": "#3b3938",
+          "coverage": 0.0101
+        }
+      ],
+      "detail": {
+        "energy": 57.7378
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 12,
+          "capHeightPx": 21.3,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.5645,
+          "advTall": 0.5645,
+          "advX": 0.5527,
+          "gap": 0.1411,
+          "xRatio": 0.691,
+          "stemW": 0.1397,
+          "contrast": 0.9776,
+          "serif": 1.4993,
+          "densTall": 0.5116,
+          "densX": 0.5397,
+          "weight": 0.5116
+        },
+        "widthClass": "condensed",
+        "weightClass": "medium"
+      }
+    },
+    {
+      "id": "row2-btn-official",
+      "kind": "control",
+      "note": "官方发布页 ↗ official download button",
+      "grid": "I6:J6",
+      "box": {
+        "x": 0.8,
+        "y": 0.6,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 595,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f6ece8",
+          "coverage": 0.8408
+        },
+        {
+          "hex": "#525251",
+          "coverage": 0.105
+        },
+        {
+          "hex": "#111111",
+          "coverage": 0.0334
+        },
+        {
+          "hex": "#b8b6b3",
+          "coverage": 0.0141
+        },
+        {
+          "hex": "#393429",
+          "coverage": 0.0066
+        }
+      ],
+      "detail": {
+        "energy": 46.5707
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "row2-btn-mirror",
+      "kind": "control",
+      "note": "网盘整理中 mirror status indicator",
+      "grid": "I7:J7",
+      "box": {
+        "x": 0.8,
+        "y": 0.7,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 694,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f8efea",
+          "coverage": 0.5904
+        },
+        {
+          "hex": "#d7080a",
+          "coverage": 0.3463
+        },
+        {
+          "hex": "#a7a7a1",
+          "coverage": 0.0302
+        },
+        {
+          "hex": "#6b6a68",
+          "coverage": 0.0178
+        },
+        {
+          "hex": "#da3a3b",
+          "coverage": 0.0154
+        }
+      ],
+      "detail": {
+        "energy": 35.2806
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "row3-index",
+      "kind": "text",
+      "note": "03 row index number",
+      "grid": "A8:A9",
+      "box": {
+        "x": 0.014,
+        "y": 0.882,
+        "w": 0.034,
+        "h": 0.044
+      },
+      "px": {
+        "x": 22,
+        "y": 875,
+        "w": 54,
+        "h": 44
+      },
+      "aspect": 1.2273,
+      "palette": [
+        {
+          "hex": "#f7ebe8",
+          "coverage": 0.8593
+        },
+        {
+          "hex": "#090909",
+          "coverage": 0.0926
+        },
+        {
+          "hex": "#413d3c",
+          "coverage": 0.0444
+        },
+        {
+          "hex": "#a8a8a8",
+          "coverage": 0.0037
+        }
+      ],
+      "detail": {
+        "energy": 5.9744
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": null,
+        "measuredAt": "2026-11-15T09:37:18.730Z",
+        "note": "no separable lettering in the crop; size by the region box"
+      }
+    },
+    {
+      "id": "row3-halftone",
+      "kind": "plate",
+      "note": "diagonal halftone density square motif for row 03",
+      "grid": "A8:B9",
+      "box": {
+        "x": 0.067,
+        "y": 0.816,
+        "w": 0.083,
+        "h": 0.133
+      },
+      "px": {
+        "x": 106,
+        "y": 809,
+        "w": 132,
+        "h": 132
+      },
+      "aspect": 1,
+      "palette": [
+        {
+          "hex": "#f3f0ed",
+          "coverage": 0.5291
+        },
+        {
+          "hex": "#0e0d0d",
+          "coverage": 0.2677
+        },
+        {
+          "hex": "#50504f",
+          "coverage": 0.0882
+        },
+        {
+          "hex": "#b9b8b6",
+          "coverage": 0.0661
+        },
+        {
+          "hex": "#898a89",
+          "coverage": 0.0488
+        }
+      ],
+      "detail": {
+        "energy": 76.6131
+      },
+      "medium": "raster",
+      "plate": "assets\\plates\\row3-halftone.png",
+      "text": null
+    },
+    {
+      "id": "row3-title",
+      "kind": "text",
+      "note": "Notepad4 pixel software title",
+      "grid": "B8:D8",
+      "coverBox": {
+        "x": 0.1,
+        "y": 0.8,
+        "w": 0.3,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.1721,
+        "y": 0.8065,
+        "w": 0.2005,
+        "h": 0.0938
+      },
+      "px": {
+        "x": 273,
+        "y": 800,
+        "w": 318,
+        "h": 93
+      },
+      "aspect": 3.4194,
+      "palette": [
+        {
+          "hex": "#f6eee9",
+          "coverage": 0.7082
+        },
+        {
+          "hex": "#0a0a0a",
+          "coverage": 0.2006
+        },
+        {
+          "hex": "#a9a8a6",
+          "coverage": 0.0495
+        },
+        {
+          "hex": "#4f4e4e",
+          "coverage": 0.0312
+        },
+        {
+          "hex": "#7f7b75",
+          "coverage": 0.0105
+        }
+      ],
+      "detail": {
+        "energy": 55.6761
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 8,
+          "capHeightPx": 44.4,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.6528,
+          "advTall": 0.6978,
+          "advX": 0.6303,
+          "gap": 0.1351,
+          "xRatio": 0.761,
+          "stemW": 0.1994,
+          "contrast": 1.1031,
+          "serif": 1.8014,
+          "densTall": 0.5623,
+          "densX": 0.6847,
+          "weight": 0.5623
+        },
+        "widthClass": "normal",
+        "weightClass": "bold"
+      }
+    },
+    {
+      "id": "row3-summary",
+      "kind": "text",
+      "note": "轻量的 Windows 文本编辑器，支持语法高亮、代码折叠和编码处理。",
+      "grid": "B9:E9",
+      "coverBox": {
+        "x": 0.1,
+        "y": 0.9,
+        "w": 0.4,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.1721,
+        "y": 0.9002,
+        "w": 0.314,
+        "h": 0.0484
+      },
+      "px": {
+        "x": 273,
+        "y": 893,
+        "w": 498,
+        "h": 48
+      },
+      "aspect": 10.375,
+      "palette": [
+        {
+          "hex": "#f7ede9",
+          "coverage": 0.8395
+        },
+        {
+          "hex": "#101010",
+          "coverage": 0.0552
+        },
+        {
+          "hex": "#4f4e4d",
+          "coverage": 0.038
+        },
+        {
+          "hex": "#cbcbc7",
+          "coverage": 0.0339
+        },
+        {
+          "hex": "#94938e",
+          "coverage": 0.0335
+        }
+      ],
+      "detail": {
+        "energy": 51.3694
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 11,
+          "capHeightPx": 19.3,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 1.0369,
+          "advTall": 1.0498,
+          "advX": null,
+          "gap": 0.2203,
+          "xRatio": 0.816,
+          "stemW": 0.1265,
+          "contrast": 1.0914,
+          "serif": 2.2316,
+          "densTall": 0.5134,
+          "densX": null,
+          "weight": 0.5134
+        },
+        "widthClass": "wide",
+        "weightClass": "medium"
+      }
+    },
+    {
+      "id": "row3-meta",
+      "kind": "text",
+      "note": "v26.10r6392 BSD-3-Clause version and license metadata",
+      "grid": "F8:F9",
+      "coverBox": {
+        "x": 0.5,
+        "y": 0.8,
+        "w": 0.1,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.5151,
+        "y": 0.873,
+        "w": 0.0851,
+        "h": 0.0363
+      },
+      "px": {
+        "x": 817,
+        "y": 866,
+        "w": 135,
+        "h": 36
+      },
+      "aspect": 3.75,
+      "palette": [
+        {
+          "hex": "#f6eee9",
+          "coverage": 0.8309
+        },
+        {
+          "hex": "#0f0e0e",
+          "coverage": 0.0651
+        },
+        {
+          "hex": "#555451",
+          "coverage": 0.0613
+        },
+        {
+          "hex": "#989893",
+          "coverage": 0.0242
+        },
+        {
+          "hex": "#c8c6c0",
+          "coverage": 0.0186
+        }
+      ],
+      "detail": {
+        "energy": 33.0813
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 9,
+          "capHeightPx": 19.1,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.5769,
+          "advTall": 0.5769,
+          "advX": null,
+          "gap": 0.2098,
+          "xRatio": 0.4896,
+          "stemW": 0.1486,
+          "contrast": 1.1607,
+          "serif": 3.1012,
+          "densTall": 0.4649,
+          "densX": null,
+          "weight": 0.4649
+        },
+        "widthClass": "condensed",
+        "weightClass": "regular"
+      }
+    },
+    {
+      "id": "row3-cat",
+      "kind": "text",
+      "note": "开发工具 · Windows category and platform metadata",
+      "grid": "G8:H9",
+      "coverBox": {
+        "x": 0.6,
+        "y": 0.8,
+        "w": 0.2,
+        "h": 0.2
+      },
+      "box": {
+        "x": 0.6532,
+        "y": 0.8488,
+        "w": 0.1469,
+        "h": 0.0423
+      },
+      "px": {
+        "x": 1036,
+        "y": 842,
+        "w": 233,
+        "h": 42
+      },
+      "aspect": 5.5476,
+      "palette": [
+        {
+          "hex": "#f6eee9",
+          "coverage": 0.7831
+        },
+        {
+          "hex": "#0e0e0d",
+          "coverage": 0.1002
+        },
+        {
+          "hex": "#bfbfbc",
+          "coverage": 0.046
+        },
+        {
+          "hex": "#83807b",
+          "coverage": 0.0386
+        },
+        {
+          "hex": "#504e4d",
+          "coverage": 0.0322
+        }
+      ],
+      "detail": {
+        "energy": 53.5661
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null,
+      "type": {
+        "comp": {
+          "lines": 1,
+          "glyphs": 12,
+          "capHeightPx": 21.2,
+          "inkIsDark": true,
+          "allCaps": false,
+          "advance": 0.5776,
+          "advTall": 0.6954,
+          "advX": 0.5658,
+          "gap": 0.1414,
+          "xRatio": 0.6968,
+          "stemW": 0.14,
+          "contrast": 1.1052,
+          "serif": null,
+          "densTall": 0.4997,
+          "densX": 0.5373,
+          "weight": 0.4997
+        },
+        "widthClass": "condensed",
+        "weightClass": "medium"
+      }
+    },
+    {
+      "id": "row3-btn-official",
+      "kind": "control",
+      "note": "官方发布页 ↗ official download button",
+      "grid": "I8:J8",
+      "coverBox": {
+        "x": 0.8,
+        "y": 0.8,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "box": {
+        "x": 0.8228,
+        "y": 0.8004,
+        "w": 0.1772,
+        "h": 0.0998
+      },
+      "px": {
+        "x": 1305,
+        "y": 794,
+        "w": 281,
+        "h": 99
+      },
+      "aspect": 2.8384,
+      "palette": [
+        {
+          "hex": "#f7edea",
+          "coverage": 0.7468
+        },
+        {
+          "hex": "#d70808",
+          "coverage": 0.1291
+        },
+        {
+          "hex": "#0e0e0e",
+          "coverage": 0.0876
+        },
+        {
+          "hex": "#5b5b5b",
+          "coverage": 0.0232
+        },
+        {
+          "hex": "#a9a7a4",
+          "coverage": 0.0133
+        }
+      ],
+      "detail": {
+        "energy": 49.0371
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    },
+    {
+      "id": "row3-btn-mirror",
+      "kind": "control",
+      "note": "网盘整理中 mirror status indicator",
+      "grid": "I9:J9",
+      "box": {
+        "x": 0.8,
+        "y": 0.9,
+        "w": 0.2,
+        "h": 0.1
+      },
+      "px": {
+        "x": 1269,
+        "y": 893,
+        "w": 317,
+        "h": 99
+      },
+      "aspect": 3.202,
+      "palette": [
+        {
+          "hex": "#f8ece9",
+          "coverage": 0.6891
+        },
+        {
+          "hex": "#d80809",
+          "coverage": 0.2286
+        },
+        {
+          "hex": "#e67771",
+          "coverage": 0.035
+        },
+        {
+          "hex": "#080808",
+          "coverage": 0.0315
+        },
+        {
+          "hex": "#777676",
+          "coverage": 0.0157
+        }
+      ],
+      "detail": {
+        "energy": 27.3612
+      },
+      "medium": "semantic",
+      "plate": null,
+      "text": null
+    }
+  ]
+}

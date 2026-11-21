@@ -1,0 +1,32 @@
+name: github-resource-site
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: resource
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run pnpm setup first}
+      POSTGRES_DB: resource_site
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=20", "-c", "work_mem=2MB"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U resource -d resource_site"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  web:
+    build: .
+    image: github-resource-site:local
+    profiles: ["app"]
+    environment:
+      DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Run pnpm setup first}
+    ports:
+      - "127.0.0.1:3100:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  postgres-data:

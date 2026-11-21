@@ -1,0 +1,161 @@
+{
+  "title": "选择「开源软件精选」的视觉世界",
+  "question": "本次抽签分派了「启动器分栏工作台」作为主提案，同时附上推荐方案、两位进入正选对比的跨界挑战者与竞品常规标杆。你可以直接拍板、加一句微调意见，或选择重新抽签。",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "启动器分栏工作台 · Launcher Split",
+      "kicker": "THE ROLL",
+      "lineage": "Flow Launcher / Raycast Store / 桌面效率启动器",
+      "thesis": "把整个软件目录做成一个按键即达的分栏启动器：顶部命令搜索、左侧高密度工具清单、右侧实时规格与双通道下载校验区。",
+      "palette": ["#F3F4F6", "#FFFFFF", "#18181B", "#1D4ED8"],
+      "materials": ["微灰工作台画布", "1px 细线分栏", "等宽版本刻度"],
+      "viewport": "顶部单行指令栏（品牌、`/` 快捷键检索框与分类胶囊），下方双栏工作区：左 58% 为可扫描软件列表，右 42% 为当前选中项的官方来源、网盘备用与说明预览。",
+      "raised": [
+        {
+          "from": "emigre-bitmap-specimen",
+          "raise": "版本号、SHA-256 摘要与快捷键键帽全部使用清晰锐利的等宽对齐排版，杜绝发虚。"
+        },
+        {
+          "from": "notation-diagram-systems-star-atlas",
+          "raise": "点击声明、校验提示与上游许可说明归入独立的次级检验层，绝不遮挡主目录扫描视线。"
+        },
+        {
+          "from": "pop-culture-shelf-streaming-title-card-wall",
+          "raise": "当前聚焦或选中的软件条目给出明确边界与选中态提亮，其余条目退让保持安静。"
+        },
+        {
+          "from": "variable-font-specimen",
+          "raise": "筛选与检索时结果计数即时响应，软件名、一句话用途与元信息保持清晰字阶差。"
+        }
+      ],
+      "risk": "需严格守住列表轻量与详情页深度阅读的边界，避免右栏预览把完整详情页替代掉。",
+      "comp": ".impeccable/mocks/decision/assigned.png"
+    },
+    {
+      "id": "model-pick",
+      "label": "软件包清单索引表 · Package Registry",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "Homebrew Formulae / Winget / Scoop 清单库",
+      "thesis": "像开源包管理器官网一样冷静严谨：表格式单列清单配合平台、SPDX 许可与来源状态标尺，凭事实结构赢得信任。",
+      "palette": ["#F6F7F4", "#FFFFFF", "#161B19", "#0F5C4D"],
+      "materials": ["冷石白清单纸面", "1px 表格式横线", "等宽版本铭牌"],
+      "viewport": "紧凑顶部索引头与全宽搜索过滤条，紧接高可读软件账簿列表；每行清晰对齐软件名称、一句话描述、支持平台、许可证与版本号。",
+      "risk": "高度契合开发者习惯、最稳妥高效，但也是这类软件目录最容易落入的常规优秀解。",
+      "comp": ".impeccable/mocks/decision/model-pick.png"
+    },
+    {
+      "id": "rw-centre-rail-reference-setting",
+      "label": "中轴标尺参考索引 · Centre-Rail Reference",
+      "verdict": "competitive",
+      "lineage": "双栏工程参考手册与中心键控标尺排版",
+      "thesis": "以无圆角 1px 标尺线与中心键轨分割版面：左栏呈目录列表，中轴锁定分类刻度，右栏对照展开版本与校验注记。",
+      "palette": ["#F7F4EC", "#171715", "#B83322"],
+      "materials": ["未漂白骨白纸面", "1px 工程标尺", "朱红索引刻度"],
+      "viewport": "留白页边距内居中排布双栏版芯，中轴键轨用实心或空心方标标出当前分类、官方就绪与备用整理中状态。",
+      "case": "在结构清晰度与状态诚实度上极强，但纯印刷手册气质相对桌面实用软件略偏书卷气。",
+      "risk": "必须全站彻底坚持零圆角与三色纪律，一旦混入通用卡片样式就会失掉灵魂。",
+      "comp": ".impeccable/mocks/decision/challenger-centre-rail.png",
+      "hero": "https://impeccable.style/worlds/cards/rw-centre-rail-reference-setting-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/rw-centre-rail-reference-setting.webp"
+    },
+    {
+      "id": "wayfinding-cartography-signage-terminal-yellow-wayfinding",
+      "label": "航站楼分流导视目录 · Wayfinding Signboard",
+      "verdict": "competitive",
+      "lineage": "国际航空枢纽导视牌与分流指示系统",
+      "thesis": "把找软件、选下载通道做成零歧义的导视牌：吸顶亮黄分类带与黑白反白箭头明确分流「官方直达 ↗」和「网盘备用 ↘」。",
+      "palette": ["#F2C500", "#111214", "#FFFFFF", "#F4F5F6"],
+      "materials": ["高饱和导视黄横幅", "黑底反白图标方格", "边线箭头分流牌"],
+      "viewport": "顶部吸顶导视黄分类检索条，下方排布黑白分流条目牌，右侧直出官方与备用路径状态标识。",
+      "case": "动作路径与双下载入口辨识度极佳，但高饱和导视黄作为高频工具网站在气质上略显强硬。",
+      "risk": "黄色必须严控在导航和分流提示带，不能侵占长段介绍与说明文本的阅读底色。",
+      "hero": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding.webp"
+    },
+    {
+      "id": "emigre-bitmap-specimen",
+      "label": "Emigre 点阵字样刊 · Bitmap Specimen",
+      "verdict": "declined",
+      "lineage": "Emigre 早期点阵字体实验刊",
+      "thesis": "以大号粗糙点阵字作为主标题，开放点阵与平滑渲染切换。",
+      "palette": ["#F4F4F0", "#111111", "#E11D48"],
+      "materials": ["新闻纸白", "整数倍点阵像素", "网点肌理"],
+      "viewport": "超大点阵字标题占据首屏上方，下方分栏排布条目。",
+      "case": "中文粗点阵字体严重损伤工具名和用途的快速阅读，与实用软件库气质脱节。",
+      "kept": "版本号、SHA-256 与快捷键标识锁定锐利清晰的等宽对齐。",
+      "risk": "大面积点阵汉字可读性太低。",
+      "hero": "https://impeccable.style/worlds/cards/emigre-bitmap-specimen-hero.webp"
+    },
+    {
+      "id": "notation-diagram-systems-star-atlas",
+      "label": "星图坐标图谱 · Celestial Star Atlas",
+      "verdict": "declined",
+      "lineage": "夜间天文星图与坐标网版",
+      "thesis": "深蓝夜视底板上用圆点尺寸编码软件权重并辅以坐标网格。",
+      "palette": ["#0B1528", "#F8FAFC", "#EF4444"],
+      "materials": ["深蓝图版", "夜视红注记", "细经纬坐标线"],
+      "viewport": "深色坐标格网散落大小不一的星点与连线名称。",
+      "case": "圆点大小易被误读为虚假热度排行，且在日间搜索场景下扫描效率远低于结构化清单。",
+      "kept": "次级校验信息收入按需展开的检验层，不干扰主列表。",
+      "risk": "违背不编造热度/权重排序的产品约束。",
+      "hero": "https://impeccable.style/worlds/cards/notation-diagram-systems-star-atlas-hero.webp"
+    },
+    {
+      "id": "pop-culture-shelf-streaming-title-card-wall",
+      "label": "流媒体横滑海报墙 · Streaming Card Wall",
+      "verdict": "declined",
+      "lineage": "流媒体平台横滑海报架",
+      "thesis": "多排横向滚动大图卡，聚焦卡片时再放大展开简介与标签。",
+      "palette": ["#121214", "#27272A", "#E5E7EB"],
+      "materials": ["深灰影院底", "横滑卡片轨", "悬停遮罩层"],
+      "viewport": "按分类横向排列的海报方卡，仅当前悬停项显示元信息。",
+      "case": "直接违背不做成花哨海报墙、一眼看清平台许可与版本的底线。",
+      "kept": "当前聚焦条目具备清晰的选中提亮与边界隔离。",
+      "risk": "隐藏关键元数据并强制横滑，效率极低。",
+      "hero": "https://impeccable.style/worlds/cards/pop-culture-shelf-streaming-title-card-wall-hero.webp"
+    },
+    {
+      "id": "variable-font-specimen",
+      "label": "可变字体交互样本 · Variable Font Specimen",
+      "verdict": "declined",
+      "lineage": "字库官网可变轴实时滑块样本",
+      "thesis": "巨幅单字与字重滑块占据视觉焦点，下方陈列字形网格。",
+      "palette": ["#FAF9F6", "#141413", "#2563EB"],
+      "materials": ["纯纸白", "字重滑块控件", "等宽坐标读数"],
+      "viewport": "单一大字填充视口与滑块读数条。",
+      "case": "为字体展示设计，无法服务软件目录、平台过滤与双渠道下载任务。",
+      "kept": "筛选反馈实时无闪烁，关键元信息保持清晰字阶对比。",
+      "risk": "与软件分发站核心功能完全不匹配。",
+      "hero": "https://impeccable.style/worlds/cards/variable-font-specimen-hero.webp"
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "buildPath": {
+    "value": "comp",
+    "toggle": true
+  },
+  "canon": true,
+  "canonCard": {
+    "label": "竞品常规标杆 · 开源软件索引标准型",
+    "thesis": "对齐 Flathub + Homebrew Formulae + 小众软件的成熟信息架构：简洁搜索栏、分类胶囊筛选、干净条目卡片与清晰双下载入口。",
+    "palette": ["#F8FAFC", "#FFFFFF", "#0F172A", "#059669"],
+    "materials": ["浅灰画布", "白底描边卡片", "清晰分类胶囊"],
+    "viewport": "顶部标准导航栏 + 居中的搜索与分类筛选条 + 整齐排列的开源工具卡片行，清晰标注平台、许可证与版本。",
+    "risk": "刻意沿用主流软件目录的熟悉范式，稳妥顺手但品牌区分度较弱。",
+    "wireframe": {
+      "cols": 12,
+      "rows": 10,
+      "regions": [
+        { "label": "顶部导航栏", "x": 0, "y": 0, "w": 12, "h": 1 },
+        { "label": "检索与分类胶囊栏", "x": 1, "y": 2, "w": 10, "h": 2, "accent": true },
+        { "label": "LocalSend 工具条目", "x": 1, "y": 4, "w": 10, "h": 2 },
+        { "label": "Flow Launcher 工具条目", "x": 1, "y": 6, "w": 10, "h": 2 },
+        { "label": "Notepad4 工具条目", "x": 1, "y": 8, "w": 10, "h": 2 }
+      ]
+    }
+  },
+  "steer": true
+}

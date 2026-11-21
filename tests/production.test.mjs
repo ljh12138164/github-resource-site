@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { setTimeout } from "node:timers/promises";
+import { test } from "node:test";
+
+test("Nitro production serves React and routes validated Hono RPC", { timeout: 30_000 }, async (t) => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const port = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+
+  const server = spawn(process.execPath, [".output/server/index.mjs"], {
+    env: { ...process.env, NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const exited = once(server, "exit");
+  let logs = "";
+  server.stdout.on("data", (chunk) => { logs += chunk; });
+  server.stderr.on("data", (chunk) => { logs += chunk; });
+  t.after(async () => { server.kill(); await exited; });
+  const origin = `http://127.0.0.1:${port}`;
+  let ready = false;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (server.exitCode !== null) break;
+    try { ready = (await fetch(`${origin}/api/health`)).ok; } catch { /* Wait for startup. */ }
+    if (ready) break;
+    await setTimeout(100);
+  }
+  assert.ok(ready, logs);
+  const readiness = await fetch(`${origin}/api/ready`);
+  assert.equal(readiness.status, 200, "The production server must connect to PostgreSQL");
+  const catalog = await fetch(`${origin}/api/software`);
+  assert.equal(catalog.status, 200);
+  const { items } = await catalog.json();
+  assert.ok(items.some((item) => item.slug === "localsend"));
+  const detail = await fetch(`${origin}/api/software/localsend`);
+  assert.equal(detail.status, 200);
+  assert.equal((await detail.json()).item.name, "LocalSend");
+
+  const html = await (await fetch(`${origin}/`)).text();
+  assert.match(html, /<div id="root"><\/div>/);
+  assert.doesNotMatch(html, /资源管理/);
+
+  const robotsRes = await fetch(`${origin}/robots.txt`);
+  assert.equal(robotsRes.status, 200);
+  const robotsTxt = await robotsRes.text();
+  assert.match(robotsTxt, /Disallow: \/admin/);
+  assert.match(robotsTxt, /Sitemap: .*\/sitemap\.xml/);
+
+  const sitemapRes = await fetch(`${origin}/sitemap.xml`);
+  assert.equal(sitemapRes.status, 200);
+  const sitemapXml = await sitemapRes.text();
+  assert.match(sitemapXml, /<urlset/);
+  assert.match(sitemapXml, /\/software\/localsend<\/loc>/);
+
+  const llmsRes = await fetch(`${origin}/llms.txt`);
+  assert.equal(llmsRes.status, 200);
+  assert.match(await llmsRes.text(), /LocalSend/);
+
+  const favRes = await fetch(`${origin}/favicon.svg`);
+  assert.equal(favRes.status, 200);
+  const asset = html.match(/src="([^\"]+\.js)"/)?.[1];
+  assert.ok(asset, html);
+  assert.equal((await fetch(new URL(asset, origin))).status, 200);
+  assert.equal((await fetch(`${origin}/software/example`)).status, 200);
+  assert.equal((await fetch(`${origin}/assets/missing.js`)).status, 404);
+  assert.equal((await fetch(`${origin}/admin`)).status, 200);
+  assert.equal(
+    (await fetch(`${origin}/admin`, { headers: { "x-forwarded-for": "203.0.113.10" } })).status,
+    404,
+  );
+  assert.equal(
+    (await fetch(`${origin}/api/admin/software`, { headers: { "x-forwarded-for": "203.0.113.10" } })).status,
+    404,
+  );
+
+  const valid = await fetch(`${origin}/api/repositories/inspect`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ owner: "honojs", name: "hono" }),
+  });
+  assert.equal(valid.status, 200);
+  assert.equal((await valid.json()).repository.fullName, "honojs/hono");
+  const invalid = await fetch(`${origin}/api/repositories/inspect`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ owner: 42, name: "hono" }),
+  });
+  assert.equal(invalid.status, 400);
+  assert.ok((await invalid.json()).issues.length);
+  for (const path of ["/api/unknown", "/api/unknown/nested", "/api"]) {
+    const missing = await fetch(`${origin}${path}`);
+    assert.equal(missing.status, 404, path);
+    assert.deepEqual(await missing.json(), { error: "接口不存在" });
+  }
+});
