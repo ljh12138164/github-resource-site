@@ -243,7 +243,11 @@ function WorkerDashboardBody({ snapshot }: { snapshot: WorkerStatusSnapshot }) {
                         h("td", null, row.stage),
                         h("td", { className: "hist-slug" }, row.slug),
                         h("td", { className: `st ${row.status}` }, STATUS_LABEL[row.status as QueueItemStatus] ?? row.status),
-                        h("td", null, `${(row.durationMs / 1000).toFixed(1)}s`),
+                        h(
+                          "td",
+                          null,
+                          `${((row.status === "running" ? Math.max(row.durationMs, Date.now() - Date.parse(row.startedAt)) : row.durationMs) / 1000).toFixed(1)}s`,
+                        ),
                         h("td", { className: "hist-detail", title: row.detail }, row.detail || "-"),
                       ),
                     ),
