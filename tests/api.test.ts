@@ -407,6 +407,10 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     });
     assert.equal(validPan123.action, "pan123");
     assert.equal(pan123ShareUrlSchema.parse("https://www.123865.com/s/abc1-XYZ9"), "https://www.123865.com/s/abc1-XYZ9");
+    assert.equal(
+      pan123ShareUrlSchema.parse("https://1852367281.share.123pan.cn/123pan/rIIMvd-yG3Kv"),
+      "https://1852367281.share.123pan.cn/123pan/rIIMvd-yG3Kv",
+    );
     assert.throws(() => pan123ShareUrlSchema.parse("https://evil.example/s/abc1"));
 
     // 180,000 字符 README 与 summary 修订时间字段必须通过校验

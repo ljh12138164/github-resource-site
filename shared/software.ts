@@ -41,10 +41,10 @@ export const PAN123_SHARE_HOSTS = new Set([
 
 export const pan123ShareUrlSchema = z.union([
   z.literal(""),
-  httpsUrl.refine(
-    (value) => PAN123_SHARE_HOSTS.has(new URL(value).hostname.toLowerCase()),
-    "请输入 123云盘官方分享地址",
-  ),
+  httpsUrl.refine((value) => {
+    const host = new URL(value).hostname.toLowerCase();
+    return PAN123_SHARE_HOSTS.has(host) || /^[0-9]+\.share\.123pan\.cn$/.test(host);
+  }, "请输入 123云盘官方分享地址"),
 ]);
 
 export const tagItemSchema = z.string().trim().min(1).max(24);
