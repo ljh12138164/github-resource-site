@@ -1,23 +1,24 @@
-interface MirrorPackage {
+interface ReleasePackage {
   version: string;
   os: string;
   arch: string;
   fileName: string;
 }
 
+export const MIRROR_PLATFORMS = ["Windows", "macOS"] as const;
+
 function preference(fileName: string): number {
   const name = fileName.toLowerCase();
   const variant = /(?:^|[-_. ])(?:cli|portable|unsigned)(?=[-_. ]|$)/.test(name) ? 20
     : /(?:^|[-_. ])offline(?=[-_. ]|$)/.test(name) ? 10 : 0;
-  const format = /\.(?:exe|dmg|apk|ipa)$/.test(name) ? 0
-    : /\.(?:msi|msix|pkg)$/.test(name) ? 1 : 2;
+  const format = /\.(?:exe|dmg|apk|ipa|appimage)$/.test(name) ? 0
+    : /\.(?:msi|msix|pkg|deb|rpm)$/.test(name) ? 1 : 2;
   return variant + format;
 }
 
-export function selectMirrorPackages<T extends MirrorPackage>(packages: readonly T[]): T[] {
+export function selectPreferredPackages<T extends ReleasePackage>(packages: readonly T[]): T[] {
   const platforms = new Map<string, T[]>();
   for (const pkg of packages) {
-    if (pkg.os === "Linux") continue;
     const key = `${pkg.version}/${pkg.os}`;
     const candidates = platforms.get(key);
     if (candidates) candidates.push(pkg);
@@ -36,4 +37,8 @@ export function selectMirrorPackages<T extends MirrorPackage>(packages: readonly
     if (preferred.size > 1) preferred.delete("");
     return [...preferred.values()];
   });
+}
+
+export function selectMirrorPackages<T extends ReleasePackage>(packages: readonly T[]): T[] {
+  return selectPreferredPackages(packages.filter((pkg) => MIRROR_PLATFORMS.some((os) => os === pkg.os)));
 }

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { PRESET_TAGS, type Software, type SoftwareListItem, type SoftwarePackage } from "../shared/software.ts";
+import { selectPreferredPackages } from "../shared/mirror-packages.ts";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 
 export function escapeLike(value: string): string {
@@ -106,7 +107,7 @@ export async function querySoftwareDetail(
     .from(softwarePackages)
     .where(eq(softwarePackages.softwareId, item.id))
     .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-  return { item, packages };
+  return { item, packages: selectPreferredPackages(packages) };
 }
 
 export async function queryRelatedSoftware(item: Software, limit = 3): Promise<SoftwareListItem[]> {

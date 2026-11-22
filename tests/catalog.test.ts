@@ -147,12 +147,19 @@ test("remote worker accepts long READMEs, skips stale summaries and picks eligib
   };
   await db().insert(softwarePackages).values({ ...pkg, version: "v1" });
   await db().insert(softwarePackages).values({ ...pkg, version: "v2", os: "Linux", fileName: "test.AppImage" });
+  await db().insert(softwarePackages).values({ ...pkg, version: "v2", os: "Android", fileName: "test.apk" });
+  await db().insert(softwarePackages).values({ ...pkg, version: "v2", os: "iOS", fileName: "test.ipa" });
   assert.equal((await state()).baiduTargets.length, 0);
   const [setup, portable] = await db().insert(softwarePackages).values([
     { ...pkg, version: "v2", arch: "x64" },
     { ...pkg, version: "v2", arch: "x64", fileName: "test-portable.zip" },
   ]).returning();
   assert.ok(setup && portable);
+  const detail = await (await app.request(`/api/software/${slug}`)).json();
+  assert.deepEqual(
+    detail.packages.map((p: { version: string; fileName: string }) => `${p.version}/${p.fileName}`).sort(),
+    ["v1/test.exe", "v2/test.AppImage", "v2/test.apk", "v2/test.exe", "v2/test.ipa"],
+  );
   const mirrorState = await state();
   for (const targets of [mirrorState.baiduTargets, mirrorState.pan123Targets]) {
     assert.equal(targets[0].slug, slug);

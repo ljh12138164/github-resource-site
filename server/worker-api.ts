@@ -4,7 +4,7 @@ import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { PACKAGE_SYNC_BATCH_SIZE, workerIngestInput } from "../shared/worker.ts";
-import { selectMirrorPackages } from "../shared/mirror-packages.ts";
+import { MIRROR_PLATFORMS, selectMirrorPackages } from "../shared/mirror-packages.ts";
 import {
   ensureTagsInDictionary,
   getDictionaryTagNames,
@@ -101,7 +101,7 @@ export const workerApi = new Hono()
       SELECT 1 FROM ${softwarePackages}
       WHERE ${softwarePackages.softwareId} = ${software.id}
         AND ${softwarePackages.version} = ${software.version}
-        AND ${softwarePackages.os} <> 'Linux'
+        AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
     )`;
 
     const queryMirrorTargets = async (urlCol: typeof software.baiduUrl | typeof software.pan123Url, limit: number) => {

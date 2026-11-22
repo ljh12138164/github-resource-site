@@ -11,7 +11,7 @@ import {
 } from "../server/github.ts";
 import { isLlmConfigured, summarizeReadmeWithLocalModel } from "../server/summarize.ts";
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "../shared/worker.ts";
-import { selectMirrorPackages } from "../shared/mirror-packages.ts";
+import { MIRROR_PLATFORMS, selectMirrorPackages } from "../shared/mirror-packages.ts";
 import {
   hasBypyAuth,
   maybeKeepAliveBaiduSession,
@@ -353,7 +353,7 @@ export async function baiduSyncStage(
     SELECT 1 FROM ${softwarePackages}
     WHERE ${softwarePackages.softwareId} = ${software.id}
       AND ${softwarePackages.version} = ${software.version}
-      AND ${softwarePackages.os} <> 'Linux'
+      AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
   )`;
   const baiduCond = and(eq(software.published, true), eq(software.baiduUrl, ""), hasCurrentVersionPkg);
   const rawTargets = await db()
@@ -428,7 +428,7 @@ export async function pan123SyncStage(
     SELECT 1 FROM ${softwarePackages}
     WHERE ${softwarePackages.softwareId} = ${software.id}
       AND ${softwarePackages.version} = ${software.version}
-      AND ${softwarePackages.os} <> 'Linux'
+      AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
   )`;
   const pan123Cond = and(eq(software.published, true), eq(software.pan123Url, ""), hasCurrentVersionPkg);
   const rawTargets = await db()
