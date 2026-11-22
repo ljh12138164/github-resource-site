@@ -211,8 +211,8 @@ export default function Catalog() {
   }, [activeQuery, category, activeTag, platform, sort, loadCatalog]);
 
   useEffect(() => {
-    applyCatalogSeo(items, activeTag, category);
-  }, [items, activeTag, category]);
+    applyCatalogSeo(items, activeTag, category, { query: activeQuery, platform });
+  }, [items, activeTag, category, activeQuery, platform]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

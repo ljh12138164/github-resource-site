@@ -1,7 +1,8 @@
 import { defineHandler } from "nitro";
+import { resolvePublicOrigin } from "../public-origin.ts";
 
 export default defineHandler((event) => {
-  const origin = event.url.origin;
+  const origin = resolvePublicOrigin(event.req, event.url);
   const body = [
     "User-agent: *",
     "Allow: /",

@@ -15,6 +15,7 @@ import {
   querySoftwareDetail,
   queryTagCounts,
 } from "../server/catalog-queries.ts";
+import { resolvePublicOrigin } from "../server/public-origin.ts";
 import { AppShell } from "./App.tsx";
 import {
   SITE_BRAND_NAME,
@@ -80,11 +81,15 @@ function buildHeadHtml(
   const jsonLdTag = seo.jsonLd.length
     ? `<script id="seo-jsonld" type="application/ld+json">${escapeJsonScript(seo.jsonLd)}</script>`
     : "";
+  const googleVerify = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+  const bingVerify = process.env.BING_SITE_VERIFICATION?.trim();
   return [
     `<meta charset="utf-8" />`,
     `<meta name="viewport" content="width=device-width, initial-scale=1" />`,
     `<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)" />`,
     `<meta name="theme-color" content="#eceae4" media="(prefers-color-scheme: light)" />`,
+    googleVerify ? `<meta name="google-site-verification" content="${escapeHtml(googleVerify)}" />` : "",
+    bingVerify ? `<meta name="msvalidate.01" content="${escapeHtml(bingVerify)}" />` : "",
     `<meta name="description" content="${escapeHtml(seo.description)}" />`,
     `<meta name="robots" content="${escapeHtml(seo.robots ?? "index, follow")}" />`,
     `<meta property="og:type" content="website" />`,
@@ -93,9 +98,11 @@ function buildHeadHtml(
     `<meta property="og:title" content="${escapeHtml(seo.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(seo.description)}" />`,
     `<meta property="og:url" content="${escapeHtml(seo.canonicalUrl)}" />`,
-    `<meta name="twitter:card" content="summary" />`,
+    seo.image ? `<meta property="og:image" content="${escapeHtml(seo.image)}" />` : "",
+    `<meta name="twitter:card" content="${seo.image ? "summary_large_image" : "summary"}" />`,
     `<meta name="twitter:title" content="${escapeHtml(seo.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(seo.description)}" />`,
+    seo.image ? `<meta name="twitter:image" content="${escapeHtml(seo.image)}" />` : "",
     `<link rel="canonical" href="${escapeHtml(seo.canonicalUrl)}" />`,
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
     `<title>${escapeHtml(seo.title)}</title>`,
@@ -146,12 +153,13 @@ export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
-    const origin = url.origin;
+    const origin = resolvePublicOrigin(request, url);
+    const publicHref = `${origin}${url.pathname}${url.search}`;
     const assetTags = renderAssetTags();
 
     // Keep /admin strictly CSR-only so SSR never needs admin state or risks hydration mismatch.
     if (pathname === "/admin" || pathname.startsWith("/admin/")) {
-      const seo = buildNotFoundSeo(origin, url.href);
+      const seo = buildNotFoundSeo(origin, publicHref);
       seo.title = `管理后台 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
       const html = renderHtmlDocument(buildHeadHtml(seo, assetTags, false), "", null, assetTags.entryScript);
       return new Response(html, {
@@ -162,7 +170,7 @@ export default {
 
     let status = 200;
     let initialData: InitialPageData = { route: "not-found", pathname };
-    let seo: SeoMetadata = buildNotFoundSeo(origin, url.href);
+    let seo: SeoMetadata = buildNotFoundSeo(origin, publicHref);
 
     if (pathname === "/") {
       if (url.searchParams.toString()) {
@@ -179,7 +187,7 @@ export default {
         categories,
         stats,
       };
-      seo = buildCatalogSeo(items, "", "", origin, url.href);
+      seo = buildCatalogSeo(items, "", "", origin, publicHref, { pathname: "/" });
     } else if (pathname === "/catalog") {
       const q = (url.searchParams.get("q") ?? "").trim();
       const category = url.searchParams.get("category") ?? "";
@@ -207,7 +215,11 @@ export default {
         stats,
         query: { q, category, tag, platform, mirror, sort },
       };
-      seo = buildCatalogSeo(items, tag, category, origin, url.href);
+      seo = buildCatalogSeo(items, tag, category, origin, publicHref, {
+        pathname: "/catalog",
+        query: q,
+        platform,
+      });
     } else if (pathname.startsWith("/software/")) {
       const slug = decodeURIComponent(pathname.slice("/software/".length)).replace(/\/+$/, "");
       const detail = slug ? await querySoftwareDetail(slug) : null;

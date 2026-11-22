@@ -1,9 +1,10 @@
 import { asc, eq } from "drizzle-orm";
 import { defineHandler } from "nitro";
 import { db, software } from "../db.ts";
+import { resolvePublicOrigin } from "../public-origin.ts";
 
 export default defineHandler(async (event) => {
-  const origin = event.url.origin;
+  const origin = resolvePublicOrigin(event.req, event.url);
   let rows: Array<{
     slug: string;
     name: string;

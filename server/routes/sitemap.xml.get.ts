@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { defineHandler } from "nitro";
 import { db, software } from "../db.ts";
+import { resolvePublicOrigin } from "../public-origin.ts";
 
 function escapeXml(value: string): string {
   return value
@@ -12,7 +13,7 @@ function escapeXml(value: string): string {
 }
 
 export default defineHandler(async (event) => {
-  const origin = event.url.origin;
+  const origin = resolvePublicOrigin(event.req, event.url);
   let rows: Array<{ slug: string; updatedAt: string }> = [];
   try {
     rows = await db()
@@ -32,6 +33,7 @@ export default defineHandler(async (event) => {
 
   const urls = [
     `  <url>\n    <loc>${escapeXml(origin)}/</loc>\n    <lastmod>${latestMod}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+    `  <url>\n    <loc>${escapeXml(origin)}/catalog</loc>\n    <lastmod>${latestMod}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.9</priority>\n  </url>`,
     ...rows.map((row) => {
       const mod = row.updatedAt ? new Date(row.updatedAt).toISOString() : nowIso;
       return `  <url>\n    <loc>${escapeXml(`${origin}/software/${encodeURIComponent(row.slug)}`)}</loc>\n    <lastmod>${mod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`;

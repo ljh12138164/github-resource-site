@@ -639,3 +639,81 @@ test("admin and MCP APIs return 404 for proxied, remote host, or non-loopback pe
   });
   assert.equal(isLocalDirectRequest(loopbackPeerReq, { requirePeerIp: true }), true);
 });
+
+test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail metadata", async () => {
+  const { resolvePublicOrigin } = await import("../server/public-origin.ts");
+  const { buildCatalogSeo, buildDetailSeo } = await import("../src/lib/seo.ts");
+
+  const prevPublicUrl = process.env.PUBLIC_URL;
+  delete process.env.PUBLIC_URL;
+  try {
+    const proxiedReq = new Request("http://127.0.0.1:18105/sitemap.xml", {
+      headers: {
+        "x-forwarded-proto": "https, http",
+        "x-forwarded-host": "software.ljhboard.cn",
+      },
+    });
+    assert.equal(resolvePublicOrigin(proxiedReq), "https://software.ljhboard.cn");
+    assert.equal(resolvePublicOrigin(new Request("http://127.0.0.1:3000/")), "http://127.0.0.1:3000");
+
+    process.env.PUBLIC_URL = "https://software.ljhboard.cn/path";
+    assert.equal(resolvePublicOrigin(new Request("http://127.0.0.1:3000/")), "https://software.ljhboard.cn");
+  } finally {
+    if (prevPublicUrl === undefined) delete process.env.PUBLIC_URL;
+    else process.env.PUBLIC_URL = prevPublicUrl;
+  }
+
+  const origin = "https://software.ljhboard.cn";
+  const catalogSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?sort=stars`, { pathname: "/catalog" });
+  assert.equal(catalogSeo.canonicalUrl, `${origin}/catalog`);
+  assert.equal(catalogSeo.robots, "index, follow");
+  assert.equal(
+    (catalogSeo.jsonLd[0] as { potentialAction: { target: string } }).potentialAction.target,
+    `${origin}/catalog?q={search_term_string}`,
+  );
+
+  const searchSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?q=localsend`, {
+    pathname: "/catalog",
+    query: "localsend",
+  });
+  assert.equal(searchSeo.robots, "noindex, follow");
+  assert.equal(searchSeo.canonicalUrl, `${origin}/catalog`);
+
+  const detailSeo = buildDetailSeo(
+    {
+      id: 1,
+      slug: "localsend",
+      name: "LocalSend",
+      summary: "局域网跨平台加密传文件工具。",
+      description: "desc",
+      category: "文件传输",
+      tags: ["文件传输", "网络工具"],
+      repositoryUrl: "https://github.com/localsend/localsend",
+      license: "Apache-2.0",
+      platform: "Windows / macOS / Linux",
+      version: "v1.18.2",
+      officialUrl: "https://github.com/localsend/localsend/releases",
+      baiduUrl: "",
+      baiduBlocked: false,
+      pan123Url: "",
+      sha256: "",
+      readme: "",
+      aiSummary: "",
+      stars: 50000,
+      previewImageUrl: "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png",
+      published: true,
+      clickCount: 10,
+      updatedAt: "2026-11-22T04:48:16.224Z",
+    },
+    [],
+    origin,
+  );
+  assert.equal(detailSeo.canonicalUrl, `${origin}/software/localsend`);
+  assert.equal(detailSeo.image, "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png");
+  const appSchema = detailSeo.jsonLd[0] as Record<string, unknown>;
+  assert.equal(appSchema.url, `${origin}/software/localsend`);
+  assert.equal(appSchema.screenshot, detailSeo.image);
+  assert.equal(appSchema.dateModified, "2026-11-22T04:48:16.224Z");
+  const breadcrumb = detailSeo.jsonLd[1] as { itemListElement: Array<{ item: string }> };
+  assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`);
+});
