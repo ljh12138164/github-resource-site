@@ -82,7 +82,7 @@ function buildHeadHtml(
     ? `<script id="seo-jsonld" type="application/ld+json">${escapeJsonScript(seo.jsonLd)}</script>`
     : "";
   const googleVerify = process.env.GOOGLE_SITE_VERIFICATION?.trim();
-  const bingVerify = process.env.BING_SITE_VERIFICATION?.trim();
+  const bingVerify = process.env.BING_SITE_VERIFICATION?.trim() || "1D97E9469470F8C3242E298438BF37AD";
   return [
     `<meta charset="utf-8" />`,
     `<meta name="viewport" content="width=device-width, initial-scale=1" />`,
