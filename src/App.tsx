@@ -1,9 +1,13 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { Monitor, Moon, Search, Sun } from "lucide-react";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
+import { CommandSearch } from "./components/CommandSearch.tsx";
 import { SITE_BRAND_NAME, SITE_SUBTITLE } from "./lib/seo.ts";
 import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
+import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
 import Detail from "./pages/Detail.tsx";
+import Home from "./pages/Home.tsx";
 
 const Admin = lazy(() => import("./pages/Admin.tsx"));
 
@@ -16,8 +20,8 @@ function isLocalBrowserHost(): boolean {
 function BrandLogo() {
   return (
     <svg
-      width="36"
-      height="36"
+      width="32"
+      height="32"
       viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
@@ -46,53 +50,163 @@ function BrandLogo() {
   );
 }
 
+function ThemeToggle({ mode, setMode }: { mode: ThemeMode; setMode: (next: ThemeMode) => void }) {
+  const options: Array<{ value: ThemeMode; label: string; icon: typeof Sun }> = [
+    { value: "light", label: "浅色模式", icon: Sun },
+    { value: "system", label: "跟随系统", icon: Monitor },
+    { value: "dark", label: "深色模式", icon: Moon },
+  ];
+
+  return (
+    <div
+      className="inline-flex items-center rounded-xl border border-ink-faint bg-paper-dim p-0.5"
+      role="group"
+      aria-label="切换显示主题"
+    >
+      {options.map(({ value, label, icon: Icon }) => {
+        const active = mode === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setMode(value)}
+            title={label}
+            aria-label={label}
+            aria-pressed={active}
+            className={`inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors cursor-pointer ${
+              active ? "bg-surface-focus text-ink shadow-xs" : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            <Icon size={14} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function NotFound() {
   return (
-    <section className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-16 flex flex-col items-start gap-4">
+    <section className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-20 flex flex-col items-start gap-4">
       <h1 className="detail-title m-0 font-bold text-ink">页面不存在</h1>
       <p className="m-0 text-base text-ink-muted">没有找到这个页面或对应的软件记录。</p>
-      <Link className="btn-outline" to="/">
+      <Link
+        className="inline-flex items-center justify-center h-10 px-4 rounded-xl border border-ink-faint bg-paper-dim text-sm font-semibold text-ink hover:border-border-hover hover:bg-surface-focus transition-colors"
+        to="/catalog"
+      >
         回到软件目录
       </Link>
     </section>
   );
 }
 
+const FOOTER_CATEGORIES = ["文件传输", "办公效率", "开发工具", "系统工具", "笔记与知识库", "影音媒体"];
+const FOOTER_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"];
+
 export function AppShell() {
-  const { pathname } = useLocation();
-  const isCatalog = pathname === "/" || pathname.startsWith("/software/");
+  const { pathname, search } = useLocation();
   const allowLocalAdmin = isLocalBrowserHost();
+  const { mode, setMode } = useTheme();
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  const params = new URLSearchParams(search);
+  const isHome = pathname === "/";
+  const isStarsView = pathname === "/catalog" && params.get("sort") === "stars";
+  const isUpdatedView = pathname === "/catalog" && params.get("sort") === "updated";
+  const isCatalogMain = pathname === "/catalog" && !isStarsView && !isUpdatedView;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen((prev) => !prev);
+        return;
+      }
+      if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && pathname !== "/catalog") {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setCommandOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pathname]);
 
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
-      <header className="border-b border-ink-faint bg-paper-dim">
-        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 min-h-[62px] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-7 min-w-0">
-            <Link className="flex items-center gap-3 group" to="/">
+      <header className="site-header sticky top-0 z-40 border-b border-ink-faint">
+        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 h-[58px] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 min-w-0">
+            <Link className="flex items-center gap-2.5 group shrink-0" to="/">
               <BrandLogo />
-              <div className="flex flex-col leading-tight">
-                <span className="font-display text-lg font-bold tracking-tight text-ink">{SITE_BRAND_NAME}</span>
-                <span className="text-xs text-ink-muted">{SITE_SUBTITLE}</span>
-              </div>
+              <span className="font-display text-lg font-bold tracking-tight text-ink">{SITE_BRAND_NAME}</span>
             </Link>
 
-            <nav className="flex items-center gap-1" aria-label="主导航">
+            <nav className="flex items-center gap-0.5 sm:gap-1" aria-label="主导航">
               <Link
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isCatalog ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  isHome ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
                 to="/"
               >
+                首页
+              </Link>
+              <Link
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  isCatalogMain ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                }`}
+                to="/catalog"
+              >
                 软件目录
               </Link>
+              <Link
+                className={`hidden md:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  isStarsView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                }`}
+                to="/catalog?sort=stars"
+              >
+                高星排行
+              </Link>
+              <Link
+                className={`hidden md:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  isUpdatedView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                }`}
+                to="/catalog?sort=updated"
+              >
+                最近更新
+              </Link>
             </nav>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="keycap-secondary inline-flex items-center gap-2 h-8 px-2.5 sm:px-3 rounded-[9px] text-xs text-ink-muted hover:text-ink cursor-pointer"
+              aria-label="打开全局快速搜索"
+            >
+              <Search size={14} aria-hidden="true" />
+              <span className="hidden sm:inline">快速搜索…</span>
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-ink-faint bg-well font-mono text-xs text-ink-muted">
+                ⌘K
+              </kbd>
+            </button>
+
+            <ThemeToggle mode={mode} setMode={setMode} />
           </div>
         </div>
       </header>
 
-      <main className="flex-1 bg-paper">
+      <main className="flex-1 flex flex-col bg-paper">
         <Routes>
-          <Route path="/" element={<Catalog />} />
+          <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
+          <Route path="/catalog" element={<Catalog />} />
           <Route path="/software/:slug" element={<Detail />} />
           {allowLocalAdmin && (
             <Route
@@ -109,12 +223,65 @@ export function AppShell() {
       </main>
 
       <footer className="border-t border-ink-faint bg-paper-dim">
-        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-5 flex flex-wrap justify-between gap-x-6 gap-y-2 text-sm text-ink-muted">
-          <span>
-            {SITE_BRAND_NAME} · {SITE_SUBTITLE}
-          </span>
+        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-10 flex flex-col gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)] gap-10">
+            <div className="flex flex-col gap-3 max-w-[380px]">
+              <Link className="inline-flex items-center gap-2.5 group w-fit" to="/">
+                <BrandLogo />
+                <div className="flex items-baseline gap-2">
+                  <span className="font-display text-base font-bold tracking-tight text-ink">{SITE_BRAND_NAME}</span>
+                  <span className="text-xs text-ink-muted">{SITE_SUBTITLE}</span>
+                </div>
+              </Link>
+              <p className="m-0 text-xs leading-[1.75] text-ink-muted">
+                精选持续维护的 GitHub 开源桌面与跨端软件，直连官方 Release、自动匹配系统架构，附带中文 AI 导读与 SHA-256 校验。
+              </p>
+              <div className="pt-1">
+                <ThemeToggle mode={mode} setMode={setMode} />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <span className="text-xs font-bold text-ink">热门分类</span>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs text-ink-muted">
+                {FOOTER_CATEGORIES.map((cat) => (
+                  <Link
+                    key={cat}
+                    to={`/catalog?category=${encodeURIComponent(cat)}`}
+                    className="hover:text-ink transition-colors w-fit"
+                  >
+                    {cat}
+                  </Link>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <span className="text-xs font-bold text-ink">适用平台</span>
+              <div className="grid grid-cols-2 md:grid-cols-1 gap-x-6 gap-y-2 text-xs text-ink-muted">
+                {FOOTER_PLATFORMS.map((plat) => (
+                  <Link
+                    key={plat}
+                    to={`/catalog?platform=${encodeURIComponent(plat)}`}
+                    className="font-mono hover:text-ink transition-colors w-fit"
+                  >
+                    {plat}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-5 border-t border-ink-faint flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            <span>
+              {SITE_BRAND_NAME} · {SITE_SUBTITLE}
+            </span>
+            <span>软件版权与许可归属各开源项目原作者，安装包直链源自 GitHub Releases</span>
+          </div>
         </div>
       </footer>
+
+      <CommandSearch open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   );
 }

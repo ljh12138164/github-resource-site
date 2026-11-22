@@ -1,14 +1,18 @@
-import type { HTMLAttributes } from "react";
+import { forwardRef, type HTMLAttributes } from "react";
 import { cn } from "../../lib/utils.ts";
 
-export function Card({ className, ...props }: HTMLAttributes<HTMLElement>) {
+export const Card = forwardRef<HTMLElement, HTMLAttributes<HTMLElement>>(function Card(
+  { className, ...props },
+  ref,
+) {
   return (
     <section
-      className={cn("rounded-2xl border border-ink-faint bg-paper-dim text-ink", className)}
+      ref={ref}
+      className={cn("surface-card rounded-2xl text-ink", className)}
       {...props}
     />
   );
-}
+});
 
 export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (

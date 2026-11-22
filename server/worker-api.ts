@@ -13,7 +13,7 @@ import {
   verifyBearerToken,
 } from "./catalog.ts";
 import { db, software, softwarePackages } from "./db.ts";
-import { isRedistributableLicense } from "./github.ts";
+import { extractReadmeSnapshotUrl, isRedistributableLicense } from "./github.ts";
 
 // 远程 Worker API 必须显式配置独立的 WORKER_TOKEN，禁止回退接受仅限本地的 ADMIN_TOKEN
 const workerAuth = bearerAuth({
@@ -155,6 +155,26 @@ export const workerApi = new Hono()
       queryMirrorTargets(software.pan123Url, pan123Limit),
     ]);
 
+    const needsMetaCond = or(
+      eq(software.stars, 0),
+      eq(software.previewImageUrl, ""),
+      isNull(software.pushedAt),
+    );
+    const metaTargets = await db()
+      .select({
+        id: software.id,
+        slug: software.slug,
+        repositoryUrl: software.repositoryUrl,
+        stars: software.stars,
+        pushedAt: software.pushedAt,
+        previewImageUrl: software.previewImageUrl,
+        readme: software.readme,
+      })
+      .from(software)
+      .where(slug ? and(needsMetaCond, eq(software.slug, slug)) : needsMetaCond)
+      .orderBy(asc(software.id))
+      .limit(20);
+
     return c.json(
       {
         existingSlugs: allRows.map((r) => r.slug.toLowerCase()),
@@ -165,6 +185,7 @@ export const workerApi = new Hono()
         summarizeTargets,
         baiduTargets,
         pan123Targets,
+        metaTargets,
       },
       200,
     );
@@ -180,6 +201,8 @@ export const workerApi = new Hono()
 
       if (payload.action === "discover") {
         await ensureTagsInDictionary(payload.tags);
+        const snapshotUrl =
+          payload.previewImageUrl || extractReadmeSnapshotUrl(payload.readme, payload.repositoryUrl);
         const [inserted] = await db()
           .insert(software)
           .values({
@@ -200,6 +223,9 @@ export const workerApi = new Hono()
             aiSummary: payload.aiSummary,
             aiSummaryModel: payload.aiSummaryModel,
             aiSummaryUpdatedAt: sql`now()`,
+            stars: payload.stars ?? 0,
+            ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
+            previewImageUrl: snapshotUrl,
             published: true,
           })
           .onConflictDoNothing({ target: software.slug })
@@ -213,6 +239,20 @@ export const workerApi = new Hono()
 
       const [existing] = await db().select().from(software).where(eq(software.slug, payload.slug)).limit(1);
       if (!existing) return c.json({ error: "软件记录不存在" }, 404);
+
+      if (payload.action === "meta") {
+        const nextPreview = existing.previewImageUrl || (payload.previewImageUrl ?? "");
+        await db()
+          .update(software)
+          .set({
+            stars: payload.stars > 0 ? payload.stars : existing.stars,
+            ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
+            ...(nextPreview !== existing.previewImageUrl ? { previewImageUrl: nextPreview } : {}),
+            updatedAt: sql`now()`,
+          })
+          .where(eq(software.id, existing.id));
+        return c.json({ ok: true }, 200);
+      }
 
       if (payload.action === "packages") {
         await upsertPackagesList(existing.id, payload.version, payload.packages);
@@ -240,9 +280,15 @@ export const workerApi = new Hono()
       }
 
       if (payload.action === "readme") {
+        const snapshotUrl = existing.previewImageUrl || extractReadmeSnapshotUrl(payload.readme, existing.repositoryUrl);
         await db()
           .update(software)
-          .set({ readme: payload.readme, readmeUpdatedAt: sql`now()`, updatedAt: sql`now()` })
+          .set({
+            readme: payload.readme,
+            ...(snapshotUrl && !existing.previewImageUrl ? { previewImageUrl: snapshotUrl } : {}),
+            readmeUpdatedAt: sql`now()`,
+            updatedAt: sql`now()`,
+          })
           .where(eq(software.id, existing.id));
         return c.json({ ok: true }, 200);
       }

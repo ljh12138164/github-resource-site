@@ -22,9 +22,10 @@ interface ProjectAvatarProps {
   repositoryUrl: string;
   name: string;
   className?: string;
+  eager?: boolean;
 }
 
-export function ProjectAvatar({ repositoryUrl, name, className = "" }: ProjectAvatarProps) {
+export function ProjectAvatar({ repositoryUrl, name, className = "", eager = false }: ProjectAvatarProps) {
   const src = githubAvatarUrl(repositoryUrl);
   const [failed, setFailed] = useState(false);
 
@@ -34,20 +35,21 @@ export function ProjectAvatar({ repositoryUrl, name, className = "" }: ProjectAv
 
   return (
     <div
-      className={`flex items-center justify-center rounded-xl border border-ink-faint bg-white p-1.5 overflow-hidden ${className}`}
+      className={`flex items-center justify-center rounded-xl border border-ink-faint overflow-hidden ${className}`}
+      style={{ backgroundColor: "var(--avatar-ground)" }}
     >
       {src && !failed ? (
         <img
           src={src}
           alt={`${name} 项目图标`}
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
           decoding="async"
           referrerPolicy="no-referrer"
-          className="block w-full h-full object-contain rounded-lg"
+          className="block w-full h-full object-contain rounded-[7px]"
           onError={() => setFailed(true)}
         />
       ) : (
-        <span className="font-mono text-lg font-semibold tracking-wider text-paper select-none">
+        <span className="font-mono text-sm font-semibold tracking-wider text-[#111827] select-none">
           {monogram(name)}
         </span>
       )}

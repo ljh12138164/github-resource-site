@@ -66,6 +66,8 @@ export const softwareInput = z.strictObject({
   sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
   readme: z.string().max(200000).default(""),
   aiSummary: z.string().max(20000).default(""),
+  stars: z.coerce.number().int().min(0).max(10_000_000).default(0),
+  previewImageUrl: z.union([z.literal(""), httpsUrl]).default(""),
   published: z.boolean().default(false),
 });
 
@@ -74,6 +76,7 @@ export type Software = SoftwareInput & {
   id: number;
   clickCount: number;
   updatedAt: string;
+  pushedAt?: string | null;
   readmeUpdatedAt?: string | null;
   aiSummaryUpdatedAt?: string | null;
   aiSummaryModel?: string;
@@ -98,16 +101,39 @@ export interface SoftwarePackage {
 
 export type SoftwareListItem = Pick<
   Software,
-  "slug" | "name" | "summary" | "category" | "tags" | "repositoryUrl" | "version" | "license" | "clickCount"
->;
+  | "slug"
+  | "name"
+  | "summary"
+  | "category"
+  | "tags"
+  | "repositoryUrl"
+  | "platform"
+  | "version"
+  | "license"
+  | "stars"
+  | "pushedAt"
+  | "previewImageUrl"
+  | "clickCount"
+> & {
+  hasMirror: boolean;
+  hasPan123: boolean;
+  hasBaidu: boolean;
+};
+
+export interface CatalogStats {
+  totalCount: number;
+  totalStars: number;
+  mirrorCount: number;
+  platforms: Array<{ name: string; count: number }>;
+}
 
 export const catalogQuery = z.object({
   q: z.string().trim().max(100).optional(),
   category: z.string().trim().max(40).optional(),
   tag: z.string().trim().max(24).optional(),
   platform: z.string().trim().max(40).optional(),
-  mirror: z.enum(["baidu", "pan123", ""]).optional(),
-  sort: z.enum(["default", "updated", "clicks"]).optional(),
+  mirror: z.enum(["baidu", "pan123", "any", ""]).optional(),
+  sort: z.enum(["default", "stars", "updated", "clicks"]).optional(),
 });
 
 export const slugParam = z.object({ slug: slugSchema });

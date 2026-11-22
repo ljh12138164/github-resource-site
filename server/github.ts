@@ -317,12 +317,123 @@ const DISCOVERY_TOPICS = [
   "cross-platform-app",
 ] as const;
 
+const NON_SNAPSHOT_IMAGE_RE =
+  /shields\.io|badgen\.net|img\.shields|star-history|opencollective|buymeacoffee|ko-fi\.com|patreon\.com|paypal|sponsors?|contrib\.rocks|contributors?|github-readme-stats|codecov\.io|coveralls\.io|travis-ci|circleci|repology\.org|visitor-badge|komarev\.com|producthunt\.com|trendshift\.io|ossinsight\.io|\/actions\/workflows\/|badge|get-it-on|google-play|app-store|apple-badges|flathub\.org\/api\/badge|snapcraft\.io\/static|microsoft\.com\/store|favicon|avatars\.githubusercontent\.com/i;
+
+const SNAPSHOT_PREFER_RE =
+  /screenshot|preview|demo|showcase|screen|desktop|window|interface|overview|banner|hero|cover|gallery|main[-_]?ui|app[-_]?ui/i;
+
+const LOGO_ONLY_RE = /(?:^|[/\-_.])(?:logo|icon|brand|wordmark|mark)(?:[/\-_.]|$)/i;
+
+function resolveSnapshotAssetUrl(rawUrl: string, repositoryUrl: string): string | null {
+  const cleaned = rawUrl.trim().replace(/^<|>$/g, "").replace(/\s+["'][^"']*["']\s*$/, "").trim();
+  if (!cleaned || cleaned.startsWith("data:") || cleaned.startsWith("#")) return null;
+  const parsedRepo = parseGithubRepo(repositoryUrl);
+
+  let resolved = cleaned;
+  if (!/^https?:\/\//i.test(resolved)) {
+    if (!parsedRepo) return null;
+    const cleanPath = resolved.replace(/^\.?\//, "");
+    resolved = `https://raw.githubusercontent.com/${encodeURIComponent(parsedRepo.owner)}/${encodeURIComponent(parsedRepo.repo)}/HEAD/${cleanPath}`;
+  } else {
+    // 将 github.com/owner/repo/blob/<ref>/<path> 转为可直接渲染的 raw.githubusercontent.com 地址
+    const blobMatch = resolved.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+?)(?:\?raw=true)?$/i);
+    if (blobMatch) {
+      resolved = `https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}/${blobMatch[3]}/${blobMatch[4]}`;
+    }
+  }
+
+  try {
+    const u = new URL(resolved);
+    if (u.protocol !== "https:" || u.username || u.password) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** 从项目 README 中提取最适合作为软件界面快照的高质量 HTTPS 截图地址，自动过滤徽章、赞助按钮与鸣谢区的第三方配图 */
+export function extractReadmeSnapshotUrl(readme: string, repositoryUrl: string): string {
+  if (!readme.trim()) return "";
+  // 截断末尾的鸣谢/赞助/贡献者章节，避免把依赖库 Banner 当成软件自身快照
+  const trimmedReadme = readme.replace(
+    /\n#{1,3}\s+(?:sponsors?|backers?|donat(?:e|ion)|acknowledg(?:e)?ments?|credits?|contributors?|powered\s+by|built\s+with|鸣谢|致谢|赞助)[\s\S]*$/i,
+    "",
+  );
+  const parsedRepo = parseGithubRepo(repositoryUrl);
+  const ownRepoNeedle = parsedRepo ? `${parsedRepo.owner}/${parsedRepo.repo}`.toLowerCase() : "";
+  const ownOwnerNeedle = parsedRepo ? parsedRepo.owner.toLowerCase() : "";
+
+  const candidates: Array<{ url: string; score: number; order: number }> = [];
+  const seen = new Set<string>();
+  let order = 0;
+
+  const consider = (rawUrl: string, alt: string, widthPx?: number, heightPx?: number) => {
+    const url = resolveSnapshotAssetUrl(rawUrl, repositoryUrl);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+
+    const parsedUrl = new URL(url);
+    const pathname = parsedUrl.pathname.toLowerCase();
+    if (/\.(?:ico|mp4|webm|mov|pdf)$/i.test(pathname)) return;
+    if (/\.svg$/i.test(pathname) && !SNAPSHOT_PREFER_RE.test(`${alt} ${pathname}`)) return;
+    if (NON_SNAPSHOT_IMAGE_RE.test(`${url} ${alt}`)) return;
+    if ((widthPx !== undefined && widthPx > 0 && widthPx < 180) || (heightPx !== undefined && heightPx > 0 && heightPx < 120)) {
+      return;
+    }
+
+    const combined = `${alt} ${pathname}`;
+    const isLogoLike = LOGO_ONLY_RE.test(combined) && !SNAPSHOT_PREFER_RE.test(combined);
+    if (isLogoLike) return;
+
+    let score = 10;
+    if (SNAPSHOT_PREFER_RE.test(combined)) score += 35;
+    if (/\.(?:png|webp|jpe?g|gif)$/i.test(pathname)) score += 15;
+    if (/github\.com\/user-attachments\/assets\/|user-images\.githubusercontent\.com/i.test(url)) {
+      score += 22;
+    } else if (ownRepoNeedle && url.toLowerCase().includes(ownRepoNeedle)) {
+      score += 24;
+    } else if (ownOwnerNeedle && parsedUrl.hostname.toLowerCase().includes(ownOwnerNeedle)) {
+      score += 18;
+    } else if (/raw\.githubusercontent\.com/i.test(url)) {
+      // 其他无关仓库的 raw 图片降权，避免误用依赖库 Banner
+      score -= 10;
+    }
+    if (widthPx !== undefined && widthPx >= 400) score += 10;
+
+    candidates.push({ url, score, order: order++ });
+  };
+
+  for (const match of trimmedReadme.matchAll(/!\[([^\]]*)\]\(([^)\s]+(?:\s+["'][^"']*["'])?)\)/g)) {
+    consider(match[2] ?? "", match[1] ?? "");
+  }
+  for (const match of trimmedReadme.matchAll(/<img\b([^>]+)>/gi)) {
+    const attrs = match[1] ?? "";
+    const srcMatch = attrs.match(/\bsrc=["']([^"']+)["']/i);
+    if (!srcMatch) continue;
+    const altMatch = attrs.match(/\balt=["']([^"']*)["']/i);
+    const wMatch = attrs.match(/\bwidth=["']?(\d+)(?:px)?["']?/i);
+    const hMatch = attrs.match(/\bheight=["']?(\d+)(?:px)?["']?/i);
+    consider(
+      srcMatch[1] ?? "",
+      altMatch?.[1] ?? "",
+      wMatch ? Number(wMatch[1]) : undefined,
+      hMatch ? Number(hMatch[1]) : undefined,
+    );
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+  return candidates[0]?.url ?? "";
+}
+
 export interface DiscoveredGithubSoftware {
   slug: string;
   name: string;
   repositoryUrl: string;
   description: string;
   stars: number;
+  pushedAt?: string | null;
+  ogImage?: string;
   license: string;
   platform: string;
   version: string;
@@ -341,6 +452,7 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
   fork?: boolean;
   topics?: string[];
   pushedAt?: string | null;
+  ogImage?: string;
 }> {
   const parsed = parseGithubRepo(repositoryUrl);
   if (!parsed) throw new Error("无效的 GitHub 仓库地址");
@@ -398,9 +510,15 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
   const html = await res.text();
 
   const starTitleMatch =
+    html.match(/"stargazerCount"\s*:\s*(\d+)/i) ||
     html.match(/id="repo-stars-counter-star"[^>]*title="([0-9,]+)"/i) ||
     html.match(/aria-label="([0-9,]+)\s+users?\s+starred\s+this\s+repository"/i);
   const stars = starTitleMatch ? Number(starTitleMatch[1].replaceAll(",", "")) : 0;
+
+  const pushedMatch =
+    html.match(/"(?:pushedAt|committedDate|lastCommitDate)"\s*:\s*"(\d{4}-\d{2}-\d{2}T[^"]+)"/i) ||
+    html.match(/<relative-time[^>]*datetime="(\d{4}-\d{2}-\d{2}T[^"]+)"/i);
+  const pushedAt = pushedMatch ? pushedMatch[1] : null;
 
   const descMatch = html.match(/<meta\s+name="description"\s+content="([^"]*)"/i);
   const rawDesc = descMatch ? descMatch[1] : "";
@@ -408,6 +526,13 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
     .replace(new RegExp(`\\s*-\\s*${owner}/${repo}.*$`, "i"), "")
     .replace(/^Contribute to [^ ]+ development by creating an account on GitHub\.$/i, "")
     .trim();
+
+  const ogImageMatch =
+    html.match(/<meta\s+property="og:image"\s+content="([^"]*)"/i) ||
+    html.match(/<meta\s+content="([^"]*)"\s+property="og:image"/i);
+  const rawOgImage = ogImageMatch ? ogImageMatch[1].trim() : "";
+  // 仅保留作者自定义的仓库封面图（repository-images.githubusercontent.com），不采纳默认文字卡片
+  const ogImage = /^https:\/\/repository-images\.githubusercontent\.com\//i.test(rawOgImage) ? rawOgImage : "";
 
   // 仅从 GitHub 侧边栏 License 图标邻近区域提取许可证，避免误匹配 README 正文中提到的其他项目协议
   const lawSegment = html.match(/octicon-law[\s\S]{0,400}<\/a>/i)?.[0] ?? "";
@@ -430,6 +555,8 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
     stars,
     license,
     archived,
+    pushedAt,
+    ogImage,
   };
 }
 
@@ -495,6 +622,8 @@ export async function discoverGithubSoftwareCandidates(options?: {
             repositoryUrl: repoUrl,
             description: meta.description,
             stars: meta.stars,
+            pushedAt: meta.pushedAt ?? null,
+            ogImage: meta.ogImage ?? "",
             license: meta.license,
             platform,
             version: tag,

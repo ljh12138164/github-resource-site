@@ -5,6 +5,7 @@ export default defineConfig({
   preset: "bun",
   routeRules: {
     "/": { cache: false },
+    "/catalog": { cache: false },
     "/software/**": { cache: false, headers: { "cache-control": "no-store" } },
     "/api/**": { cache: false },
     "/admin": { cache: false },

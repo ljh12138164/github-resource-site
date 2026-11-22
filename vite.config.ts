@@ -75,6 +75,12 @@ function aiWorkerBuildPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [localAdminGuardPlugin(), aiWorkerBuildPlugin(), nitro(), tailwindcss(), react()],
+  ssr: {
+    resolve: {
+      conditions: ["module-sync", "import", "node", "default"],
+      externalConditions: ["module-sync", "import", "node", "default"],
+    },
+  },
   environments: {
     client: {
       build: {

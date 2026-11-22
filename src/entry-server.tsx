@@ -1,7 +1,14 @@
 import { StrictMode } from "react";
 import { renderToString } from "react-dom/server";
-import { StaticRouter } from "react-router-dom";
+import * as ReactRouterDom from "react-router-dom";
+import type { StaticRouterProps } from "react-router-dom";
+
+const StaticRouter =
+  ReactRouterDom.StaticRouter ??
+  (ReactRouterDom as unknown as { default?: { StaticRouter?: React.ComponentType<StaticRouterProps> } }).default
+    ?.StaticRouter!;
 import {
+  queryCatalogStats,
   queryCategoryCounts,
   queryPublishedSoftware,
   queryRelatedSoftware,
@@ -17,7 +24,7 @@ import {
   buildNotFoundSeo,
   type SeoMetadata,
 } from "./lib/seo.ts";
-import { InitialDataProvider, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
+import { InitialDataProvider, type CatalogMirror, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
 import clientAssets from "./entry-client.tsx?assets=client";
 import serverAssets from "./entry-server.tsx?assets=ssr";
 
@@ -33,19 +40,35 @@ function escapeJsonScript(value: unknown): string {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
 
+const DEV_REACT_REFRESH_PREAMBLE = `<script type="module" src="/@vite/client"></script>
+    <script type="module">
+      import RefreshRuntime from "/@react-refresh";
+      RefreshRuntime.injectIntoGlobalHook(window);
+      window.$RefreshReg$ = () => {};
+      window.$RefreshSig$ = () => (type) => type;
+      window.__vite_plugin_react_preamble_installed__ = true;
+    </script>`;
+
 function renderAssetTags() {
   const assets = clientAssets.merge(serverAssets);
-  const cssLinks = assets.css
-    .map((attr) => `<link rel="stylesheet" href="${escapeHtml(attr.href)}" />`)
-    .join("");
+  const devCssFallback =
+    import.meta.env.DEV && assets.css.length === 0
+      ? `<link rel="stylesheet" href="/src/styles.css" />`
+      : "";
+  const cssLinks =
+    assets.css.map((attr) => `<link rel="stylesheet" href="${escapeHtml(attr.href)}" />`).join("") ||
+    devCssFallback;
   const preloadLinks = assets.js
     .map((attr) => `<link rel="modulepreload" href="${escapeHtml(attr.href)}" />`)
     .join("");
+  const devPreamble = import.meta.env.DEV ? DEV_REACT_REFRESH_PREAMBLE : "";
   const entryScript = assets.entry
     ? `<script type="module" src="${escapeHtml(assets.entry)}"></script>`
     : "";
-  return { cssLinks, preloadLinks, entryScript };
+  return { cssLinks, preloadLinks, devPreamble, entryScript };
 }
+
+const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem("openpick-theme")||"system";var d=m==="dark"||(m!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
 function buildHeadHtml(seo: SeoMetadata, assetTags: ReturnType<typeof renderAssetTags>): string {
   const jsonLdTag = seo.jsonLd.length
@@ -54,7 +77,8 @@ function buildHeadHtml(seo: SeoMetadata, assetTags: ReturnType<typeof renderAsse
   return [
     `<meta charset="utf-8" />`,
     `<meta name="viewport" content="width=device-width, initial-scale=1" />`,
-    `<meta name="theme-color" content="#0b0d10" />`,
+    `<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)" />`,
+    `<meta name="theme-color" content="#eceae4" media="(prefers-color-scheme: light)" />`,
     `<meta name="description" content="${escapeHtml(seo.description)}" />`,
     `<meta name="robots" content="${escapeHtml(seo.robots ?? "index, follow")}" />`,
     `<meta property="og:type" content="website" />`,
@@ -69,6 +93,8 @@ function buildHeadHtml(seo: SeoMetadata, assetTags: ReturnType<typeof renderAsse
     `<link rel="canonical" href="${escapeHtml(seo.canonicalUrl)}" />`,
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
     `<title>${escapeHtml(seo.title)}</title>`,
+    `<script>${THEME_INIT_SCRIPT}</script>`,
+    assetTags.devPreamble,
     assetTags.cssLinks,
     assetTags.preloadLinks,
     jsonLdTag,
@@ -76,6 +102,15 @@ function buildHeadHtml(seo: SeoMetadata, assetTags: ReturnType<typeof renderAsse
     .filter(Boolean)
     .join("\n    ");
 }
+
+const DIRECTION_CONTRACT_COMMENT = `<!--
+THESIS: OpenPick frames curated Chinese GitHub open-source software discovery as a tactile Modular Instrument Rack rather than a generic blue-on-black SaaS directory.
+OWN-WORLD: Anodized charcoal (#121316) and brushed warm aluminum (#ECEAE4) chassis, warm ivory (#F3EFE6) ink, machined keycaps with physical depress travel, safety-orange (#FF5A1F) primary triggers, amber (#F59E0B) Star readouts, and emerald (#16A34A) hardware LEDs.
+STORY: Visitors scan trusted desktop open-source apps via real snapshots, GitHub Stars, and OS compatibility, then enter /catalog to filter or /software/:slug for auto-matched Release downloads.
+FIRST VIEWPORT: Full-width rack top bar above a 1px-split asymmetric hero: headline, orange machined CTA, and emerald-LED telemetry left; clean live software snapshot showcase with numbered channel keys right.
+FORM: Modular Instrument Rack (grounded candidate 7; seed key: 5d868225).
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+-->`;
 
 function renderHtmlDocument(
   headHtml: string,
@@ -92,6 +127,7 @@ function renderHtmlDocument(
     ${headHtml}
   </head>
   <body>
+    ${DIRECTION_CONTRACT_COMMENT}
     <div id="root">${appHtml}</div>
     ${dataScript}
     ${entryScript}
@@ -122,17 +158,38 @@ export default {
     let seo: SeoMetadata = buildNotFoundSeo(origin, url.href);
 
     if (pathname === "/") {
+      if (url.searchParams.toString()) {
+        return Response.redirect(`${origin}/catalog?${url.searchParams.toString()}`, 302);
+      }
+      const [items, categories, stats] = await Promise.all([
+        queryPublishedSoftware({ sort: "stars" }),
+        queryCategoryCounts(),
+        queryCatalogStats(),
+      ]);
+      initialData = {
+        route: "home",
+        items,
+        categories,
+        stats,
+      };
+      seo = buildCatalogSeo(items, "", "", origin, url.href);
+    } else if (pathname === "/catalog") {
       const q = (url.searchParams.get("q") ?? "").trim();
       const category = url.searchParams.get("category") ?? "";
       const tag = url.searchParams.get("tag") ?? "";
+      const platform = url.searchParams.get("platform") ?? "";
+      const rawMirror = url.searchParams.get("mirror");
+      const mirror: CatalogMirror =
+        rawMirror === "any" || rawMirror === "pan123" || rawMirror === "baidu" ? rawMirror : "";
       const rawSort = url.searchParams.get("sort");
       const sort: CatalogSort =
-        rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
+        rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
 
-      const [items, categories, tags] = await Promise.all([
-        queryPublishedSoftware({ q, category, tag, sort }),
+      const [items, categories, tags, stats] = await Promise.all([
+        queryPublishedSoftware({ q, category, tag, platform, mirror, sort }),
         queryCategoryCounts(),
         queryTagCounts(),
+        queryCatalogStats(),
       ]);
 
       initialData = {
@@ -140,7 +197,8 @@ export default {
         items,
         categories,
         tags,
-        query: { q, category, tag, sort },
+        stats,
+        query: { q, category, tag, platform, mirror, sort },
       };
       seo = buildCatalogSeo(items, tag, category, origin, url.href);
     } else if (pathname.startsWith("/software/")) {

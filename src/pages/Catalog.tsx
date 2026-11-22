@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Search, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import gsap from "gsap";
+import { Filter, Loader2, Search, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { PRESET_TAGS, type SoftwareListItem } from "../../shared/software.ts";
+import { PRESET_TAGS, type CatalogStats, type SoftwareListItem } from "../../shared/software.ts";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -10,22 +11,26 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { api } from "../lib/api.ts";
 import { responseError } from "../lib/errors.ts";
 import { applyCatalogSeo } from "../lib/seo.ts";
-import { useInitialData } from "../lib/ssr-data.ts";
+import { type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
 
-const SORT_OPTIONS: Array<{ value: "default" | "clicks" | "updated"; label: string }> = [
-  { value: "default", label: "综合排序" },
+const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
+  { value: "default", label: "综合推荐" },
+  { value: "stars", label: "Star 最多" },
+  { value: "updated", label: "最近活跃" },
   { value: "clicks", label: "点击最多" },
-  { value: "updated", label: "最近更新" },
 ];
+
+const PLATFORM_OPTIONS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
 export default function Catalog() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeQuery = searchParams.get("q") ?? "";
   const category = searchParams.get("category") ?? "";
   const activeTag = searchParams.get("tag") ?? "";
+  const platform = searchParams.get("platform") ?? "";
   const rawSort = searchParams.get("sort");
-  const sort: "default" | "updated" | "clicks" =
-    rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
+  const sort: CatalogSort =
+    rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
 
   const initialData = useInitialData();
   const matchedInitial =
@@ -33,6 +38,8 @@ export default function Catalog() {
     initialData.query.q === activeQuery.trim() &&
     initialData.query.category === category &&
     initialData.query.tag === activeTag &&
+    initialData.query.platform === platform &&
+    initialData.query.mirror === "" &&
     initialData.query.sort === sort
       ? initialData
       : null;
@@ -53,14 +60,20 @@ export default function Catalog() {
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number> | null>(
     () => initialCategoryState?.counts ?? null,
   );
-  const [tagList, setTagList] = useState<string[]>(() =>
-    matchedInitial?.tags.length ? matchedInitial.tags.map((row) => row.name) : [...PRESET_TAGS],
+  const [tagEntries, setTagEntries] = useState<Array<{ name: string; count: number }>>(() =>
+    matchedInitial?.tags.length
+      ? matchedInitial.tags
+      : PRESET_TAGS.map((name) => ({ name, count: 0 })),
   );
+  const [stats, setStats] = useState<CatalogStats | null>(() => matchedInitial?.stats ?? null);
   const [totalCount, setTotalCount] = useState<number>(() => initialCategoryState?.total ?? 0);
   const [draftQuery, setDraftQuery] = useState(activeQuery);
-  const [filtersOpen, setFiltersOpen] = useState(Boolean(category));
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(!matchedInitial);
   const [error, setError] = useState("");
+
+  const gridRef = useRef<HTMLDivElement>(null);
+  const filterDrawerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const slashFocusAtRef = useRef<number>(0);
   const skipInitialMetaRef = useRef(Boolean(matchedInitial));
@@ -75,21 +88,24 @@ export default function Catalog() {
       q?: string;
       category?: string;
       tag?: string;
-      sort?: "default" | "updated" | "clicks";
+      platform?: string;
+      sort?: CatalogSort;
     }) => {
       const next = new URLSearchParams();
       const qVal = (patch.q !== undefined ? patch.q : activeQuery).trim();
       const catVal = patch.category !== undefined ? patch.category : category;
       const tagVal = patch.tag !== undefined ? patch.tag : activeTag;
+      const platVal = patch.platform !== undefined ? patch.platform : platform;
       const sortVal = patch.sort !== undefined ? patch.sort : sort;
 
       if (qVal) next.set("q", qVal);
       if (catVal) next.set("category", catVal);
       if (tagVal) next.set("tag", tagVal);
+      if (platVal) next.set("platform", platVal);
       if (sortVal !== "default") next.set("sort", sortVal);
       setSearchParams(next, { replace: true });
     },
-    [activeQuery, category, activeTag, sort, setSearchParams],
+    [activeQuery, category, activeTag, platform, sort, setSearchParams],
   );
 
   useEffect(() => {
@@ -128,7 +144,17 @@ export default function Catalog() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data || !Array.isArray(data.items) || !data.items.length) return;
-        setTagList(data.items.map((row) => row.name));
+        setTagEntries(data.items);
+      })
+      .catch(() => {});
+
+    api.api.stats
+      .$get({}, { init: { signal: controller.signal } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.totalCount === "number") {
+          setStats(data);
+        }
       })
       .catch(() => {});
 
@@ -140,7 +166,8 @@ export default function Catalog() {
       q: string,
       cat: string,
       tag: string,
-      srt: "default" | "updated" | "clicks",
+      plat: string,
+      srt: CatalogSort,
       signal?: AbortSignal,
     ) => {
       setLoading(true);
@@ -152,6 +179,7 @@ export default function Catalog() {
               ...(q.trim() ? { q: q.trim() } : {}),
               ...(cat ? { category: cat } : {}),
               ...(tag ? { tag } : {}),
+              ...(plat ? { platform: plat } : {}),
               ...(srt !== "default" ? { sort: srt } : {}),
             },
           },
@@ -178,9 +206,9 @@ export default function Catalog() {
       return;
     }
     const controller = new AbortController();
-    void loadCatalog(activeQuery, category, activeTag, sort, controller.signal);
+    void loadCatalog(activeQuery, category, activeTag, platform, sort, controller.signal);
     return () => controller.abort();
-  }, [activeQuery, category, activeTag, sort, loadCatalog]);
+  }, [activeQuery, category, activeTag, platform, sort, loadCatalog]);
 
   useEffect(() => {
     applyCatalogSeo(items, activeTag, category);
@@ -204,6 +232,39 @@ export default function Catalog() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  useEffect(() => {
+    if (!filtersOpen || !filterDrawerRef.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const tween = gsap.fromTo(
+      filterDrawerRef.current,
+      { opacity: 0, y: -6 },
+      { opacity: 1, y: 0, duration: 0.22, ease: "power2.out", clearProps: "transform,opacity" },
+    );
+    return () => {
+      tween.kill();
+    };
+  }, [filtersOpen]);
+
+  useEffect(() => {
+    if (!gridRef.current || !items.length) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        ".catalog-card-item",
+        { y: 10, opacity: 0 },
+        {
+          y: 0,
+          opacity: 1,
+          duration: 0.28,
+          stagger: { each: 0.03, amount: 0.18 },
+          ease: "power2.out",
+          clearProps: "transform,opacity",
+        },
+      );
+    }, gridRef);
+    return () => ctx.revert();
+  }, [items]);
+
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     applyFilter({ q: draftQuery });
@@ -215,9 +276,12 @@ export default function Catalog() {
     searchInputRef.current?.focus();
   };
 
-  const handleResetAll = () => {
+  // 清空筛选留在当前目录页 /catalog，绝不跳回首页
+  const handleResetFilters = () => {
     setDraftQuery("");
-    setSearchParams(new URLSearchParams(), { replace: true });
+    const next = new URLSearchParams();
+    if (sort !== "default") next.set("sort", sort);
+    setSearchParams(next, { replace: true });
   };
 
   const preferredCats = ["文件传输", "办公效率", "开发工具"];
@@ -228,207 +292,337 @@ export default function Catalog() {
     ...preferredCats.filter((c) => rawCats.includes(c)),
     ...rawCats.filter((c) => !preferredCats.includes(c)),
   ];
-  const effectiveTotal = categoryCounts ? totalCount : items.length;
-  const activeFilterCount = (category ? 1 : 0) + (activeTag ? 1 : 0);
+
+  const availableTags = useMemo(() => {
+    const withCount = tagEntries.filter((t) => t.count > 0).sort((a, b) => b.count - a.count);
+    return withCount.length > 0 ? withCount : tagEntries;
+  }, [tagEntries]);
+
+  const effectiveTotal = stats?.totalCount ?? (categoryCounts ? totalCount : items.length);
+  const activeFacetCount = (category ? 1 : 0) + (activeTag ? 1 : 0) + (platform ? 1 : 0);
   const fromSearch = searchParams.toString() ? `?${searchParams.toString()}` : "";
+
+  const activeChips: Array<{ key: string; label: string; onClear: () => void }> = [];
+  if (activeQuery) {
+    activeChips.push({
+      key: "q",
+      label: `关键词: ${activeQuery}`,
+      onClear: () => {
+        setDraftQuery("");
+        applyFilter({ q: "" });
+      },
+    });
+  }
+  if (category) activeChips.push({ key: "cat", label: `分类: ${category}`, onClear: () => applyFilter({ category: "" }) });
+  if (platform) activeChips.push({ key: "plat", label: `平台: ${platform}`, onClear: () => applyFilter({ platform: "" }) });
+  if (activeTag) activeChips.push({ key: "tag", label: `标签: #${activeTag}`, onClear: () => applyFilter({ tag: "" }) });
+
+  const pageTitle =
+    category ||
+    (activeTag ? `#${activeTag}` : "") ||
+    (platform ? `${platform} 开源软件` : "") ||
+    (sort === "stars" ? "高星开源排行" : sort === "updated" ? "最近活跃更新" : "全部开源软件");
 
   return (
     <div className="bg-paper">
-      <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4">
-        <section className="pt-11 pb-7 max-[720px]:pt-7 max-[720px]:pb-5 text-center" aria-label="站点概览与搜索">
-          <h1 className="hero-headline m-0 font-bold text-ink">
-            精选真正好用的开源桌面与跨端软件
-          </h1>
+      <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 lg:py-10">
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+          <h1 className="m-0 text-2xl sm:text-3xl font-bold tracking-tight text-ink">{pageTitle}</h1>
+          <span className="font-mono tabular-nums text-xs text-ink-muted">
+            共 {items.length}
+            {effectiveTotal > items.length ? ` / ${effectiveTotal}` : ""} 款开源软件
+          </span>
+        </div>
 
-          <form
-            className="mt-6 max-w-[780px] mx-auto flex flex-wrap sm:flex-nowrap items-center gap-2.5"
-            onSubmit={handleSubmit}
-            role="search"
-            aria-label="软件搜索"
-          >
-            <label className="sr-only" htmlFor="catalog-search">
-              搜索软件名称、标签或功能
-            </label>
-            <div className="relative flex-1 min-w-[220px] flex items-center">
-              <span className="pointer-events-none absolute left-3.5 text-ink-muted flex items-center" aria-hidden="true">
-                <Search size={16} />
-              </span>
-              <Input
-                id="catalog-search"
-                ref={searchInputRef}
-                className="pl-10 pr-14"
-                type="text"
-                value={draftQuery}
-                onChange={(event) => {
-                  let next = event.target.value;
-                  if (Date.now() - slashFocusAtRef.current < 120 && draftQuery === "" && next.startsWith("/")) {
-                    next = next.slice(1);
-                  }
-                  slashFocusAtRef.current = 0;
-                  setDraftQuery(next);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && draftQuery) {
-                    event.preventDefault();
-                    handleClearSearch();
-                  }
-                }}
-                placeholder="搜索软件名称、标签或功能…（按 / 聚焦）"
-              />
+        {/* Search + embedded Filter button + Sort */}
+        <form
+          className="flex flex-wrap sm:flex-nowrap items-center gap-2.5"
+          onSubmit={handleSubmit}
+          role="search"
+          aria-label="软件搜索"
+        >
+          <label className="sr-only" htmlFor="catalog-search">
+            搜索软件名称、标签或功能
+          </label>
+          <div className="relative flex-1 min-w-[240px] flex items-center">
+            <span className="pointer-events-none absolute left-3.5 text-ink-muted flex items-center" aria-hidden="true">
+              {loading ? <Loader2 size={16} className="animate-spin text-signal-hover" /> : <Search size={16} />}
+            </span>
+            <Input
+              id="catalog-search"
+              ref={searchInputRef}
+              className="pl-10 pr-28"
+              type="text"
+              value={draftQuery}
+              onChange={(event) => {
+                let next = event.target.value;
+                if (Date.now() - slashFocusAtRef.current < 120 && draftQuery === "" && next.startsWith("/")) {
+                  next = next.slice(1);
+                }
+                slashFocusAtRef.current = 0;
+                setDraftQuery(next);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && draftQuery) {
+                  event.preventDefault();
+                  handleClearSearch();
+                }
+              }}
+              placeholder="搜索软件名称、用途、平台或标签…（按 / 聚焦）"
+            />
+            <div className="absolute right-1.5 flex items-center gap-1">
               {draftQuery && (
-                <Button
+                <button
                   type="button"
-                  variant="ghost"
-                  size="xs"
                   onClick={handleClearSearch}
-                  className="absolute right-2"
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
                   aria-label="清空搜索词"
                 >
-                  清空
-                </Button>
+                  <X size={14} />
+                </button>
               )}
-            </div>
-
-            <Button
-              type="button"
-              variant={filtersOpen || category ? "default" : "secondary"}
-              size="lg"
-              onClick={() => setFiltersOpen((prev) => !prev)}
-              aria-expanded={filtersOpen}
-            >
-              <SlidersHorizontal size={15} />
-              <span>分类{category ? " (1)" : ""}</span>
-            </Button>
-
-            <Select
-              value={sort}
-              onValueChange={(val) => applyFilter({ sort: val as "default" | "updated" | "clicks" })}
-            >
-              <SelectTrigger aria-label="排序方式">
-                <SelectValue placeholder="综合排序" />
-              </SelectTrigger>
-              <SelectContent>
-                {SORT_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </form>
-
-          {/* Preset & AI Tags Pill Bar */}
-          <div
-            className="mt-4 max-w-[900px] mx-auto flex flex-wrap items-center justify-center gap-2"
-            role="group"
-            aria-label="按标签筛选"
-          >
-            <Button
-              type="button"
-              variant={activeTag === "" && category === "" ? "pillActive" : "pill"}
-              size="pill"
-              onClick={() => applyFilter({ tag: "", category: "" })}
-            >
-              全部
-            </Button>
-            {tagList.map((tag) => {
-              const active = activeTag === tag;
-              return (
-                <Button
-                  key={tag}
-                  type="button"
-                  variant={active ? "pillActive" : "pill"}
-                  size="pill"
-                  onClick={() => applyFilter({ tag: active ? "" : tag })}
-                >
-                  {tag}
-                </Button>
-              );
-            })}
-
-            {(activeQuery || activeFilterCount > 0) && (
               <Button
                 type="button"
-                variant="ghost"
+                variant={filtersOpen || activeFacetCount > 0 ? "default" : "secondary"}
                 size="sm"
-                onClick={handleResetAll}
-                className="underline underline-offset-4"
+                onClick={() => setFiltersOpen((prev) => !prev)}
+                aria-expanded={filtersOpen}
+                className="h-8 px-2.5 text-xs"
               >
-                重置 ({items.length}/{effectiveTotal})
+                <Filter size={13} />
+                <span>筛选{activeFacetCount > 0 ? ` (${activeFacetCount})` : ""}</span>
               </Button>
-            )}
+            </div>
           </div>
 
-          {filtersOpen && (
-            <Card className="mt-4 max-w-[780px] mx-auto p-4 text-left flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold tracking-[0.06em] text-ink-muted">按软件分类筛选</span>
-                <span className="font-mono text-xs text-ink-muted">
-                  当前显示 {items.length} / {effectiveTotal} 款软件
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant={category === "" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => applyFilter({ category: "" })}
-                >
-                  全部分类 ({effectiveTotal})
-                </Button>
-                {displayCategories.map((cat) => {
-                  const active = category === cat;
-                  const count = categoryCounts?.[cat] ?? items.filter((i) => i.category === cat).length;
-                  return (
-                    <Button
-                      key={cat}
-                      type="button"
-                      variant={active ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => applyFilter({ category: active ? "" : cat })}
-                    >
-                      {cat} ({count})
-                    </Button>
-                  );
-                })}
-              </div>
-            </Card>
-          )}
-        </section>
+          <Select value={sort} onValueChange={(val) => applyFilter({ sort: val as CatalogSort })}>
+            <SelectTrigger aria-label="排序方式" className="w-full sm:w-auto">
+              <SelectValue placeholder="综合推荐">
+                {SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? "综合推荐"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {SORT_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </form>
 
-        <section className="pb-14" aria-label="软件卡片目录">
+        {/* Expandable 3-column Faceted Filter Panel */}
+        {filtersOpen && (
+          <Card ref={filterDrawerRef} className="mt-3 p-5 flex flex-col gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-ink">
+                  <span>软件分类</span>
+                  {category && (
+                    <button
+                      type="button"
+                      onClick={() => applyFilter({ category: "" })}
+                      className="text-signal-hover hover:underline cursor-pointer font-medium"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {displayCategories.map((cat) => {
+                    const active = category === cat;
+                    const count = categoryCounts?.[cat] ?? 0;
+                    return (
+                      <Button
+                        key={cat}
+                        type="button"
+                        variant={active ? "default" : "outline"}
+                        size="xs"
+                        onClick={() => applyFilter({ category: active ? "" : cat, tag: "" })}
+                      >
+                        <span>{cat}</span>
+                        {count > 0 && <span className="font-mono opacity-75">({count})</span>}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-ink">
+                  <span>适用平台</span>
+                  {platform && (
+                    <button
+                      type="button"
+                      onClick={() => applyFilter({ platform: "" })}
+                      className="text-signal-hover hover:underline cursor-pointer font-medium"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PLATFORM_OPTIONS.map((plat) => {
+                    const active = platform === plat;
+                    const count = stats?.platforms.find((p) => p.name === plat)?.count;
+                    return (
+                      <Button
+                        key={plat}
+                        type="button"
+                        variant={active ? "default" : "outline"}
+                        size="xs"
+                        onClick={() => applyFilter({ platform: active ? "" : plat })}
+                      >
+                        <span className="font-mono">{plat}</span>
+                        {count !== undefined && <span className="font-mono opacity-75">({count})</span>}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-ink">
+                  <span>功能标签</span>
+                  {activeTag && (
+                    <button
+                      type="button"
+                      onClick={() => applyFilter({ tag: "" })}
+                      className="text-signal-hover hover:underline cursor-pointer font-medium"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableTags.slice(0, 12).map((tag) => {
+                    const active = activeTag === tag.name;
+                    return (
+                      <Button
+                        key={tag.name}
+                        type="button"
+                        variant={active ? "default" : "outline"}
+                        size="xs"
+                        onClick={() => applyFilter({ tag: active ? "" : tag.name, category: "" })}
+                      >
+                        <span>{tag.name}</span>
+                        {tag.count > 0 && <span className="font-mono opacity-75">({tag.count})</span>}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {activeChips.length > 0 && (
+              <div className="pt-3 border-t border-ink-faint flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs text-ink-muted hover:text-ink underline underline-offset-4 cursor-pointer"
+                >
+                  清空筛选条件
+                </button>
+              </div>
+            )}
+          </Card>
+        )}
+
+        {/* Active Filter Chips Bar */}
+        {activeChips.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {activeChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={chip.onClear}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-signal-hover/40 bg-signal-bg text-signal-hover hover:border-signal-hover transition-colors cursor-pointer"
+                  title="点击移除该筛选"
+                >
+                  <span>{chip.label}</span>
+                  <X size={12} />
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-xs font-medium text-ink-muted hover:text-ink underline underline-offset-4 cursor-pointer"
+            >
+              清空筛选
+            </button>
+          </div>
+        )}
+
+        {/* 3-Column Software Card Grid */}
+        <div className="mt-6">
           {error ? (
-            <Card className="flex flex-wrap items-center gap-4 p-6 text-base font-medium text-ink" role="alert">
+            <Card className="flex flex-wrap items-center justify-between gap-4 p-6 text-sm font-medium text-ink" role="alert">
               <span>目录加载失败：{error}</span>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => void loadCatalog(activeQuery, category, activeTag, sort)}
+                size="sm"
+                onClick={() => void loadCatalog(activeQuery, category, activeTag, platform, sort)}
               >
                 重试
               </Button>
             </Card>
           ) : loading && items.length === 0 ? (
-            <Card className="p-8 text-base font-medium text-ink-muted" role="status">
-              正在加载软件目录…
-            </Card>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5" role="status" aria-label="正在加载软件目录">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="surface-card rounded-2xl p-5 h-[220px] flex flex-col justify-between animate-pulse"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-surface-focus" />
+                    <div className="flex-1 flex flex-col gap-2">
+                      <div className="h-4 w-1/2 rounded bg-surface-focus" />
+                      <div className="h-3 w-1/3 rounded bg-surface-focus" />
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <div className="h-3 w-full rounded bg-surface-focus" />
+                    <div className="h-3 w-4/5 rounded bg-surface-focus" />
+                  </div>
+                  <div className="flex flex-col gap-2 pt-2">
+                    <div className="h-2.5 w-full rounded bg-surface-focus" />
+                    <div className="h-2.5 w-full rounded bg-surface-focus" />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : items.length === 0 ? (
-            <Card className="flex flex-wrap items-center justify-between gap-4 p-8 text-base font-medium text-ink">
-              <span>没有找到匹配当前筛选条件的软件。</span>
-              {(activeQuery || activeFilterCount > 0) && (
-                <Button type="button" variant="outline" onClick={handleResetAll}>
+            <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-8 text-sm">
+              <div>
+                <div className="font-semibold text-ink">没有找到符合当前筛选条件的开源软件</div>
+                <div className="text-xs text-ink-muted mt-1">
+                  可以尝试移除部分筛选条件，或更换关键词重新检索。
+                </div>
+              </div>
+              {activeChips.length > 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={handleResetFilters}>
                   清空筛选
                 </Button>
               )}
             </Card>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div
+              ref={gridRef}
+              className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 transition-opacity duration-150 ${
+                loading ? "opacity-60" : "opacity-100"
+              }`}
+            >
               {items.map((item) => (
-                <SoftwareCard key={item.slug} item={item} fromSearch={fromSearch} />
+                <div key={item.slug} className="catalog-card-item">
+                  <SoftwareCard item={item} fromSearch={fromSearch} />
+                </div>
               ))}
             </div>
           )}
-        </section>
+        </div>
       </div>
     </div>
   );

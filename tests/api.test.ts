@@ -281,9 +281,28 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   const {
     ensurePublicSearchQuery,
     extractReadmeInstallClues,
+    extractReadmeSnapshotUrl,
     isRedistributableLicense,
     verifyRepoIngestEligibility,
   } = await import("../server/github.ts");
+  assert.equal(
+    extractReadmeSnapshotUrl(
+      [
+        "![Build](https://img.shields.io/badge/build-pass-green)",
+        '<img src="./assets/logo.png" width="64" />',
+        "![Main App Screenshot](./docs/screenshot-main.png)",
+      ].join("\n"),
+      "https://github.com/localsend/localsend",
+    ),
+    "https://raw.githubusercontent.com/localsend/localsend/HEAD/docs/screenshot-main.png",
+  );
+  assert.equal(
+    extractReadmeSnapshotUrl(
+      '![Badge](https://img.shields.io/github/stars/foo/bar) <img src="https://github.com/foo/bar/blob/main/media/preview.webp?raw=true" width="800" />',
+      "https://github.com/foo/bar",
+    ),
+    "https://raw.githubusercontent.com/foo/bar/main/media/preview.webp",
+  );
   const { parseRepoReviewJson } = await import("../server/summarize.ts");
   assert.equal(ensurePublicSearchQuery("topic:cli stars:>=30"), "topic:cli stars:>=30 is:public");
   assert.equal(ensurePublicSearchQuery("topic:cli is:public"), "topic:cli is:public");

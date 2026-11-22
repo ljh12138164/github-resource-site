@@ -14,7 +14,7 @@ module.exports = {
       autorestart: true,
       // 78 表示网盘分享链接创建/鉴权失败等致命配置异常，PM2 收到后直接停止任务、不再循环重启
       stop_exit_codes: [78],
-      max_memory_restart: "512M",
+      max_memory_restart: "1G",
       kill_timeout: 15000,
       restart_delay: 5000,
       env: {

@@ -16,6 +16,7 @@ import {
 } from "../shared/software.ts";
 import { parseBaiduShareText } from "./baidu.ts";
 import {
+  queryCatalogStats,
   queryCategoryCounts,
   queryPublishedSoftware,
   querySoftwareDetail,
@@ -23,8 +24,10 @@ import {
 } from "./catalog-queries.ts";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
+  extractReadmeSnapshotUrl,
   fetchGithubReadme,
   fetchGithubReleasePackages,
+  fetchGithubRepoHtmlMetadata,
   fetchLatestGithubReleaseTag,
   parseGithubRepo,
 } from "./github.ts";
@@ -227,6 +230,10 @@ export const catalog = new Hono()
     const items = await queryTagCounts();
     return c.json({ items }, 200);
   })
+  .get("/stats", async (c) => {
+    const stats = await queryCatalogStats();
+    return c.json(stats, 200);
+  })
   .get("/software", zValidator("query", catalogQuery), async (c) => {
     const query = c.req.valid("query");
     const items = await queryPublishedSoftware(query);
@@ -318,12 +325,49 @@ export const catalog = new Hono()
     const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
     if (!existing) return c.json({ error: "软件不存在" }, 404);
     const { readme } = await fetchGithubReadme(existing.repositoryUrl);
+    const snapshot = existing.previewImageUrl || extractReadmeSnapshotUrl(readme, existing.repositoryUrl);
     const [item] = await db()
       .update(software)
-      .set({ readme, readmeUpdatedAt: sql`now()`, updatedAt: sql`now()` })
+      .set({
+        readme,
+        ...(snapshot && !existing.previewImageUrl ? { previewImageUrl: snapshot } : {}),
+        readmeUpdatedAt: sql`now()`,
+        updatedAt: sql`now()`,
+      })
       .where(eq(software.id, existing.id))
       .returning();
     return c.json({ item: item! }, 200);
+  })
+  .post("/admin/software/:id/sync-meta", zValidator("param", idParam), async (c) => {
+    const { id } = c.req.valid("param");
+    const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
+    if (!existing) return c.json({ error: "软件不存在" }, 404);
+    try {
+      const meta = await fetchGithubRepoHtmlMetadata(existing.repositoryUrl);
+      let readme = existing.readme;
+      if (!readme.trim()) {
+        try {
+          readme = (await fetchGithubReadme(existing.repositoryUrl)).readme;
+        } catch {
+          // Best-effort README fetch for snapshot extraction.
+        }
+      }
+      const extracted = extractReadmeSnapshotUrl(readme, existing.repositoryUrl) || meta.ogImage || "";
+      const nextPreview = existing.previewImageUrl || extracted;
+      const [item] = await db()
+        .update(software)
+        .set({
+          stars: meta.stars > 0 ? meta.stars : existing.stars,
+          ...(meta.pushedAt ? { pushedAt: meta.pushedAt } : {}),
+          ...(nextPreview !== existing.previewImageUrl ? { previewImageUrl: nextPreview } : {}),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(software.id, existing.id))
+        .returning();
+      return c.json({ item: item! }, 200);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : "同步 GitHub 元数据失败" }, 400);
+    }
   })
   .post("/admin/software/:id/sync-packages", zValidator("param", idParam), async (c) => {
     const { id } = c.req.valid("param");

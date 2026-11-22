@@ -3,8 +3,10 @@ import { ensureTagsInDictionary, getDictionaryTagNames, recordPackageMirror, syn
 import { db, software, softwarePackages } from "../server/db.ts";
 import {
   discoverGithubSoftwareCandidates,
+  extractReadmeSnapshotUrl,
   fetchGithubReadme,
   fetchGithubReleasePackages,
+  fetchGithubRepoHtmlMetadata,
   fetchLatestGithubReleaseTag,
   isRedistributableLicense,
   parseGithubRepo,
@@ -92,6 +94,8 @@ export async function discoverGithubSoftwareStage(
         cand.packages.find((p) => Boolean(p.sha256))?.sha256 ??
         "";
 
+      const snapshotUrl = extractReadmeSnapshotUrl(readme, cand.repositoryUrl) || cand.ogImage || "";
+
       const [inserted] = await db()
         .insert(software)
         .values({
@@ -112,6 +116,9 @@ export async function discoverGithubSoftwareStage(
           aiSummary,
           aiSummaryModel: model,
           aiSummaryUpdatedAt: sql`now()`,
+          stars: cand.stars,
+          ...(cand.pushedAt ? { pushedAt: cand.pushedAt } : {}),
+          previewImageUrl: snapshotUrl,
           published: true,
         })
         .onConflictDoNothing({ target: software.slug })
@@ -230,14 +237,61 @@ export async function syncReadmesStage(
     }
     try {
       const { readme } = await fetchGithubReadme(item.repositoryUrl);
+      const snapshotUrl = item.previewImageUrl || extractReadmeSnapshotUrl(readme, item.repositoryUrl);
       await db()
         .update(software)
-        .set({ readme, readmeUpdatedAt: sql`now()`, updatedAt: sql`now()` })
+        .set({
+          readme,
+          ...(snapshotUrl && !item.previewImageUrl ? { previewImageUrl: snapshotUrl } : {}),
+          readmeUpdatedAt: sql`now()`,
+          updatedAt: sql`now()`,
+        })
         .where(eq(software.id, item.id));
       synced++;
       workerLogger.info("readme", `fetched README for ${item.slug}`, { chars: readme.length });
     } catch (error) {
       workerLogger.warn("readme", `fetch failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return synced;
+}
+
+/**
+ * 补齐缺失的 GitHub Star 数、最近活跃时间与软件界面快照（从 README 截图或仓库自定义封面提取）。
+ */
+export async function syncMetaStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<number> {
+  const needsMeta = or(eq(software.stars, 0), eq(software.previewImageUrl, ""), isNull(software.pushedAt));
+  const whereClause = config.targetSlug ? and(needsMeta, eq(software.slug, config.targetSlug)) : needsMeta;
+  const pending = await db().select().from(software).where(whereClause).orderBy(asc(software.id)).limit(20);
+
+  let synced = 0;
+  for (const item of pending) {
+    if (isStopping()) break;
+    if (config.dryRun) continue;
+    try {
+      const meta = await fetchGithubRepoHtmlMetadata(item.repositoryUrl);
+      const extracted = item.previewImageUrl || extractReadmeSnapshotUrl(item.readme, item.repositoryUrl) || meta.ogImage || "";
+      await db()
+        .update(software)
+        .set({
+          stars: meta.stars > 0 ? meta.stars : item.stars,
+          ...(meta.pushedAt ? { pushedAt: meta.pushedAt } : {}),
+          ...(extracted !== item.previewImageUrl ? { previewImageUrl: extracted } : {}),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(software.id, item.id));
+      synced++;
+      workerLogger.info("meta", `synced GitHub meta for ${item.slug}`, {
+        stars: meta.stars,
+        hasSnapshot: Boolean(extracted),
+      });
+    } catch (error) {
+      workerLogger.warn("meta", `meta sync failed for ${item.slug}`, {
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -559,6 +613,15 @@ interface RemoteWorkerState {
     sha256: string;
     packages: BaiduSyncPackage[];
   }>;
+  metaTargets?: Array<{
+    id: number;
+    slug: string;
+    repositoryUrl: string;
+    stars: number;
+    pushedAt?: string | null;
+    previewImageUrl: string;
+    readme: string;
+  }>;
 }
 
 async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL): Promise<T> {
@@ -669,6 +732,7 @@ async function runRemoteWorkerSweep(
           cand.packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256)?.sha256 ??
           cand.packages.find((p) => Boolean(p.sha256))?.sha256 ??
           "";
+        const snapshotUrl = extractReadmeSnapshotUrl(readme, cand.repositoryUrl) || cand.ogImage || "";
         await postRemoteIngest(config, {
           action: "discover",
           slug: cand.slug,
@@ -686,6 +750,9 @@ async function runRemoteWorkerSweep(
           readme,
           aiSummary,
           aiSummaryModel: model,
+          stars: cand.stars,
+          pushedAt: cand.pushedAt ?? null,
+          previewImageUrl: snapshotUrl,
           packages: cand.packages,
         });
         discovered++;
@@ -817,6 +884,30 @@ async function runRemoteWorkerSweep(
       workerLogger.warn("readme", `fetch failed for ${item.slug}`, { error: msg });
     } finally {
       workerStatus.clearCurrentTask();
+    }
+  }
+
+  for (const item of state.metaTargets ?? []) {
+    if (isStopping() || config.dryRun) break;
+    try {
+      const meta = await fetchGithubRepoHtmlMetadata(item.repositoryUrl);
+      const previewImageUrl =
+        item.previewImageUrl || extractReadmeSnapshotUrl(item.readme, item.repositoryUrl) || meta.ogImage || "";
+      await postRemoteIngest(config, {
+        action: "meta",
+        slug: item.slug,
+        stars: meta.stars,
+        pushedAt: meta.pushedAt ?? null,
+        previewImageUrl,
+      });
+      workerLogger.info("meta", `remote synced GitHub meta for ${item.slug}`, {
+        stars: meta.stars,
+        hasSnapshot: Boolean(previewImageUrl),
+      });
+    } catch (error) {
+      workerLogger.warn("meta", `meta sync failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -1022,6 +1113,7 @@ export async function runWorkerSweep(
   const discovered = await discoverGithubSoftwareStage(config, isStopping);
   const packagesSynced = await syncPackagesStage(config, isStopping);
   const readmesSynced = await syncReadmesStage(config, isStopping);
+  await syncMetaStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   let baiduSynced = 0;
   let pan123Synced = 0;

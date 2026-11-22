@@ -21,9 +21,11 @@ const fields = [
   { name: "platform", label: "支持平台", value: "Windows", type: "text", wide: false, placeholder: "例如 Windows / macOS" },
   { name: "version", label: "版本", value: "", type: "text", wide: false, placeholder: "例如 v1.18.2" },
   { name: "license", label: "许可证", value: "", type: "text", wide: false, placeholder: "例如 MIT" },
+  { name: "stars", label: "GitHub Stars", value: "0", type: "number", wide: false, placeholder: "例如 55000" },
   { name: "summary", label: "一句话简介", value: "", type: "text", wide: true, placeholder: "说明核心用途" },
   { name: "repositoryUrl", label: "GitHub 仓库地址", value: "", type: "url", wide: true, placeholder: "https://github.com/owner/repo" },
   { name: "officialUrl", label: "官方发布页或下载地址", value: "", type: "url", wide: true, placeholder: "https://github.com/owner/repo/releases" },
+  { name: "previewImageUrl", label: "软件快照图地址（可留空自动提取）", value: "", type: "url", wide: true, placeholder: "https://raw.githubusercontent.com/..." },
   { name: "baiduUrl", label: "百度网盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://pan.baidu.com/s/..." },
   { name: "pan123Url", label: "123云盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://www.123pan.com/s/..." },
   { name: "sha256", label: "主包 SHA-256 校验值（可留空）", value: "", type: "text", wide: true, placeholder: "64 位十六进制哈希" },
@@ -141,7 +143,7 @@ export default function Admin() {
     }
   }
 
-  async function runAdminItemAction(kind: "sync-readme" | "sync-packages" | "summarize") {
+  async function runAdminItemAction(kind: "sync-readme" | "sync-packages" | "sync-meta" | "summarize") {
     if (!editing) return;
     setBusy(true);
     setError("");
@@ -152,7 +154,9 @@ export default function Admin() {
           ? await api.api.admin.software[":id"]["sync-readme"].$post({ param: { id: String(editing.id) } }, { headers })
           : kind === "sync-packages"
             ? await api.api.admin.software[":id"]["sync-packages"].$post({ param: { id: String(editing.id) } }, { headers })
-            : await api.api.admin.software[":id"].summarize.$post({ param: { id: String(editing.id) } }, { headers });
+            : kind === "sync-meta"
+              ? await api.api.admin.software[":id"]["sync-meta"].$post({ param: { id: String(editing.id) } }, { headers })
+              : await api.api.admin.software[":id"].summarize.$post({ param: { id: String(editing.id) } }, { headers });
       if (!response.ok) throw new Error(await responseError(response));
       const payload = await response.json();
       await load();
@@ -164,7 +168,9 @@ export default function Admin() {
           ? "已从 GitHub 拉取最新 README。"
           : kind === "sync-packages"
             ? "已同步 GitHub Release 多平台安装包与 SHA-256。"
-            : "已用本地模型生成 AI 概要。",
+            : kind === "sync-meta"
+              ? "已同步 GitHub Star 数、最近活跃时间与界面快照。"
+              : "已用本地模型生成 AI 概要。",
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
@@ -210,6 +216,7 @@ export default function Admin() {
         id: _id,
         clickCount: _clicks,
         updatedAt: _updatedAt,
+        pushedAt: _pushedAt,
         readmeUpdatedAt: _rAt,
         aiSummaryUpdatedAt: _aAt,
         aiSummaryModel: _m,
@@ -460,6 +467,15 @@ export default function Admin() {
                         onClick={() => void runAdminItemAction("sync-packages")}
                       >
                         同步多端安装包 ({editingPackages.length})
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => void runAdminItemAction("sync-meta")}
+                      >
+                        同步 Star/快照
                       </Button>
                       <Button
                         type="button"

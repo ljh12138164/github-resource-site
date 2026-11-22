@@ -1,15 +1,23 @@
 import { createContext, useContext } from "react";
-import type { Software, SoftwareListItem, SoftwarePackage } from "../../shared/software.ts";
+import type { CatalogStats, Software, SoftwareListItem, SoftwarePackage } from "../../shared/software.ts";
 
-export type CatalogSort = "default" | "updated" | "clicks";
+export type CatalogSort = "default" | "stars" | "updated" | "clicks";
+export type CatalogMirror = "" | "any" | "pan123" | "baidu";
 
 export type InitialPageData =
+  | {
+      route: "home";
+      items: SoftwareListItem[];
+      categories: Array<{ name: string; count: number }>;
+      stats: CatalogStats;
+    }
   | {
       route: "catalog";
       items: SoftwareListItem[];
       categories: Array<{ name: string; count: number }>;
       tags: Array<{ name: string; count: number }>;
-      query: { q: string; category: string; tag: string; sort: CatalogSort };
+      stats: CatalogStats;
+      query: { q: string; category: string; tag: string; platform: string; mirror: CatalogMirror; sort: CatalogSort };
     }
   | {
       route: "detail";

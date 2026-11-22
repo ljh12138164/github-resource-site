@@ -7,7 +7,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
       <input
         ref={ref}
         className={cn(
-          "w-full h-[44px] px-3.5 rounded-xl border border-ink-faint bg-paper-dim text-[15px] text-ink placeholder:text-ink-muted focus:border-signal-hover focus:bg-surface-focus transition-colors disabled:opacity-50",
+          "w-full h-[44px] px-3.5 rounded-[10px] border border-ink-faint bg-well text-[14.5px] text-ink placeholder:text-ink-muted focus:border-signal focus:bg-paper-dim transition-colors disabled:opacity-50",
           className,
         )}
         {...props}
@@ -22,7 +22,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
       <textarea
         ref={ref}
         className={cn(
-          "w-full p-3.5 rounded-xl border border-ink-faint bg-paper-dim text-[15px] leading-[1.65] text-ink placeholder:text-ink-muted focus:border-signal-hover focus:bg-surface-focus transition-colors disabled:opacity-50",
+          "w-full p-3.5 rounded-[10px] border border-ink-faint bg-well text-[14.5px] leading-[1.65] text-ink placeholder:text-ink-muted focus:border-signal focus:bg-paper-dim transition-colors disabled:opacity-50",
           className,
         )}
         {...props}

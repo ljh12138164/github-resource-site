@@ -10,7 +10,7 @@ export function TabsList({
 }: ComponentPropsWithoutRef<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
-      className={cn("inline-flex flex-wrap items-center gap-1.5", className)}
+      className={cn("inline-flex flex-wrap items-center gap-1.5 p-1 rounded-[10px] border border-ink-faint bg-well", className)}
       {...props}
     />
   );
@@ -23,7 +23,7 @@ export function TabsTrigger({
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        "px-3 py-1 rounded-lg border border-ink-faint bg-paper text-xs font-semibold text-ink-muted cursor-pointer transition-colors hover:text-ink hover:border-border-hover data-[state=active]:border-signal-hover data-[state=active]:bg-signal data-[state=active]:text-white",
+        "relative px-3.5 py-1.5 rounded-[7px] text-xs font-semibold text-ink-muted cursor-pointer transition-all hover:text-ink data-[state=active]:bg-surface-elevated data-[state=active]:text-ink data-[state=active]:shadow-xs data-[state=active]:border data-[state=active]:border-border-hover",
         className,
       )}
       {...props}

@@ -1,5 +1,11 @@
 import { and, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
-import { PRESET_TAGS, type Software, type SoftwareListItem, type SoftwarePackage } from "../shared/software.ts";
+import {
+  PRESET_TAGS,
+  type CatalogStats,
+  type Software,
+  type SoftwareListItem,
+  type SoftwarePackage,
+} from "../shared/software.ts";
 import { selectPreferredPackages } from "../shared/mirror-packages.ts";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 
@@ -37,13 +43,49 @@ export async function queryTagCounts(): Promise<Array<{ name: string; count: num
   return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
 }
 
+const KNOWN_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
+
+export async function queryCatalogStats(): Promise<CatalogStats> {
+  const rows = await db()
+    .select({
+      stars: software.stars,
+      platform: software.platform,
+      baiduUrl: software.baiduUrl,
+      pan123Url: software.pan123Url,
+    })
+    .from(software)
+    .where(eq(software.published, true));
+
+  let totalStars = 0;
+  let mirrorCount = 0;
+  const platCounts = new Map<string, number>(KNOWN_PLATFORMS.map((p) => [p, 0]));
+
+  for (const row of rows) {
+    totalStars += row.stars ?? 0;
+    if (row.baiduUrl || row.pan123Url) mirrorCount++;
+    const lower = (row.platform ?? "").toLowerCase();
+    for (const p of KNOWN_PLATFORMS) {
+      if (lower.includes(p.toLowerCase())) {
+        platCounts.set(p, (platCounts.get(p) ?? 0) + 1);
+      }
+    }
+  }
+
+  return {
+    totalCount: rows.length,
+    totalStars,
+    mirrorCount,
+    platforms: KNOWN_PLATFORMS.map((name) => ({ name, count: platCounts.get(name) ?? 0 })).filter((p) => p.count > 0),
+  };
+}
+
 export interface PublishedSoftwareFilters {
   q?: string;
   category?: string;
   tag?: string;
   platform?: string;
   mirror?: string;
-  sort?: "default" | "updated" | "clicks";
+  sort?: "default" | "stars" | "updated" | "clicks";
 }
 
 const softwareListFields = {
@@ -53,9 +95,16 @@ const softwareListFields = {
   category: software.category,
   tags: software.tags,
   repositoryUrl: software.repositoryUrl,
+  platform: software.platform,
   version: software.version,
   license: software.license,
+  stars: software.stars,
+  pushedAt: software.pushedAt,
+  previewImageUrl: software.previewImageUrl,
   clickCount: software.clickCount,
+  hasPan123: sql<boolean>`(${software.pan123Url} <> '')`,
+  hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
+  hasMirror: sql<boolean>`(${software.pan123Url} <> '' OR ${software.baiduUrl} <> '')`,
 };
 
 export async function queryPublishedSoftware(filters: PublishedSoftwareFilters = {}): Promise<SoftwareListItem[]> {
@@ -78,13 +127,16 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
   if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
   if (mirror === "pan123") conditions.push(sql`${software.pan123Url} <> ''`);
+  if (mirror === "any") conditions.push(sql`(${software.baiduUrl} <> '' OR ${software.pan123Url} <> '')`);
 
   const orderBy =
-    sort === "clicks"
-      ? [desc(software.clickCount), asc(software.id)]
-      : sort === "updated"
-        ? [desc(software.updatedAt), asc(software.id)]
-        : [asc(software.id)];
+    sort === "stars"
+      ? [desc(software.stars), desc(software.clickCount), asc(software.id)]
+      : sort === "clicks"
+        ? [desc(software.clickCount), desc(software.stars), asc(software.id)]
+        : sort === "updated"
+          ? [desc(sql`coalesce(${software.pushedAt}, ${software.updatedAt})`), asc(software.id)]
+          : [desc(software.stars), desc(software.clickCount), asc(software.id)];
 
   return db()
     .select(softwareListFields)
@@ -115,7 +167,7 @@ export async function queryRelatedSoftware(item: Software, limit = 3): Promise<S
     .select(softwareListFields)
     .from(software)
     .where(and(eq(software.published, true), ne(software.slug, item.slug)))
-    .orderBy(asc(software.id))
+    .orderBy(desc(software.stars), asc(software.id))
     .limit(100);
   const sameCat = rows.filter((entry) => entry.category === item.category);
   const others = rows.filter((entry) => entry.category !== item.category);
