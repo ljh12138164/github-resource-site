@@ -175,6 +175,46 @@ test("remote worker accepts long READMEs, skips stale summaries and picks eligib
   assert.equal((await app.request(`${download}/baidu?packageId=${setup.id}`)).headers.get("location"), baiduUrl);
   assert.equal((await app.request(`${download}/baidu?packageId=${portable.id}`)).status, 404);
   assert.equal((await app.request(`${download}/official?packageId=${portable.id}`)).status, 302);
+
+  // 模拟百度网盘资源违规后自动清空并拉黑百度同步，同时不影响 123云盘队列
+  assert.equal((await post({ action: "baidu-block", slug, reason: "百度网盘-链接不存在" })).status, 200);
+  assert.equal((await app.request(`${download}/baidu`)).status, 404);
+  assert.equal((await app.request(`${download}/baidu?packageId=${setup.id}`)).status, 404);
+  const blockedState = await state();
+  assert.equal(blockedState.baiduTargets.length, 0);
+  assert.equal(blockedState.pan123Targets[0]?.slug, slug);
+
+  // 新版本发布同步应直接覆盖安装包记录，不保留历史版本
+  assert.equal(
+    (
+      await post({
+        action: "packages",
+        slug,
+        version: "v3",
+        officialUrl: "https://github.com/example/tool/releases/tag/v3",
+        sha256: "c".repeat(64),
+        isNewLatestRelease: true,
+        packages: [
+          {
+            fileName: "test-v3.exe",
+            os: "Windows",
+            arch: "x64",
+            format: "EXE",
+            sizeLabel: "10 MB",
+            officialUrl: "https://github.com/example/tool/releases/download/v3/test-v3.exe",
+            sha256: "c".repeat(64),
+          },
+        ],
+      })
+    ).status,
+    200,
+  );
+  const afterUpgrade = await (await app.request(`/api/software/${slug}`)).json();
+  assert.equal(afterUpgrade.item.version, "v3");
+  assert.deepEqual(
+    afterUpgrade.packages.map((p: { version: string; fileName: string }) => `${p.version}/${p.fileName}`),
+    ["v3/test-v3.exe"],
+  );
 });
 
 test("local and remote workers check releases beyond the first 50 records", async (t) => {

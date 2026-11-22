@@ -22,7 +22,6 @@ import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { api } from "../lib/api.ts";
 import {
@@ -57,9 +56,6 @@ export default function Detail() {
 
   const [item, setItem] = useState<Item | null>(() => (matchedDetail?.item as Item | undefined) ?? null);
   const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
-  const [selectedVersion, setSelectedVersion] = useState<string>(
-    () => matchedDetail?.item.version || matchedDetail?.packages[0]?.version || "",
-  );
   const [contentTab, setContentTab] = useState<string>(() =>
     matchedDetail?.item.aiSummary ? "summary" : "readme",
   );
@@ -149,7 +145,6 @@ export default function Detail() {
           setItem(data.item);
           const loadedPkgs = (data.packages ?? []) as SoftwarePackage[];
           setPackages(loadedPkgs);
-          setSelectedVersion(data.item.version || loadedPkgs[0]?.version || "");
           setContentTab(data.item.aiSummary ? "summary" : loadedPkgs.length > 0 ? "packages" : "readme");
           applyDetailSeo(data.item, loadedPkgs);
         }
@@ -197,17 +192,6 @@ export default function Detail() {
     });
   }
 
-  const availableVersions = useMemo(() => {
-    const list: string[] = [];
-    if (item?.version) list.push(item.version);
-    for (const pkg of packages) {
-      if (pkg.version && !list.includes(pkg.version)) list.push(pkg.version);
-    }
-    return list;
-  }, [packages, item]);
-
-  const activeVersion = selectedVersion || availableVersions[0] || "";
-
   const latestVersionPackages = useMemo(() => {
     if (!item?.version) return packages;
     const exact = packages.filter((p) => p.version === item.version);
@@ -219,20 +203,15 @@ export default function Detail() {
     [latestVersionPackages, device],
   );
 
-  const versionPackages = useMemo(
-    () => (activeVersion ? packages.filter((p) => p.version === activeVersion) : packages),
-    [packages, activeVersion],
-  );
-
   const availableOsTabs = useMemo(() => {
     const set = new Set<string>();
-    for (const pkg of versionPackages) set.add(pkg.os);
+    for (const pkg of latestVersionPackages) set.add(pkg.os);
     return Array.from(set);
-  }, [versionPackages]);
+  }, [latestVersionPackages]);
 
   const filteredPackages = useMemo(
-    () => (osTab === "all" ? versionPackages : versionPackages.filter((p) => p.os === osTab)),
-    [versionPackages, osTab],
+    () => (osTab === "all" ? latestVersionPackages : latestVersionPackages.filter((p) => p.os === osTab)),
+    [latestVersionPackages, osTab],
   );
 
   const parsedPlatforms = useMemo(() => (item ? parsePlatforms(item.platform) : []), [item]);
@@ -466,7 +445,7 @@ export default function Detail() {
                                     </Button>
                                   )}
                                   {pkg.baiduUrl && (
-                                    <Button asChild variant="verified" size="sm">
+                                    <Button asChild variant={pkg.pan123Url ? "outline" : "verified"} size="sm">
                                       <a
                                         href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}
                                         target="_blank"
@@ -474,7 +453,7 @@ export default function Detail() {
                                         onClick={recordLocalClick}
                                       >
                                         <Cloud size={14} />
-                                        <span>百度网盘</span>
+                                        <span>备用网盘</span>
                                       </a>
                                     </Button>
                                   )}
@@ -512,7 +491,7 @@ export default function Detail() {
                             </Button>
                           )}
                           {item.baiduUrl && (
-                            <Button asChild variant="verified" size="sm">
+                            <Button asChild variant={item.pan123Url ? "outline" : "verified"} size="sm">
                               <a
                                 href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu`}
                                 target="_blank"
@@ -520,7 +499,7 @@ export default function Detail() {
                                 onClick={recordLocalClick}
                               >
                                 <Cloud size={14} />
-                                <span>百度网盘镜像</span>
+                                <span>备用网盘</span>
                                 <ArrowUpRight size={14} />
                               </a>
                             </Button>
@@ -582,7 +561,7 @@ export default function Detail() {
                               onClick={recordLocalClick}
                               className="inline-flex items-center gap-1 text-verified-text hover:underline"
                             >
-                              <span>百度网盘总链</span>
+                              <span>备用网盘总链</span>
                               <ArrowUpRight size={12} />
                             </a>
                           )}
@@ -683,7 +662,7 @@ export default function Detail() {
                                   size="xs"
                                   onClick={() => setOsTab("all")}
                                 >
-                                  全部 ({versionPackages.length})
+                                  全部 ({latestVersionPackages.length})
                                 </Button>
                                 {availableOsTabs.map((osName) => (
                                   <Button
@@ -693,30 +672,14 @@ export default function Detail() {
                                     size="xs"
                                     onClick={() => setOsTab(osName)}
                                   >
-                                    {osName} ({versionPackages.filter((p) => p.os === osName).length})
+                                    {osName} ({latestVersionPackages.filter((p) => p.os === osName).length})
                                   </Button>
                                 ))}
                               </div>
-
-                              {availableVersions.length > 1 && (
-                                <Select
-                                  value={activeVersion}
-                                  onValueChange={(ver) => {
-                                    setSelectedVersion(ver);
-                                    setOsTab("all");
-                                  }}
-                                >
-                                  <SelectTrigger className="h-8 min-w-[140px] px-2.5 text-xs font-mono" aria-label="选择发行版本">
-                                    <SelectValue placeholder="选择版本" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {availableVersions.map((ver) => (
-                                      <SelectItem key={ver} value={ver} className="font-mono text-xs">
-                                        {ver === item.version ? `${ver} (最新)` : `${ver} (历史版本)`}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
+                              {item.version && (
+                                <Badge variant="mono" className="shrink-0">
+                                  当前版本 {item.version}
+                                </Badge>
                               )}
                             </div>
 
@@ -774,14 +737,14 @@ export default function Detail() {
                                         </Button>
                                       )}
                                       {pkg.baiduUrl && (
-                                        <Button asChild variant="verified" size="xs">
+                                        <Button asChild variant={pkg.pan123Url ? "outline" : "verified"} size="xs">
                                           <a
                                             href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             onClick={recordLocalClick}
                                           >
-                                            百度网盘
+                                            备用网盘
                                           </a>
                                         </Button>
                                       )}
@@ -872,15 +835,15 @@ export default function Detail() {
                         <dd className="m-0 font-mono tabular-nums text-ink shrink-0">{packages.length} 个</dd>
                       </div>
                       <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">国内网盘</dt>
+                        <dt className="text-ink-muted shrink-0">国内镜像</dt>
                         <span className="leader-line" aria-hidden="true" />
                         <dd className="m-0 text-ink shrink-0">
                           {item.pan123Url && item.baiduUrl
-                            ? "123云盘 / 百度"
+                            ? "123云盘 / 备用线路"
                             : item.pan123Url
                               ? "123云盘"
                               : item.baiduUrl
-                                ? "百度网盘"
+                                ? "备用线路"
                                 : "暂无"}
                         </dd>
                       </div>

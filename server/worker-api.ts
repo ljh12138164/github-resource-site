@@ -6,12 +6,14 @@ import { z } from "zod";
 import { PACKAGE_SYNC_BATCH_SIZE, workerIngestInput } from "../shared/worker.ts";
 import { MIRROR_PLATFORMS, selectMirrorPackages } from "../shared/mirror-packages.ts";
 import {
+  clearBaiduMirror,
   ensureTagsInDictionary,
   getDictionaryTagNames,
   recordPackageMirror,
   upsertPackagesList,
   verifyBearerToken,
 } from "./catalog.ts";
+import { isBaiduSensitiveSoftware } from "./baidu.ts";
 import { db, software, softwarePackages } from "./db.ts";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "./github.ts";
 
@@ -104,12 +106,23 @@ export const workerApi = new Hono()
         AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
     )`;
 
-    const queryMirrorTargets = async (urlCol: typeof software.baiduUrl | typeof software.pan123Url, limit: number) => {
-      const cond = and(eq(software.published, true), eq(urlCol, ""), hasCurrentVersionPkg);
+    const queryMirrorTargets = async (
+      urlCol: typeof software.baiduUrl | typeof software.pan123Url,
+      limit: number,
+      isBaidu: boolean,
+    ) => {
+      const cond = and(
+        eq(software.published, true),
+        eq(urlCol, ""),
+        ...(isBaidu ? [eq(software.baiduBlocked, false)] : []),
+        hasCurrentVersionPkg,
+      );
       const raw = await db()
         .select({
           id: software.id,
           slug: software.slug,
+          name: software.name,
+          repositoryUrl: software.repositoryUrl,
           version: software.version,
           license: software.license,
           sha256: software.sha256,
@@ -119,7 +132,9 @@ export const workerApi = new Hono()
         .orderBy(asc(software.id))
         .limit(Math.min(50, limit * 4));
 
-      const eligible = raw.filter((item) => isRedistributableLicense(item.license)).slice(0, limit);
+      const eligible = raw
+        .filter((item) => isRedistributableLicense(item.license) && (!isBaidu || !isBaiduSensitiveSoftware(item)))
+        .slice(0, limit);
       const ids = eligible.map((item) => item.id);
       const pkgs = ids.length
         ? await db()
@@ -142,6 +157,8 @@ export const workerApi = new Hono()
         .map((item) => ({
           id: item.id,
           slug: item.slug,
+          name: item.name,
+          repositoryUrl: item.repositoryUrl,
           version: item.version,
           license: item.license,
           sha256: item.sha256,
@@ -151,8 +168,8 @@ export const workerApi = new Hono()
     };
 
     const [baiduTargets, pan123Targets] = await Promise.all([
-      queryMirrorTargets(software.baiduUrl, baiduLimit),
-      queryMirrorTargets(software.pan123Url, pan123Limit),
+      queryMirrorTargets(software.baiduUrl, baiduLimit, true),
+      queryMirrorTargets(software.pan123Url, pan123Limit, false),
     ]);
 
     const needsMetaCond = or(
@@ -255,7 +272,7 @@ export const workerApi = new Hono()
       }
 
       if (payload.action === "packages") {
-        await upsertPackagesList(existing.id, payload.version, payload.packages);
+        await upsertPackagesList(existing.id, payload.version, payload.packages, { replaceAll: true });
         if (payload.isNewLatestRelease) {
           // 升版时用新版本校验值覆盖（若无则清空），并清空旧版百度网盘总链以便为新版本重新排队镜像
           await db()
@@ -320,6 +337,11 @@ export const workerApi = new Hono()
         if (!updated) {
           return c.json({ error: "README 已更新，旧概要已过期" }, 409);
         }
+        return c.json({ ok: true }, 200);
+      }
+
+      if (payload.action === "baidu-block") {
+        await clearBaiduMirror(existing.id, { block: true });
         return c.json({ ok: true }, 200);
       }
 

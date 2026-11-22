@@ -612,8 +612,12 @@ export async function uploadAndSharePackagesToPan123(
     }
 
     if (isStopping()) throw new Error("123云盘同步已停止");
-    onProgress?.(`正在生成 123云盘永久分享链接 /${rootDirName}/${slug}`);
-    const pan123Url = await createShare(slug, slugDirId);
+    const onlyVersion = versionDirCache.size === 1 ? [...versionDirCache.entries()][0] : undefined;
+    const shareDirId = onlyVersion ? onlyVersion[1] : slugDirId;
+    const shareLabel = onlyVersion ? `${slug}-${onlyVersion[0]}` : slug;
+    const sharePath = onlyVersion ? `/${rootDirName}/${slug}/${onlyVersion[0]}` : `/${rootDirName}/${slug}`;
+    onProgress?.(`正在生成 123云盘永久分享链接 ${sharePath}`);
+    const pan123Url = await createShare(shareLabel, shareDirId);
     return { pan123Url, packageHashes };
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });

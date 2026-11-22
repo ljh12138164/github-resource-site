@@ -4,8 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { createBaiduShareLink, parseBaiduShareText } from "../server/baidu.ts";
-import { recordPackageMirror, syncPackagesForSoftware } from "../server/catalog.ts";
+import {
+  checkBaiduShareLink,
+  createBaiduShareLinkDetailed,
+  isBaiduSensitiveSoftware,
+  parseBaiduShareText,
+} from "../server/baidu.ts";
+import { clearBaiduMirror, recordPackageMirror, syncPackagesForSoftware } from "../server/catalog.ts";
 import { closeDb, db, software, softwarePackages } from "../server/db.ts";
 import { fetchRecentGithubReleaseTags } from "../server/github.ts";
 import { selectMirrorPackages } from "../shared/mirror-packages.ts";
@@ -115,6 +120,14 @@ async function runSync() {
   const [item] = await db().select().from(software).where(eq(software.slug, slug));
   if (!item) throw new Error(`未找到 slug="${slug}" 的软件记录`);
 
+  const force = process.argv.includes("--force");
+  if (!dbOnly && !force && (item.baiduBlocked || isBaiduSensitiveSoftware(item))) {
+    console.warn(
+      `[baidu:sync] ${item.slug} 已标记跳过百度网盘同步或命中敏感词风控，已跳过（如需强制执行请加 --force）。`,
+    );
+    return;
+  }
+
   let syncedVersionSet = new Set();
   let packages = [];
 
@@ -193,10 +206,15 @@ async function runSync() {
 
     const [current] = uploaded.length ? await db().select().from(software).where(eq(software.id, item.id)) : [];
     if (current && !current.baiduUrl) {
-      const autoShare = await createBaiduShareLink(`/apps/bypy/oss-index/${item.slug}`);
-      if (autoShare) {
+      const autoShare = await createBaiduShareLinkDetailed(`/apps/bypy/oss-index/${item.slug}`);
+      if (autoShare.ok) {
         await recordPackageMirror(current, { baiduUrl: autoShare.shareUrl }, uploaded);
         console.log(`[baidu:sync] 已自动创建百度网盘分享链接并回填数据库: ${autoShare.shareUrl}`);
+      } else if (autoShare.reason === "violation") {
+        await clearBaiduMirror(current.id, { block: true });
+        console.warn(`[baidu:sync] 百度网盘判定资源违规，已标记 baiduBlocked=true: ${autoShare.message}`);
+      } else {
+        console.warn(`[baidu:sync] 自动创建分享链接失败 (${autoShare.reason}): ${autoShare.message}`);
       }
     }
   } finally {
@@ -253,13 +271,85 @@ async function runBackfill() {
   }
 }
 
+async function runCheck() {
+  const apply = process.argv.includes("--apply");
+  const slugFilter = argValue("--slug");
+  const siteUrl = (argValue("--site-url") || process.env.SITE_URL || "").trim().replace(/\/+$/, "");
+  const token = (argValue("--token") || process.env.WORKER_TOKEN || "").trim();
+
+  /** @type {Array<{ id: number; slug: string; baiduUrl: string }>} */
+  let targets = [];
+  if (siteUrl) {
+    const listRes = await fetch(`${siteUrl}/api/software`, { signal: AbortSignal.timeout(15_000) });
+    if (!listRes.ok) throw new Error(`拉取线上目录失败: HTTP ${listRes.status}`);
+    const { items } = await listRes.json();
+    const candidates = items.filter((i) => i.hasBaidu && (!slugFilter || i.slug === slugFilter));
+    for (const entry of candidates) {
+      const detailRes = await fetch(`${siteUrl}/api/software/${encodeURIComponent(entry.slug)}`, {
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!detailRes.ok) continue;
+      const detail = await detailRes.json();
+      if (detail.item?.baiduUrl) {
+        targets.push({ id: detail.item.id ?? 0, slug: entry.slug, baiduUrl: detail.item.baiduUrl });
+      }
+    }
+  } else {
+    const rows = await db()
+      .select({ id: software.id, slug: software.slug, baiduUrl: software.baiduUrl })
+      .from(software)
+      .where(slugFilter ? eq(software.slug, slugFilter) : sql`${software.baiduUrl} <> ''`);
+    targets = rows.filter((r) => Boolean(r.baiduUrl));
+  }
+
+  console.log(`[baidu:check] 共待检测 ${targets.length} 条百度网盘分享链接${apply ? "（将清理失效链接并标记跳过同步）" : "（只读检测，追加 --apply 执行清理）"}`);
+  let invalidCount = 0;
+  let unknownCount = 0;
+  for (let i = 0; i < targets.length; i++) {
+    const item = targets[i];
+    const res = await checkBaiduShareLink(item.baiduUrl);
+    if (res.status === "invalid") {
+      invalidCount++;
+      console.warn(`[INVALID] ${item.slug} | ${item.baiduUrl} | ${res.reason}`);
+      if (apply) {
+        if (siteUrl) {
+          if (!token) throw new Error("远程模式使用 --apply 需提供 --token 或 WORKER_TOKEN");
+          const ingestRes = await fetch(`${siteUrl}/api/worker/ingest`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason }),
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!ingestRes.ok) throw new Error(`远程清理 ${item.slug} 失败: HTTP ${ingestRes.status}`);
+        } else {
+          await clearBaiduMirror(item.id, { block: true });
+        }
+        console.log(`  -> 已清空 ${item.slug} 的百度网盘链接并标记 baiduBlocked=true`);
+      }
+    } else if (res.status === "unknown") {
+      unknownCount++;
+      console.log(`[UNKNOWN] ${item.slug} | ${res.reason}`);
+    } else {
+      console.log(`[OK]      ${item.slug}`);
+    }
+    if (i < targets.length - 1) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  console.log(`[baidu:check] 完成：总计 ${targets.length}，失效/违规 ${invalidCount}，未确定 ${unknownCount}`);
+}
+
 try {
   if (mode === "auth") await runAuth();
   else if (mode === "sync") await runSync();
   else if (mode === "backfill") await runBackfill();
+  else if (mode === "check") await runCheck();
   else {
     console.log(
-      "可用命令:\n  pnpm baidu:auth [百度OAuth授权码]\n  pnpm baidu:sync <slug> [--os Windows] [--arch x64]\n  pnpm baidu:backfill \"<百度网盘分享文本或文件>\" [--slug <slug>]",
+      "可用命令:\n  pnpm baidu:auth [百度OAuth授权码]\n  pnpm baidu:sync <slug> [--os Windows] [--arch x64] [--force]\n  pnpm baidu:backfill \"<百度网盘分享文本或文件>\" [--slug <slug>]\n  pnpm baidu:check [--apply] [--site-url https://...] [--token <WORKER_TOKEN>] [--slug <slug>]",
     );
   }
 } finally {

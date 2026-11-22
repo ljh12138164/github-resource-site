@@ -26,7 +26,7 @@ const fields = [
   { name: "repositoryUrl", label: "GitHub 仓库地址", value: "", type: "url", wide: true, placeholder: "https://github.com/owner/repo" },
   { name: "officialUrl", label: "官方发布页或下载地址", value: "", type: "url", wide: true, placeholder: "https://github.com/owner/repo/releases" },
   { name: "previewImageUrl", label: "软件快照图地址（可留空自动提取）", value: "", type: "url", wide: true, placeholder: "https://raw.githubusercontent.com/..." },
-  { name: "baiduUrl", label: "百度网盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://pan.baidu.com/s/..." },
+  { name: "baiduUrl", label: "备用网盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://..." },
   { name: "pan123Url", label: "123云盘地址（可留空）", value: "", type: "url", wide: true, placeholder: "https://www.123pan.com/s/..." },
   { name: "sha256", label: "主包 SHA-256 校验值（可留空）", value: "", type: "text", wide: true, placeholder: "64 位十六进制哈希" },
 ] as const;
@@ -119,6 +119,7 @@ export default function Admin() {
       description: form.get("description"),
       readme: form.get("readme") ?? "",
       aiSummary: form.get("aiSummary") ?? "",
+      baiduBlocked: form.get("baiduBlocked") === "on",
       published: form.get("published") === "on",
     });
     if (!parsed.success) {
@@ -199,7 +200,7 @@ export default function Admin() {
       setBackfillText("");
       setDirty(false);
       setRevision((v) => v + 1);
-      setMessage(`已自动解析并回填 ${payload.boundCount} 条百度网盘分享链接。`);
+      setMessage(`已自动解析并回填 ${payload.boundCount} 条备用网盘分享链接。`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "网盘链接回填失败");
     } finally {
@@ -514,10 +515,10 @@ export default function Admin() {
                 <Card className="mt-4 p-4 flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-xs font-bold tracking-[0.04em] text-ink">
-                      粘贴百度网盘分享文本自动回填（支持带提取码或指定文件名）
+                      粘贴备用网盘分享文本自动回填（支持带提取码或指定文件名）
                     </span>
                     <span className="font-mono text-xs text-ink-muted">
-                      自动归一化为 https://pan.baidu.com/s/...?pwd=xxxx
+                      自动归一化分享链接与提取码
                     </span>
                   </div>
                   <div className="flex flex-wrap sm:flex-nowrap gap-2">
@@ -525,7 +526,7 @@ export default function Admin() {
                       type="text"
                       value={backfillText}
                       onChange={(e) => setBackfillText(e.target.value)}
-                      placeholder="例如：通过网盘分享的文件：LocalSend... 链接: https://pan.baidu.com/s/1xxx 提取码: abcd"
+                      placeholder="粘贴包含分享链接与提取码的文本…"
                       className="flex-1 h-9 text-xs"
                     />
                     <Button
@@ -607,15 +608,26 @@ export default function Admin() {
                     </details>
                   </div>
 
-                  <label className="inline-flex items-center gap-2.5 min-h-[44px] text-[15px] font-semibold cursor-pointer">
-                    <input
-                      className="w-[18px] h-[18px] accent-signal"
-                      name="published"
-                      type="checkbox"
-                      defaultChecked={editing?.published ?? true}
-                    />
-                    <span>发布到前台目录</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-6">
+                    <label className="inline-flex items-center gap-2.5 min-h-[44px] text-[15px] font-semibold cursor-pointer">
+                      <input
+                        className="w-[18px] h-[18px] accent-signal"
+                        name="published"
+                        type="checkbox"
+                        defaultChecked={editing?.published ?? true}
+                      />
+                      <span>发布到前台目录</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2.5 min-h-[44px] text-[15px] font-semibold cursor-pointer">
+                      <input
+                        className="w-[18px] h-[18px] accent-signal"
+                        name="baiduBlocked"
+                        type="checkbox"
+                        defaultChecked={editing?.baiduBlocked ?? false}
+                      />
+                      <span>跳过备用网盘自动同步</span>
+                    </label>
+                  </div>
 
                   <div className="flex flex-wrap items-center gap-3">
                     <Button type="submit" size="lg" disabled={busy}>

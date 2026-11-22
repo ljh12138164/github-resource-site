@@ -158,6 +158,9 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     summarizeLimit: 5,
     baidu: true,
     baiduLimit: 2,
+    checkBaidu: false,
+    baiduCheckIntervalMs: 6 * 3600_000,
+    versionCheckIntervalMs: 30 * 60_000,
     pan123: true,
     pan123Limit: 2,
     intervalMs: 30_000,
@@ -177,6 +180,31 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   assert.equal(loadWorkerConfig([]).statusPort, 3810);
   assert.equal(loadWorkerConfig(["--no-pan123", "--no-state-db"]).pan123, false);
   assert.equal(loadWorkerConfig(["--no-pan123", "--no-state-db"]).stateDbPath, "");
+  assert.equal(loadWorkerConfig(["--once", "--check-baidu"]).checkBaidu, true);
+  assert.equal(loadWorkerConfig(["--baidu-check-interval=60000"]).baiduCheckIntervalMs, 60_000);
+  assert.equal(loadWorkerConfig(["--version-check-interval=120000"]).versionCheckIntervalMs, 120_000);
+
+  const { buildBaiduCheckCommand } = await import("../worker/baidu.ts");
+  assert.deepEqual(
+    buildBaiduCheckCommand({
+      siteUrl: "https://software.ljhboard.cn",
+      apply: true,
+      platform: "darwin",
+      hasPnpm: true,
+    }),
+    {
+      cmd: "pnpm",
+      args: ["baidu:check", "--site-url", "https://software.ljhboard.cn", "--apply"],
+    },
+  );
+  const winCmd = buildBaiduCheckCommand({
+    siteUrl: "https://software.ljhboard.cn",
+    apply: true,
+    slug: "clash-verge-rev",
+    platform: "win32",
+  });
+  assert.equal(winCmd.cmd, process.execPath);
+  assert.ok(winCmd.args.includes("check") && winCmd.args.includes("--apply") && winCmd.args.includes("clash-verge-rev"));
 
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -433,6 +461,73 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
       packageHashes: [{ version: "1.18.2", fileName: "LocalSend.exe", sha256: "a".repeat(64) }],
     });
     assert.equal(validBaidu.action, "baidu");
+    assert.equal(
+      workerIngestInput.parse({ action: "baidu-block", slug: "clash-verge-rev", reason: "资源违规" }).action,
+      "baidu-block",
+    );
+
+    const { checkBaiduShareLink, createBaiduShareLinkDetailed, isBaiduSensitiveSoftware } = await import(
+      "../server/baidu.ts"
+    );
+    assert.equal(isBaiduSensitiveSoftware({ slug: "clash-verge-rev", name: "Clash Verge Rev" }), true);
+    assert.equal(isBaiduSensitiveSoftware({ slug: "clash-nyanpasu" }), true);
+    assert.equal(isBaiduSensitiveSoftware({ slug: "my-tool", repositoryUrl: "https://github.com/org/sing-box" }), true);
+    assert.equal(isBaiduSensitiveSoftware({ slug: "localsend", name: "LocalSend" }), false);
+    assert.equal(isBaiduSensitiveSoftware({ slug: "clypra", name: "Clypra" }), false);
+
+    // 区分百度分享失败原因：errno=115 为单资源违规，errno=-6 为 Cookie 失效
+    const mockShareFetch = (shareBody: Record<string, unknown>): typeof fetch =>
+      (async (input) => {
+        const u = String(input);
+        if (u.includes("/api/gettemplatevariable")) {
+          return new Response(JSON.stringify({ errno: 0, result: { bdstoken: "tok123", loginstate: 1 } }), { status: 200 });
+        }
+        if (u.includes("/api/list")) {
+          return new Response(
+            JSON.stringify({ errno: 0, list: [{ fs_id: 99, server_filename: "clash-verge-rev", path: "/apps/bypy/oss-index/clash-verge-rev" }] }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify(shareBody), { status: 200 });
+      }) as typeof fetch;
+
+    const violationRes = await createBaiduShareLinkDetailed(
+      "/apps/bypy/oss-index/clash-verge-rev",
+      "BDUSS=test",
+      mockShareFetch({ errno: 115, show_msg: "该文件禁止分享" }),
+    );
+    assert.equal(violationRes.ok, false);
+    if (!violationRes.ok) assert.equal(violationRes.reason, "violation");
+
+    const authRes = await createBaiduShareLinkDetailed(
+      "/apps/bypy/oss-index/clash-verge-rev",
+      "BDUSS=test",
+      mockShareFetch({ errno: -6 }),
+    );
+    assert.equal(authRes.ok, false);
+    if (!authRes.ok) assert.equal(authRes.reason, "auth");
+
+    // 校验分享链接健康检测：明确失效 -> invalid，提取码验证通过 -> ok，风控/5xx -> unknown（不误清）
+    const deadRes = await checkBaiduShareLink(
+      "https://pan.baidu.com/s/1DEAD?pwd=abcd",
+      (async () => new Response("<title>百度网盘-链接不存在</title>", { status: 200 })) as typeof fetch,
+    );
+    assert.equal(deadRes.status, "invalid");
+
+    const okRes = await checkBaiduShareLink("https://pan.baidu.com/s/1GOOD?pwd=abcd", (async (input) => {
+      const u = String(input);
+      if (u.includes("/share/verify")) return new Response(JSON.stringify({ errno: 0 }), { status: 200 });
+      if (u.includes("?pwd=")) return new Response("<title>百度网盘 请输入提取码</title>", { status: 200 });
+      return new Response("<title>localsend_免费高速下载|百度网盘</title><div>file_list</div>", { status: 200 });
+    }) as typeof fetch);
+    assert.equal(okRes.status, "ok");
+
+    const captchaRes = await checkBaiduShareLink("https://pan.baidu.com/s/1CAP?pwd=abcd", (async (input) => {
+      const u = String(input);
+      if (u.includes("/share/verify")) return new Response(JSON.stringify({ errno: -62 }), { status: 200 });
+      return new Response("<title>百度网盘 请输入提取码</title>", { status: 200 });
+    }) as typeof fetch);
+    assert.equal(captchaRes.status, "unknown");
 
     const validPan123 = workerIngestInput.parse({
       action: "pan123",

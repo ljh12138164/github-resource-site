@@ -4,7 +4,7 @@ export const SITE_BRAND_NAME = "OpenPick";
 export const SITE_SUBTITLE = "开源软件精选";
 export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — 发现真正好用的 GitHub 开源桌面与跨端软件`;
 export const SITE_DEFAULT_DESC =
-  "OpenPick 开源软件精选：收录 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多系统架构安装包直链、SHA-256 校验与百度网盘镜像。";
+  "OpenPick 开源软件精选：收录 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多系统架构安装包直链、SHA-256 校验与国内网盘镜像。";
 
 export interface SeoMetadata {
   title: string;

@@ -1,4 +1,5 @@
 import { closeDb } from "../server/db.ts";
+import { runBaiduCheckChildOnce, startBaiduCheckScheduler } from "./baidu.ts";
 import { loadWorkerConfig } from "./config.ts";
 import { workerLogger } from "./logger.ts";
 import { runDryRunReview } from "./review.ts";
@@ -85,11 +86,31 @@ async function main() {
     discover: config.discover,
     dryRun: config.dryRun,
     intervalMs: config.intervalMs,
+    versionCheckIntervalMs: config.versionCheckIntervalMs,
+    baiduCheckIntervalMs: config.baidu ? config.baiduCheckIntervalMs : 0,
     statusUrl: statusServer?.url ?? "disabled",
     stateDb: config.stateDbPath || "disabled",
   });
 
+  const baiduCheckOpts = {
+    siteUrl: config.siteUrl,
+    workerToken: config.workerToken,
+    apply: !config.dryRun,
+    slug: config.targetSlug,
+  };
+  let baiduCheckScheduler: { stop: () => Promise<void> } | null = null;
+  if (!config.once && config.baidu && config.baiduCheckIntervalMs > 0) {
+    baiduCheckScheduler = startBaiduCheckScheduler(
+      { ...baiduCheckOpts, intervalMs: config.baiduCheckIntervalMs },
+      shutdownController.signal,
+    );
+  }
+
   try {
+    if (config.once && config.checkBaidu && config.baidu && !stopping) {
+      await runBaiduCheckChildOnce(baiduCheckOpts, shutdownController.signal);
+    }
+
     do {
       const startedAt = Date.now();
       workerStatus.beginSweep();
@@ -125,6 +146,10 @@ async function main() {
       await abortableSleep(waitMs, shutdownController.signal);
     } while (!stopping);
   } finally {
+    shutdownController.abort();
+    if (baiduCheckScheduler) {
+      await baiduCheckScheduler.stop();
+    }
     workerStatus.setPhase("stopped");
     workerStatus.closeStateDb();
     if (statusServer) {

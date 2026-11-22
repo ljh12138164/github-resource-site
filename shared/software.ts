@@ -62,6 +62,7 @@ export const softwareInput = z.strictObject({
   version: z.string().trim().min(1).max(80),
   officialUrl: httpsUrl,
   baiduUrl: baiduShareUrlSchema.default(""),
+  baiduBlocked: z.boolean().default(false),
   pan123Url: pan123ShareUrlSchema.default(""),
   sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
   readme: z.string().max(200000).default(""),

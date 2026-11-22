@@ -39,7 +39,7 @@ export default defineHandler(async (event) => {
   const lines = [
     "# OpenPick · 开源软件精选",
     "",
-    "> 精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与百度网盘备用镜像。",
+    "> 精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与国内网盘备用镜像。",
     "",
     "## 收录软件目录",
     "",

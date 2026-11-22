@@ -1,5 +1,12 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { ensureTagsInDictionary, getDictionaryTagNames, recordPackageMirror, syncPackagesForSoftware } from "../server/catalog.ts";
+import { isBaiduSensitiveSoftware } from "../server/baidu.ts";
+import {
+  clearBaiduMirror,
+  ensureTagsInDictionary,
+  getDictionaryTagNames,
+  recordPackageMirror,
+  syncPackagesForSoftware,
+} from "../server/catalog.ts";
 import { db, software, softwarePackages } from "../server/db.ts";
 import {
   discoverGithubSoftwareCandidates,
@@ -15,6 +22,7 @@ import { isLlmConfigured, summarizeReadmeWithLocalModel } from "../server/summar
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "../shared/worker.ts";
 import { MIRROR_PLATFORMS, selectMirrorPackages } from "../shared/mirror-packages.ts";
 import {
+  BaiduResourceViolationError,
   hasBypyAuth,
   maybeKeepAliveBaiduSession,
   resolveBypyRunner,
@@ -157,15 +165,23 @@ async function* packageTargets<T extends { id: number }>(
   }
 }
 
+let lastVersionCheckMs = 0;
+
+function shouldCheckReleaseUpdates(config: WorkerConfig): boolean {
+  if (config.once || config.targetSlug || config.versionCheckIntervalMs === 0) return true;
+  return lastVersionCheckMs === 0 || Date.now() - lastVersionCheckMs >= config.versionCheckIntervalMs;
+}
+
 /**
- * 阶段 2：补齐缺失多平台安装包的记录，并探测已收录软件是否发布了新的 GitHub Release。
- * 检测到新版本后会保留历史版本包记录（由 `(softwareId, version, fileName)` 唯一索引隔离）。
+ * 阶段 2：补齐缺失多平台安装包的记录，并按 `versionCheckIntervalMs` 定期探测已收录软件是否发布了新的 GitHub Release。
+ * 检测到新版本后直接覆盖为最新版本（自动清理旧版本安装包记录并触发新版本网盘同步，不保留历史版本）。
  */
 export async function syncPackagesStage(
   config: WorkerConfig,
   isStopping: () => boolean,
 ): Promise<number> {
   const { targetSlug } = config;
+  const checkUpdates = shouldCheckReleaseUpdates(config);
   const loadPage = (after: number) => db()
     .select()
     .from(software)
@@ -184,6 +200,7 @@ export async function syncPackagesStage(
 
     let hasNewRelease = false;
     if (existingPkgs.length > 0) {
+      if (!checkUpdates) continue;
       try {
         const latestTag = await fetchLatestGithubReleaseTag(item.repositoryUrl);
         if (latestTag && latestTag !== item.version) {
@@ -213,6 +230,9 @@ export async function syncPackagesStage(
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+  if (checkUpdates && !config.once && !targetSlug && !isStopping()) {
+    lastVersionCheckMs = Date.now();
   }
   return synced;
 }
@@ -409,11 +429,18 @@ export async function baiduSyncStage(
       AND ${softwarePackages.version} = ${software.version}
       AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
   )`;
-  const baiduCond = and(eq(software.published, true), eq(software.baiduUrl, ""), hasCurrentVersionPkg);
+  const baiduCond = and(
+    eq(software.published, true),
+    eq(software.baiduUrl, ""),
+    eq(software.baiduBlocked, false),
+    hasCurrentVersionPkg,
+  );
   const rawTargets = await db()
     .select({
       id: software.id,
       slug: software.slug,
+      name: software.name,
+      repositoryUrl: software.repositoryUrl,
       version: software.version,
       license: software.license,
       sha256: software.sha256,
@@ -428,6 +455,10 @@ export async function baiduSyncStage(
       workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
         license: item.license,
       });
+      return false;
+    }
+    if (isBaiduSensitiveSoftware(item)) {
+      workerLogger.warn("baidu", `skipping Baidu-sensitive software ${item.slug} (use 123pan/official instead)`);
       return false;
     }
     return true;
@@ -457,6 +488,15 @@ export async function baiduSyncStage(
       workerLogger.info("baidu", `synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      if (error instanceof BaiduResourceViolationError) {
+        await clearBaiduMirror(item.id, { block: true });
+        workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `已自动跳过百度同步: ${msg}`);
+        workerLogger.warn("baidu", `resource flagged by Baidu, marked baiduBlocked=true: ${item.slug}`, {
+          errno: error.errno,
+          error: msg,
+        });
+        continue;
+      }
       workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
       if (error instanceof ShareLinkError) {
         workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
@@ -600,6 +640,8 @@ interface RemoteWorkerState {
   baiduTargets?: Array<{
     id: number;
     slug: string;
+    name?: string;
+    repositoryUrl?: string;
     version: string;
     license?: string;
     sha256: string;
@@ -762,12 +804,14 @@ async function runRemoteWorkerSweep(
           const mirrorTarget = {
             id: 0,
             slug: cand.slug,
+            name: cand.name,
+            repositoryUrl: cand.repositoryUrl,
             version: cand.version,
             license: cand.license,
             sha256: primarySha,
             packages: mirrorPackages,
           };
-          if (!queuedBaidu.some((t) => t.slug === cand.slug)) {
+          if (!isBaiduSensitiveSoftware(mirrorTarget) && !queuedBaidu.some((t) => t.slug === cand.slug)) {
             queuedBaidu.push(mirrorTarget);
             workerStatus.upsertQueueItem("baidu", cand.slug, "pending", `${mirrorPackages.length} 个包`);
           }
@@ -788,6 +832,7 @@ async function runRemoteWorkerSweep(
   }
 
   workerStatus.setPhase("packages");
+  const checkUpdates = shouldCheckReleaseUpdates(config);
   const loadPackagePage = async (after: number) => {
     if (after === 0) return state.syncPackageTargets;
     const url = new URL(`${config.siteUrl}/api/worker/package-targets`);
@@ -797,6 +842,10 @@ async function runRemoteWorkerSweep(
   };
   for await (const item of packageTargets(loadPackagePage, isStopping)) {
     if (isStopping()) break;
+    if (item.hasPackages && !checkUpdates) {
+      workerStatus.upsertQueueItem("packages", item.slug, "skipped", `距上次版本检查未到间隔 (${item.version})`);
+      continue;
+    }
     workerStatus.upsertQueueItem("packages", item.slug, "running", `检测 ${item.version}`);
     workerStatus.setCurrentTask("packages", item.slug, `探测 GitHub 最新 Release（当前 ${item.version}）`);
     let targetVersion = item.version;
@@ -860,6 +909,9 @@ async function runRemoteWorkerSweep(
     } finally {
       workerStatus.clearCurrentTask();
     }
+  }
+  if (checkUpdates && !config.once && !config.targetSlug && !isStopping()) {
+    lastVersionCheckMs = Date.now();
   }
 
   workerStatus.setPhase("readme");
@@ -982,6 +1034,11 @@ async function runRemoteWorkerSweep(
           });
           continue;
         }
+        if (isBaiduSensitiveSoftware(item)) {
+          workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "敏感软件跳过百度网盘");
+          workerLogger.warn("baidu", `skipping Baidu-sensitive software ${item.slug}`);
+          continue;
+        }
         if (config.dryRun) {
           workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "dry-run");
           workerLogger.info("baidu", "dry-run would upload packages & create share link", {
@@ -1014,6 +1071,21 @@ async function runRemoteWorkerSweep(
           workerLogger.info("baidu", `remote synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
+          if (error instanceof BaiduResourceViolationError) {
+            try {
+              await postRemoteIngest(config, { action: "baidu-block", slug: item.slug, reason: msg });
+            } catch (ingestErr) {
+              workerLogger.warn("baidu", `failed to report baidu-block for ${item.slug}`, {
+                error: ingestErr instanceof Error ? ingestErr.message : String(ingestErr),
+              });
+            }
+            workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `资源违规已自动跳过: ${msg}`);
+            workerLogger.warn("baidu", `resource flagged by Baidu, marked baiduBlocked=true: ${item.slug}`, {
+              errno: error.errno,
+              error: msg,
+            });
+            continue;
+          }
           workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
           if (error instanceof ShareLinkError) {
             fatalStopReason = msg;

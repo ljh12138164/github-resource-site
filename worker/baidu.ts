@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createBaiduShareLink, keepAliveBaiduCookie, loadBaiduWebCookie } from "../server/baidu.ts";
+import { createBaiduShareLinkDetailed, keepAliveBaiduCookie, loadBaiduWebCookie } from "../server/baidu.ts";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "../shared/worker.ts";
 import { workerLogger } from "./logger.ts";
 
@@ -31,11 +31,21 @@ export async function maybeKeepAliveBaiduSession(force = false): Promise<void> {
   }
 }
 
-/** 网盘分享链接创建失败（如 Cookie/Token 过期或接口拒绝）时抛出，触发 Worker 立即停止任务 */
+/** 网盘分享链接创建失败（如 Cookie/Token 过期或全局接口拒绝）时抛出，触发 Worker 立即停止任务 */
 export class ShareLinkError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ShareLinkError";
+  }
+}
+
+/** 单个软件命中百度网盘资源违规/禁止分享时抛出：仅跳过并拉黑该软件的百度同步，不中断整个 Worker 队列 */
+export class BaiduResourceViolationError extends Error {
+  readonly errno: number;
+  constructor(message: string, errno = 115) {
+    super(message);
+    this.name = "BaiduResourceViolationError";
+    this.errno = errno;
   }
 }
 
@@ -285,18 +295,24 @@ export async function uploadAndSharePackagesToBaidu(
     }
 
     if (isStopping()) throw new Error("百度网盘同步已停止");
-    onProgress?.(`正在生成网盘公开分享链接 /apps/bypy/oss-index/${slug}`);
-    let share: { shareUrl: string; pwd: string } | null;
-    try {
-      share = await createBaiduShareLink(`/apps/bypy/oss-index/${slug}`);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      throw new ShareLinkError(`百度网盘分享链接创建失败 (${slug}): ${msg}`);
-    }
-    if (!share?.shareUrl) {
-      throw new ShareLinkError(
-        `百度网盘分享链接创建失败 (${slug})，请检查 ~/.bypy/cookie.txt 或 BAIDU_COOKIE 是否已过期`,
-      );
+    const versions = new Set(packages.map((p) => p.version).filter(Boolean));
+    const shareRemotePath =
+      versions.size === 1 ? `/apps/bypy/oss-index/${slug}/${packages[0]!.version}` : `/apps/bypy/oss-index/${slug}`;
+    onProgress?.(`正在生成网盘公开分享链接 ${shareRemotePath}`);
+    const share = await createBaiduShareLinkDetailed(shareRemotePath);
+    if (!share.ok) {
+      if (share.reason === "auth") {
+        throw new ShareLinkError(
+          `百度网盘分享链接创建失败 (${slug}): ${share.message}，请检查 ~/.bypy/cookie.txt 或 BAIDU_COOKIE`,
+        );
+      }
+      if (share.reason === "violation") {
+        throw new BaiduResourceViolationError(
+          `百度网盘判定资源违规/禁止分享 (${slug}): ${share.message}`,
+          share.errno,
+        );
+      }
+      throw new Error(`百度网盘分享链接创建失败 (${slug}): ${share.message}`);
     }
 
     return {
@@ -306,4 +322,176 @@ export async function uploadAndSharePackagesToBaidu(
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+}
+
+export interface BaiduCheckChildOptions {
+  siteUrl?: string;
+  workerToken?: string;
+  apply: boolean;
+  slug?: string;
+  intervalMs?: number;
+  cwd?: string;
+}
+
+const BAIDU_CHECK_CHILD_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * 构造 `baidu:check` 子进程命令：
+ * - macOS / Linux 优先直接调用 `pnpm baidu:check ...`；
+ * - Windows（避免 Node 直接 spawn `.cmd` 报错）或未在 PATH 中找到 `pnpm` 时自动回退到当前运行时（bun/node）直跑 `scripts/baidu-pipeline.mjs check`。
+ */
+export function buildBaiduCheckCommand(opts: {
+  siteUrl?: string;
+  apply: boolean;
+  slug?: string;
+  platform?: NodeJS.Platform;
+  hasPnpm?: boolean;
+}): { cmd: string; args: string[] } {
+  const checkArgs: string[] = [];
+  if (opts.siteUrl) checkArgs.push("--site-url", opts.siteUrl);
+  if (opts.apply) checkArgs.push("--apply");
+  if (opts.slug) checkArgs.push("--slug", opts.slug);
+
+  const platform = opts.platform ?? process.platform;
+  const canUsePnpm =
+    platform !== "win32" &&
+    (opts.hasPnpm ?? spawnSync("pnpm", ["--version"], { encoding: "utf8", timeout: 5_000 }).status === 0);
+
+  if (canUsePnpm) {
+    return { cmd: "pnpm", args: ["baidu:check", ...checkArgs] };
+  }
+
+  const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
+  const envArgs = isBun
+    ? fs.existsSync(path.resolve(process.cwd(), ".env"))
+      ? ["--env-file=.env"]
+      : []
+    : ["--env-file-if-exists=.env"];
+  return {
+    cmd: process.execPath,
+    args: [...envArgs, path.resolve(process.cwd(), "scripts/baidu-pipeline.mjs"), "check", ...checkArgs],
+  };
+}
+
+/** 启动单次 `baidu:check` 子进程，将其输出接入 workerLogger，并在收到退出信号时发送 SIGTERM 防止孤儿进程 */
+export async function runBaiduCheckChildOnce(
+  opts: BaiduCheckChildOptions,
+  signal: AbortSignal,
+): Promise<{ exitCode: number | null }> {
+  if (signal.aborted) return { exitCode: null };
+  const { cmd, args } = buildBaiduCheckCommand({
+    siteUrl: opts.siteUrl,
+    apply: opts.apply,
+    slug: opts.slug,
+  });
+  workerLogger.info("baidu-check", "starting baidu:check child process", {
+    cmd,
+    args,
+    mode: opts.siteUrl ? "remote" : "local",
+    apply: opts.apply,
+  });
+
+  return new Promise<{ exitCode: number | null }>((resolve) => {
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd ?? process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        ...(opts.workerToken ? { WORKER_TOKEN: opts.workerToken } : {}),
+      },
+    });
+
+    const pipeLines = (stream: NodeJS.ReadableStream | null, level: "info" | "warn") => {
+      if (!stream) return;
+      let buf = "";
+      stream.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("utf8");
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? "";
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) continue;
+          if (level === "warn" || line.startsWith("[INVALID]")) {
+            workerLogger.warn("baidu-check", line);
+          } else {
+            workerLogger.info("baidu-check", line);
+          }
+        }
+      });
+      stream.on("end", () => {
+        const line = buf.trim();
+        if (line) {
+          if (level === "warn" || line.startsWith("[INVALID]")) workerLogger.warn("baidu-check", line);
+          else workerLogger.info("baidu-check", line);
+        }
+      });
+    };
+
+    pipeLines(child.stdout, "info");
+    pipeLines(child.stderr, "warn");
+
+    const killChild = () => {
+      if (!child.killed) child.kill("SIGTERM");
+    };
+    const timer = setTimeout(() => {
+      workerLogger.warn("baidu-check", `baidu:check child timed out after ${BAIDU_CHECK_CHILD_TIMEOUT_MS}ms`);
+      killChild();
+    }, BAIDU_CHECK_CHILD_TIMEOUT_MS);
+
+    signal.addEventListener("abort", killChild, { once: true });
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", killChild);
+    };
+
+    child.once("error", (err) => {
+      cleanup();
+      workerLogger.warn("baidu-check", "failed to spawn baidu:check child process", { error: err.message });
+      resolve({ exitCode: -1 });
+    });
+    child.once("close", (code) => {
+      cleanup();
+      if (code === 0) {
+        workerLogger.info("baidu-check", "baidu:check child finished", { exitCode: code });
+      } else if (!signal.aborted) {
+        workerLogger.warn("baidu-check", "baidu:check child exited non-zero", { exitCode: code });
+      }
+      resolve({ exitCode: code });
+    });
+  });
+}
+
+/** 在常驻 ai-worker 内启动独立的定时 `baidu:check` 子进程调度器（串行不重叠、退出时优雅终止） */
+export function startBaiduCheckScheduler(
+  opts: BaiduCheckChildOptions & { intervalMs: number },
+  signal: AbortSignal,
+): { stop: () => Promise<void> } {
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) return resolve();
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+
+  const loopPromise = (async () => {
+    while (!signal.aborted) {
+      await runBaiduCheckChildOnce(opts, signal);
+      if (signal.aborted) break;
+      await sleep(opts.intervalMs);
+    }
+  })();
+
+  return {
+    stop: async () => {
+      await loopPromise;
+    },
+  };
 }

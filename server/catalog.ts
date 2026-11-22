@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
@@ -89,34 +89,49 @@ export async function upsertPackagesList(
     officialUrl: string;
     sha256: string;
   }>,
+  options?: { replaceAll?: boolean },
 ) {
-  for (const pkg of packages) {
-    await db()
-      .insert(softwarePackages)
-      .values({
-        softwareId,
-        version,
-        os: pkg.os,
-        arch: pkg.arch,
-        format: pkg.format,
-        fileName: pkg.fileName,
-        sizeLabel: pkg.sizeLabel,
-        officialUrl: pkg.officialUrl,
-        sha256: pkg.sha256,
-      })
-      .onConflictDoUpdate({
-        target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
-        set: {
+  if (!packages.length) return;
+  await db().transaction(async (tx) => {
+    for (const pkg of packages) {
+      await tx
+        .insert(softwarePackages)
+        .values({
+          softwareId,
+          version,
           os: pkg.os,
           arch: pkg.arch,
           format: pkg.format,
+          fileName: pkg.fileName,
           sizeLabel: pkg.sizeLabel,
           officialUrl: pkg.officialUrl,
-          ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
-          updatedAt: sql`now()`,
-        },
-      });
-  }
+          sha256: pkg.sha256,
+        })
+        .onConflictDoUpdate({
+          target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
+          set: {
+            os: pkg.os,
+            arch: pkg.arch,
+            format: pkg.format,
+            sizeLabel: pkg.sizeLabel,
+            officialUrl: pkg.officialUrl,
+            ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
+            updatedAt: sql`now()`,
+          },
+        });
+    }
+    if (options?.replaceAll) {
+      const keepFileNames = packages.map((pkg) => pkg.fileName);
+      await tx
+        .delete(softwarePackages)
+        .where(
+          and(
+            eq(softwarePackages.softwareId, softwareId),
+            or(ne(softwarePackages.version, version), notInArray(softwarePackages.fileName, keepFileNames)),
+          ),
+        );
+    }
+  });
 }
 
 export async function recordPackageMirror(
@@ -152,6 +167,23 @@ export async function recordPackageMirror(
   });
 }
 
+export async function clearBaiduMirror(softwareId: number, options?: { block?: boolean }) {
+  await db().transaction(async (tx) => {
+    await tx
+      .update(software)
+      .set({
+        baiduUrl: "",
+        ...(options?.block ? { baiduBlocked: true } : {}),
+        updatedAt: sql`now()`,
+      })
+      .where(eq(software.id, softwareId));
+    await tx
+      .update(softwarePackages)
+      .set({ baiduUrl: "", updatedAt: sql`now()` })
+      .where(eq(softwarePackages.softwareId, softwareId));
+  });
+}
+
 export async function syncPackagesForSoftware(
   item: typeof software.$inferSelect,
   options?: { targetTag?: string; checkLatest?: boolean },
@@ -173,7 +205,7 @@ export async function syncPackagesForSoftware(
   if (!targetVersion) targetVersion = item.version;
 
   const { tag, packages } = await fetchGithubReleasePackages(item.repositoryUrl, targetVersion, item.platform);
-  await upsertPackagesList(item.id, tag, packages);
+  await upsertPackagesList(item.id, tag, packages, { replaceAll: !options?.targetTag });
 
   const primaryPkg =
     packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256) ??

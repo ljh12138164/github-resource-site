@@ -8,6 +8,9 @@ const workerConfigSchema = z.object({
   summarizeLimit: z.number().int().min(1).max(20),
   baidu: z.boolean(),
   baiduLimit: z.number().int().min(1).max(10),
+  checkBaidu: z.boolean(),
+  baiduCheckIntervalMs: z.number().int().min(0).max(7 * 24 * 3600_000),
+  versionCheckIntervalMs: z.number().int().min(0).max(7 * 24 * 3600_000),
   pan123: z.boolean(),
   pan123Limit: z.number().int().min(1).max(10),
   intervalMs: z.number().int().min(5_000).max(3_600_000),
@@ -45,12 +48,19 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
   const noDiscoverFlag = argv.includes("--no-discover");
   const discover = noDiscoverFlag ? false : discoverFlag || !once;
   const baidu = !argv.includes("--no-baidu");
+  const checkBaidu = argv.includes("--check-baidu");
   const pan123 = !argv.includes("--no-pan123");
   const dryRun = argv.includes("--dry-run");
 
   const discoverLimit = Number(readFlagValue(argv, "--discover-limit") ?? process.env.AI_DISCOVER_LIMIT ?? 2);
   const summarizeLimit = Number(readFlagValue(argv, "--summarize-limit") ?? process.env.AI_SUMMARIZE_LIMIT ?? 5);
   const baiduLimit = Number(readFlagValue(argv, "--baidu-limit") ?? process.env.AI_BAIDU_LIMIT ?? 2);
+  const baiduCheckIntervalMs = Number(
+    readFlagValue(argv, "--baidu-check-interval") ?? process.env.AI_BAIDU_CHECK_INTERVAL_MS ?? 6 * 3600_000,
+  );
+  const versionCheckIntervalMs = Number(
+    readFlagValue(argv, "--version-check-interval") ?? process.env.AI_VERSION_CHECK_INTERVAL_MS ?? 30 * 60_000,
+  );
   const pan123Limit = Number(readFlagValue(argv, "--pan123-limit") ?? process.env.AI_PAN123_LIMIT ?? 2);
   const intervalMs = Number(readFlagValue(argv, "--interval") ?? process.env.AI_WORKER_INTERVAL_MS ?? 30_000);
   const targetSlug = readFlagValue(argv, "--slug");
@@ -82,6 +92,9 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     summarizeLimit,
     baidu,
     baiduLimit,
+    checkBaidu,
+    baiduCheckIntervalMs,
+    versionCheckIntervalMs,
     pan123,
     pan123Limit,
     intervalMs,

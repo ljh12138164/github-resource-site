@@ -10,6 +10,33 @@ export interface ParsedBaiduShare {
   hintTarget: string;
 }
 
+export type BaiduShareCreateResult =
+  | { ok: true; shareUrl: string; pwd: string }
+  | { ok: false; reason: "auth" | "violation" | "not_found" | "error"; errno: number; message: string };
+
+export interface BaiduShareHealthResult {
+  status: "ok" | "invalid" | "unknown";
+  reason: string;
+}
+
+const BAIDU_SENSITIVE_SOFTWARE_RE =
+  /(?:^|[-_.\s/])(?:clash|mihomo|flclash|v2rayn?|sing-?box|shadowsocks|shadowrocket|trojan|hysteria|xray|nekoray|nekobox|hiddify|karing)(?:$|[-_.\s/.])/i;
+
+const BAIDU_VIOLATION_MSG_RE = /违规|禁止|敏感|侵权|审核|封禁/;
+const BAIDU_INVALID_PAGE_RE =
+  /此链接分享内容可能因为涉及|分享的文件已经被取消|啊哦，你来晚了|该分享已失效|涉及侵权|涉嫌违规|包含违规内容|页面不存在/;
+const BAIDU_INVALID_VERIFY_ERRNOS = new Set([-9, -12, 105, 115, 9019]);
+
+/** 识别百度网盘高频触发「资源违规」封禁的敏感软件（如代理/翻墙客户端），用于跳过百度镜像并交由 123云盘/官方源分发 */
+export function isBaiduSensitiveSoftware(input: {
+  slug: string;
+  name?: string;
+  repositoryUrl?: string;
+}): boolean {
+  const combined = `${input.slug} ${input.name ?? ""} ${input.repositoryUrl ?? ""}`;
+  return BAIDU_SENSITIVE_SOFTWARE_RE.test(combined);
+}
+
 function randomExtractCode(): string {
   const alphabet = "23456789abcdefghjkmnpqrstuvwxyz";
   const bytes = randomBytes(4);
@@ -97,7 +124,10 @@ function readSetCookies(res: Response): string[] {
  * 2. 自动捕获响应下发的 `PANPSC` 等滚动 Set-Cookie 并写回 `~/.bypy/cookie.txt`；
  * 3. 若网盘会话临时失活（`errno === -6`），尝试通过 `passport.baidu.com` 换票链路刷新一次后重验。
  */
-export async function keepAliveBaiduCookie(cookieOverride?: string): Promise<{
+export async function keepAliveBaiduCookie(
+  cookieOverride?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
   valid: boolean;
   errno: number;
   bdstoken: string;
@@ -105,7 +135,7 @@ export async function keepAliveBaiduCookie(cookieOverride?: string): Promise<{
   updatedKeys: string[];
 }> {
   let cookie = (cookieOverride ?? loadBaiduWebCookie()).trim();
-  const persist = !cookieOverride && !process.env.BAIDU_COOKIE?.trim();
+  const persist = !cookieOverride && !process.env.BAIDU_COOKIE?.trim() && fetchImpl === fetch;
   if (!cookie) {
     return { valid: false, errno: -1, bdstoken: "", cookie: "", updatedKeys: [] };
   }
@@ -115,7 +145,7 @@ export async function keepAliveBaiduCookie(cookieOverride?: string): Promise<{
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
   const checkPanSession = async () => {
-    const res = await fetch(
+    const res = await fetchImpl(
       "https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22username%22%2C%22loginstate%22%5D&clienttype=0&app_id=250528&web=1",
       {
         headers: {
@@ -147,7 +177,7 @@ export async function keepAliveBaiduCookie(cookieOverride?: string): Promise<{
       "https://passport.baidu.com/v3/login/api/auth/?return_type=3&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain";
     for (let hop = 0; hop < 3 && hopUrl; hop++) {
       try {
-        const hopRes = await fetch(hopUrl, {
+        const hopRes = await fetchImpl(hopUrl, {
           headers: { Cookie: cookie, Referer: "https://pan.baidu.com/", "User-Agent": ua },
           redirect: "manual",
           signal: AbortSignal.timeout(10_000),
@@ -176,15 +206,24 @@ export async function keepAliveBaiduCookie(cookieOverride?: string): Promise<{
 
 /**
  * Automatically creates a public Baidu Netdisk share link (?pwd=xxxx) for a remote path
- * (e.g. "/apps/bypy/oss-index/localsend") using Baidu Netdisk Web API (/api/list + /share/pset).
+ * (e.g. "/apps/bypy/oss-index/localsend") using Baidu Netdisk Web API (/api/list + /share/pset),
+ * returning structured failure reasons so callers can distinguish cookie expiry from per-file violations.
  */
-export async function createBaiduShareLink(
+export async function createBaiduShareLinkDetailed(
   remotePath: string,
   cookieOverride?: string,
-): Promise<{ shareUrl: string; pwd: string } | null> {
-  const persist = !cookieOverride && !process.env.BAIDU_COOKIE?.trim();
-  const session = await keepAliveBaiduCookie(cookieOverride);
-  if (!session.valid || !session.cookie) return null;
+  fetchImpl: typeof fetch = fetch,
+): Promise<BaiduShareCreateResult> {
+  const persist = !cookieOverride && !process.env.BAIDU_COOKIE?.trim() && fetchImpl === fetch;
+  const session = await keepAliveBaiduCookie(cookieOverride, fetchImpl);
+  if (!session.valid || !session.cookie) {
+    return {
+      ok: false,
+      reason: "auth",
+      errno: session.errno,
+      message: `百度网盘登录态失效 (errno=${session.errno})`,
+    };
+  }
   let cookie = session.cookie;
 
   const normalized = remotePath.replace(/\/+$/, "");
@@ -199,22 +238,32 @@ export async function createBaiduShareLink(
 
   const bdstokenParam = session.bdstoken ? `&bdstoken=${encodeURIComponent(session.bdstoken)}` : "";
   const listUrl = `https://pan.baidu.com/api/list?clienttype=0&app_id=250528&web=1${bdstokenParam}&dir=${encodeURIComponent(parentDir)}&num=200&page=1`;
-  const listRes = await fetch(listUrl, {
+  const listRes = await fetchImpl(listUrl, {
     headers: { ...baseHeaders, Cookie: cookie },
     signal: AbortSignal.timeout(15_000),
   });
   cookie = mergeBaiduSetCookies(cookie, readSetCookies(listRes), persist).cookie;
-  if (!listRes.ok) return null;
+  if (!listRes.ok) {
+    return { ok: false, reason: "error", errno: -listRes.status, message: `目录查询失败 (HTTP ${listRes.status})` };
+  }
   const listJson = (await listRes.json()) as {
     errno?: number;
     list?: Array<{ fs_id?: number; server_filename?: string; path?: string }>;
   };
-  if (listJson.errno !== 0 || !Array.isArray(listJson.list)) return null;
+  const listErrno = Number(listJson.errno ?? -1);
+  if (listErrno === -6) {
+    return { ok: false, reason: "auth", errno: -6, message: "百度网盘登录态已过期 (list errno=-6)" };
+  }
+  if (listErrno !== 0 || !Array.isArray(listJson.list)) {
+    return { ok: false, reason: "error", errno: listErrno, message: `目录查询返回异常 (errno=${listErrno})` };
+  }
 
   const entry = listJson.list.find(
     (item) => item.server_filename === targetName || item.path === normalized,
   );
-  if (!entry?.fs_id) return null;
+  if (!entry?.fs_id) {
+    return { ok: false, reason: "not_found", errno: -9, message: `网盘未找到目标目录: ${normalized}` };
+  }
 
   const pwd = randomExtractCode();
   const body = new URLSearchParams({
@@ -225,7 +274,7 @@ export async function createBaiduShareLink(
     pwd,
   });
 
-  const shareRes = await fetch(`https://pan.baidu.com/share/pset?clienttype=0&app_id=250528&web=1${bdstokenParam}`, {
+  const shareRes = await fetchImpl(`https://pan.baidu.com/share/pset?clienttype=0&app_id=250528&web=1${bdstokenParam}`, {
     method: "POST",
     headers: {
       ...baseHeaders,
@@ -236,12 +285,168 @@ export async function createBaiduShareLink(
     signal: AbortSignal.timeout(15_000),
   });
   mergeBaiduSetCookies(cookie, readSetCookies(shareRes), persist);
-  if (!shareRes.ok) return null;
-  const shareJson = (await shareRes.json()) as { errno?: number; link?: string };
-  if (shareJson.errno !== 0 || !shareJson.link) return null;
+  if (!shareRes.ok) {
+    return { ok: false, reason: "error", errno: -shareRes.status, message: `创建分享请求失败 (HTTP ${shareRes.status})` };
+  }
+  const shareJson = (await shareRes.json()) as {
+    errno?: number;
+    link?: string;
+    show_msg?: string;
+    err_msg?: string;
+  };
+  const shareErrno = Number(shareJson.errno ?? -1);
+  const rawMsg = (shareJson.show_msg || shareJson.err_msg || "").trim();
+  if (shareErrno !== 0 || !shareJson.link) {
+    if (shareErrno === -6) {
+      return { ok: false, reason: "auth", errno: -6, message: rawMsg || "百度网盘登录态已过期 (share errno=-6)" };
+    }
+    if (shareErrno === 115 || shareErrno === 9019 || BAIDU_VIOLATION_MSG_RE.test(rawMsg)) {
+      return {
+        ok: false,
+        reason: "violation",
+        errno: shareErrno,
+        message: rawMsg || `百度网盘判定资源违规或禁止分享 (errno=${shareErrno})`,
+      };
+    }
+    return {
+      ok: false,
+      reason: "error",
+      errno: shareErrno,
+      message: rawMsg || `创建分享失败 (errno=${shareErrno})`,
+    };
+  }
 
   const shareUrl = `${shareJson.link}?pwd=${pwd}`;
-  return { shareUrl, pwd };
+  return { ok: true, shareUrl, pwd };
+}
+
+export async function createBaiduShareLink(
+  remotePath: string,
+  cookieOverride?: string,
+): Promise<{ shareUrl: string; pwd: string } | null> {
+  const res = await createBaiduShareLinkDetailed(remotePath, cookieOverride);
+  return res.ok ? { shareUrl: res.shareUrl, pwd: res.pwd } : null;
+}
+
+function inspectBaiduShareHtml(html: string): { invalid: boolean; reason: string; title: string } {
+  const title = (html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "").trim();
+  if (title.includes("链接不存在")) {
+    return { invalid: true, reason: title, title };
+  }
+  const visible = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  const hit = visible.match(BAIDU_INVALID_PAGE_RE);
+  if (hit) {
+    return { invalid: true, reason: hit[0], title };
+  }
+  return { invalid: false, reason: "", title };
+}
+
+/**
+ * 校验百度网盘公开分享链接是否有效。
+ * 仅在明确命中「链接不存在 / 违规 / 取消 / 无效 errno」时返回 invalid；网络抖动或验证码拦截时返回 unknown 以避免误清理。
+ */
+export async function checkBaiduShareLink(
+  shareUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<BaiduShareHealthResult> {
+  let parsed: URL;
+  try {
+    parsed = new URL(shareUrl);
+  } catch {
+    return { status: "invalid", reason: "无效的链接格式" };
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname !== "pan.baidu.com") {
+    return { status: "invalid", reason: "非百度网盘域名" };
+  }
+  const lastSeg = parsed.pathname.split("/").filter(Boolean).pop() ?? "";
+  const surl = lastSeg.startsWith("1") ? lastSeg.slice(1) : lastSeg;
+  if (!surl) return { status: "invalid", reason: "缺少分享标识" };
+
+  const ua =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+  try {
+    const initRes = await fetchImpl(shareUrl, {
+      headers: { "User-Agent": ua },
+      redirect: "follow",
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!initRes.ok) {
+      return { status: "unknown", reason: `HTTP ${initRes.status}` };
+    }
+    const initHtml = await initRes.text();
+    const initCheck = inspectBaiduShareHtml(initHtml);
+    if (initCheck.invalid) {
+      return { status: "invalid", reason: initCheck.reason };
+    }
+
+    const pwd = parsed.searchParams.get("pwd")?.trim() ?? "";
+    const needsPwd = initCheck.title.includes("请输入提取码") || initRes.url.includes("/share/init");
+    if (pwd && needsPwd) {
+      const initCookies = readSetCookies(initRes)
+        .map((c) => c.split(";")[0])
+        .filter(Boolean)
+        .join("; ");
+      const verifyRes = await fetchImpl(
+        `https://pan.baidu.com/share/verify?surl=${encodeURIComponent(surl)}&t=${Date.now()}&channel=chunlei&web=1&app_id=250528&clienttype=0`,
+        {
+          method: "POST",
+          headers: {
+            "User-Agent": ua,
+            Referer: `https://pan.baidu.com/share/init?surl=${encodeURIComponent(surl)}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+            ...(initCookies ? { Cookie: initCookies } : {}),
+          },
+          body: new URLSearchParams({ pwd, vcode: "", vcode_str: "" }).toString(),
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (!verifyRes.ok) {
+        return { status: "unknown", reason: `verify HTTP ${verifyRes.status}` };
+      }
+      const vJson = (await verifyRes.json()) as { errno?: number; err_msg?: string };
+      const vErrno = Number(vJson.errno ?? -1);
+      if (BAIDU_INVALID_VERIFY_ERRNOS.has(vErrno)) {
+        return {
+          status: "invalid",
+          reason: `verify errno=${vErrno}${vJson.err_msg ? ` (${vJson.err_msg})` : ""}`,
+        };
+      }
+      if (vErrno !== 0) {
+        return { status: "unknown", reason: `verify errno=${vErrno}` };
+      }
+
+      const verifyCookies = readSetCookies(verifyRes)
+        .map((c) => c.split(";")[0])
+        .filter(Boolean)
+        .join("; ");
+      const pageRes = await fetchImpl(`https://pan.baidu.com/s/1${encodeURIComponent(surl)}`, {
+        headers: {
+          "User-Agent": ua,
+          Cookie: [initCookies, verifyCookies].filter(Boolean).join("; "),
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!pageRes.ok) {
+        return { status: "unknown", reason: `share page HTTP ${pageRes.status}` };
+      }
+      const pageHtml = await pageRes.text();
+      const pageCheck = inspectBaiduShareHtml(pageHtml);
+      if (pageCheck.invalid) {
+        return { status: "invalid", reason: pageCheck.reason };
+      }
+      return { status: "ok", reason: "verified" };
+    }
+
+    return { status: "ok", reason: "accessible" };
+  } catch (error) {
+    return { status: "unknown", reason: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /**

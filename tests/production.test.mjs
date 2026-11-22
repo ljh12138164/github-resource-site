@@ -52,6 +52,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const html = await (await fetch(`${origin}/`)).text();
   assert.match(html, /<div id="root">.+<\/div>/s);
   assert.match(html, /id="__INITIAL_DATA__"/);
+  assert.match(html, /analytics\.ljhboard\.cn\/script\.js/);
   assert.match(html, /LocalSend/);
   assert.doesNotMatch(html, /资源管理/);
 
@@ -83,7 +84,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
 
   const favRes = await fetch(`${origin}/favicon.svg`);
   assert.equal(favRes.status, 200);
-  const asset = html.match(/src="([^\"]+\.js)"/)?.[1];
+  const asset = html.match(/src="(\/assets\/[^\"]+\.js)"/)?.[1];
   assert.ok(asset, html);
   assert.equal((await fetch(new URL(asset, origin))).status, 200);
   assert.equal((await fetch(`${origin}/software/example`)).status, 404);

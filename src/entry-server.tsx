@@ -70,7 +70,13 @@ function renderAssetTags() {
 
 const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem("openpick-theme")||"system";var d=m==="dark"||(m!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
-function buildHeadHtml(seo: SeoMetadata, assetTags: ReturnType<typeof renderAssetTags>): string {
+const UMAMI_ANALYTICS_SCRIPT = `<script defer src="https://analytics.ljhboard.cn/script.js" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f"></script>`;
+
+function buildHeadHtml(
+  seo: SeoMetadata,
+  assetTags: ReturnType<typeof renderAssetTags>,
+  includeAnalytics = true,
+): string {
   const jsonLdTag = seo.jsonLd.length
     ? `<script id="seo-jsonld" type="application/ld+json">${escapeJsonScript(seo.jsonLd)}</script>`
     : "";
@@ -94,6 +100,7 @@ function buildHeadHtml(seo: SeoMetadata, assetTags: ReturnType<typeof renderAsse
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
     `<title>${escapeHtml(seo.title)}</title>`,
     `<script>${THEME_INIT_SCRIPT}</script>`,
+    includeAnalytics ? UMAMI_ANALYTICS_SCRIPT : "",
     assetTags.devPreamble,
     assetTags.cssLinks,
     assetTags.preloadLinks,
@@ -146,7 +153,7 @@ export default {
     if (pathname === "/admin" || pathname.startsWith("/admin/")) {
       const seo = buildNotFoundSeo(origin, url.href);
       seo.title = `管理后台 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-      const html = renderHtmlDocument(buildHeadHtml(seo, assetTags), "", null, assetTags.entryScript);
+      const html = renderHtmlDocument(buildHeadHtml(seo, assetTags, false), "", null, assetTags.entryScript);
       return new Response(html, {
         status: 200,
         headers: { "content-type": "text/html; charset=utf-8" },

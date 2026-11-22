@@ -24,6 +24,7 @@ export const software = pgTable("software", {
   version: text("version").notNull(),
   officialUrl: text("officialUrl").notNull(),
   baiduUrl: text("baiduUrl").notNull().default(""),
+  baiduBlocked: boolean("baiduBlocked").notNull().default(false),
   pan123Url: text("pan123Url").notNull().default(""),
   sha256: text("sha256").notNull().default(""),
   readme: text("readme").notNull().default(""),

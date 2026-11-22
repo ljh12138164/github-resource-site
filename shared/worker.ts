@@ -119,6 +119,11 @@ export const workerIngestInput = z.discriminatedUnion("action", [
       .max(200),
   }),
   z.object({
+    action: z.literal("baidu-block"),
+    slug: slugSchema,
+    reason: z.string().trim().max(300).optional(),
+  }),
+  z.object({
     action: z.literal("pan123"),
     slug: slugSchema,
     pan123Url: pan123ShareUrlSchema,
