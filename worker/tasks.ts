@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { ensureTagsInDictionary, getDictionaryTagNames, syncPackagesForSoftware } from "../server/catalog.ts";
+import { ensureTagsInDictionary, getDictionaryTagNames, recordPackageMirror, syncPackagesForSoftware } from "../server/catalog.ts";
 import { db, software, softwarePackages } from "../server/db.ts";
 import {
   discoverGithubSoftwareCandidates,
@@ -11,6 +11,7 @@ import {
 } from "../server/github.ts";
 import { isLlmConfigured, summarizeReadmeWithLocalModel } from "../server/summarize.ts";
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "../shared/worker.ts";
+import { selectMirrorPackages } from "../shared/mirror-packages.ts";
 import {
   hasBypyAuth,
   maybeKeepAliveBaiduSession,
@@ -352,6 +353,7 @@ export async function baiduSyncStage(
     SELECT 1 FROM ${softwarePackages}
     WHERE ${softwarePackages.softwareId} = ${software.id}
       AND ${softwarePackages.version} = ${software.version}
+      AND ${softwarePackages.os} <> 'Linux'
   )`;
   const baiduCond = and(eq(software.published, true), eq(software.baiduUrl, ""), hasCurrentVersionPkg);
   const rawTargets = await db()
@@ -388,7 +390,7 @@ export async function baiduSyncStage(
   let synced = 0;
   for (const item of targets) {
     if (isStopping()) break;
-    const pkgs = pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version);
+    const pkgs = selectMirrorPackages(pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version));
     if (!pkgs.length) continue;
     if (config.dryRun) {
       workerLogger.info("baidu", "dry-run would upload packages & create share link", { slug: item.slug, count: pkgs.length });
@@ -396,28 +398,7 @@ export async function baiduSyncStage(
     }
     try {
       const { baiduUrl, packageHashes } = await uploadAndSharePackagesToBaidu(item.slug, pkgs, runner, isStopping);
-      for (const h of packageHashes) {
-        if (!h.sha256) continue;
-        await db()
-          .update(softwarePackages)
-          .set({ sha256: h.sha256, updatedAt: sql`now()` })
-          .where(
-            and(
-              eq(softwarePackages.softwareId, item.id),
-              eq(softwarePackages.version, h.version),
-              eq(softwarePackages.fileName, h.fileName),
-            ),
-          );
-      }
-      const primaryHash = packageHashes.find((p) => Boolean(p.sha256))?.sha256 ?? "";
-      await db()
-        .update(software)
-        .set({
-          ...(baiduUrl ? { baiduUrl } : {}),
-          ...(!item.sha256 && primaryHash ? { sha256: primaryHash } : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(software.id, item.id));
+      await recordPackageMirror(item, { baiduUrl }, packageHashes);
       synced++;
       workerLogger.info("baidu", `synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
     } catch (error) {
@@ -447,6 +428,7 @@ export async function pan123SyncStage(
     SELECT 1 FROM ${softwarePackages}
     WHERE ${softwarePackages.softwareId} = ${software.id}
       AND ${softwarePackages.version} = ${software.version}
+      AND ${softwarePackages.os} <> 'Linux'
   )`;
   const pan123Cond = and(eq(software.published, true), eq(software.pan123Url, ""), hasCurrentVersionPkg);
   const rawTargets = await db()
@@ -491,7 +473,7 @@ export async function pan123SyncStage(
   let synced = 0;
   for (const item of targets) {
     if (isStopping()) break;
-    const pkgs = pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version);
+    const pkgs = selectMirrorPackages(pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version));
     if (!pkgs.length) continue;
     if (config.dryRun) {
       workerStatus.upsertQueueItem("pan123", item.slug, "skipped", "dry-run");
@@ -513,28 +495,7 @@ export async function pan123SyncStage(
           workerStatus.upsertQueueItem("pan123", item.slug, "running", detail);
         },
       );
-      for (const h of packageHashes) {
-        if (!h.sha256) continue;
-        await db()
-          .update(softwarePackages)
-          .set({ sha256: h.sha256, updatedAt: sql`now()` })
-          .where(
-            and(
-              eq(softwarePackages.softwareId, item.id),
-              eq(softwarePackages.version, h.version),
-              eq(softwarePackages.fileName, h.fileName),
-            ),
-          );
-      }
-      const primaryHash = packageHashes.find((p) => Boolean(p.sha256))?.sha256 ?? "";
-      await db()
-        .update(software)
-        .set({
-          ...(pan123Url ? { pan123Url } : {}),
-          ...(!item.sha256 && primaryHash ? { sha256: primaryHash } : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(software.id, item.id));
+      await recordPackageMirror(item, { pan123Url }, packageHashes);
       synced++;
       workerStatus.upsertQueueItem("pan123", item.slug, "done", pan123Url ? "已上传并分享" : "已上传");
       workerLogger.info("pan123", `synced 123pan for ${item.slug}`, { shared: Boolean(pan123Url) });
@@ -646,8 +607,12 @@ async function runRemoteWorkerSweep(
   let pan123Synced = 0;
   let llmFailed = 0;
   let fatalStopReason: string | undefined;
-  const queuedBaidu = [...(state.baiduTargets ?? [])];
-  const queuedPan123 = [...(state.pan123Targets ?? [])];
+  const queuedBaidu = (state.baiduTargets ?? [])
+    .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
+    .filter((item) => item.packages.length > 0);
+  const queuedPan123 = (state.pan123Targets ?? [])
+    .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
+    .filter((item) => item.packages.length > 0);
   workerStatus.setQueue(
     "packages",
     state.syncPackageTargets.map((i) => i.slug),
@@ -725,30 +690,23 @@ async function runRemoteWorkerSweep(
         });
         discovered++;
         workerStatus.upsertQueueItem("discover", cand.slug, "done", finalTags.join(" / "));
-        if (cand.packages.length > 0) {
+        const mirrorPackages = selectMirrorPackages(cand.packages.map((pkg) => ({ ...pkg, version: cand.version })));
+        if (mirrorPackages.length > 0) {
           const mirrorTarget = {
             id: 0,
             slug: cand.slug,
             version: cand.version,
             license: cand.license,
             sha256: primarySha,
-            packages: cand.packages.map((p) => ({
-              version: cand.version,
-              os: p.os,
-              arch: p.arch,
-              fileName: p.fileName,
-              sizeLabel: p.sizeLabel,
-              officialUrl: p.officialUrl,
-              sha256: p.sha256,
-            })),
+            packages: mirrorPackages,
           };
           if (!queuedBaidu.some((t) => t.slug === cand.slug)) {
             queuedBaidu.push(mirrorTarget);
-            workerStatus.upsertQueueItem("baidu", cand.slug, "pending", `${cand.packages.length} 个包`);
+            workerStatus.upsertQueueItem("baidu", cand.slug, "pending", `${mirrorPackages.length} 个包`);
           }
           if (!queuedPan123.some((t) => t.slug === cand.slug)) {
             queuedPan123.push(mirrorTarget);
-            workerStatus.upsertQueueItem("pan123", cand.slug, "pending", `${cand.packages.length} 个包`);
+            workerStatus.upsertQueueItem("pan123", cand.slug, "pending", `${mirrorPackages.length} 个包`);
           }
         }
         workerLogger.info("discover", `remote auto-published ${cand.slug}`, { tags: finalTags, model });

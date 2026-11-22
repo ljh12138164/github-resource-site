@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createBaiduShareLink, parseBaiduShareText } from "../server/baidu.ts";
-import { syncPackagesForSoftware } from "../server/catalog.ts";
+import { recordPackageMirror, syncPackagesForSoftware } from "../server/catalog.ts";
 import { closeDb, db, software, softwarePackages } from "../server/db.ts";
 import { fetchRecentGithubReleaseTags } from "../server/github.ts";
+import { selectMirrorPackages } from "../shared/mirror-packages.ts";
 
 /**
  * Usage:
@@ -144,13 +145,13 @@ async function runSync() {
     return;
   }
 
-  let targets = packages.filter((pkg) => {
+  let targets = selectMirrorPackages(packages.filter((pkg) => {
     if (syncedVersionSet.size > 0 && !syncedVersionSet.has(pkg.version)) return false;
     if (osFilter && pkg.os.toLowerCase() !== osFilter.toLowerCase()) return false;
     if (archFilter && pkg.arch.toLowerCase() !== archFilter.toLowerCase()) return false;
     if (fileFilter && !pkg.fileName.toLowerCase().includes(fileFilter.toLowerCase())) return false;
     return true;
-  });
+  }));
   if (limitNum > 0) targets = targets.slice(0, limitNum);
 
   if (!targets.length) {
@@ -164,6 +165,7 @@ async function runSync() {
   }
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `oss-pkg-${slug}-`));
+  const uploaded = [];
   try {
     for (const pkg of targets) {
       const localFile = path.join(tempDir, pkg.fileName);
@@ -184,17 +186,16 @@ async function runSync() {
         if (up.status !== 0) {
           throw new Error(`bypy 上传失败 (exit ${up.status})，请先完成 pnpm baidu:auth <授权码>`);
         }
+        uploaded.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
       }
       fs.rmSync(localFile, { force: true });
     }
 
-    if (bypyRunner && !item.baiduUrl) {
+    const [current] = uploaded.length ? await db().select().from(software).where(eq(software.id, item.id)) : [];
+    if (current && !current.baiduUrl) {
       const autoShare = await createBaiduShareLink(`/apps/bypy/oss-index/${item.slug}`);
       if (autoShare) {
-        await db()
-          .update(software)
-          .set({ baiduUrl: autoShare.shareUrl, updatedAt: sql`now()` })
-          .where(eq(software.id, item.id));
+        await recordPackageMirror(current, { baiduUrl: autoShare.shareUrl }, uploaded);
         console.log(`[baidu:sync] 已自动创建百度网盘分享链接并回填数据库: ${autoShare.shareUrl}`);
       }
     }

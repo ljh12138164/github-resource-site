@@ -288,7 +288,7 @@ export default function Detail() {
                                           <ArrowUpRight size={14} />
                                         </a>
                                       </Button>
-                                      {(pkg.pan123Url || item.pan123Url) && (
+                                      {pkg.pan123Url && (
                                         <Button asChild variant="verified" size="sm">
                                           <a
                                             href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123?packageId=${pkg.id}`}
@@ -301,7 +301,7 @@ export default function Detail() {
                                           </a>
                                         </Button>
                                       )}
-                                      {(pkg.baiduUrl || item.baiduUrl) && (
+                                      {pkg.baiduUrl && (
                                         <Button asChild variant="verified" size="sm">
                                           <a
                                             href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}
@@ -480,7 +480,7 @@ export default function Detail() {
                                         直链下载
                                       </a>
                                     </Button>
-                                    {(pkg.pan123Url || item.pan123Url) && (
+                                    {pkg.pan123Url && (
                                       <Button asChild variant="verified" size="xs">
                                         <a
                                           href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123?packageId=${pkg.id}`}
@@ -492,7 +492,7 @@ export default function Detail() {
                                         </a>
                                       </Button>
                                     )}
-                                    {(pkg.baiduUrl || item.baiduUrl) && (
+                                    {pkg.baiduUrl && (
                                       <Button asChild variant="verified" size="xs">
                                         <a
                                           href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}

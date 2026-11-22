@@ -116,6 +116,39 @@ export async function upsertPackagesList(
   }
 }
 
+export async function recordPackageMirror(
+  item: Pick<typeof software.$inferSelect, "id" | "version">,
+  urls: { baiduUrl?: string; pan123Url?: string },
+  packages: ReadonlyArray<{ version: string; fileName: string; sha256: string }>,
+) {
+  const links = {
+    ...(urls.baiduUrl ? { baiduUrl: urls.baiduUrl } : {}),
+    ...(urls.pan123Url ? { pan123Url: urls.pan123Url } : {}),
+  };
+  const latest = packages.filter((pkg) => pkg.version === item.version);
+  const primaryHash = latest.find((pkg) => pkg.sha256)?.sha256;
+  await db().transaction(async (tx) => {
+    if (latest.length) {
+      await tx.update(software)
+        .set({
+          ...links,
+          ...(primaryHash ? { sha256: sql`coalesce(nullif(${software.sha256}, ''), ${primaryHash})` } : {}),
+          updatedAt: sql`now()`,
+        })
+        .where(and(eq(software.id, item.id), eq(software.version, item.version)));
+    }
+    for (const pkg of packages) {
+      await tx.update(softwarePackages)
+        .set({ ...links, ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}), updatedAt: sql`now()` })
+        .where(and(
+          eq(softwarePackages.softwareId, item.id),
+          eq(softwarePackages.version, pkg.version),
+          eq(softwarePackages.fileName, pkg.fileName),
+        ));
+    }
+  });
+}
+
 export async function syncPackagesForSoftware(
   item: typeof software.$inferSelect,
   options?: { targetTag?: string; checkLatest?: boolean },
@@ -233,8 +266,8 @@ export const catalog = new Hono()
           kind === "official"
             ? pkg.officialUrl
             : kind === "pan123"
-              ? pkg.pan123Url || item.pan123Url
-              : pkg.baiduUrl || item.baiduUrl;
+              ? pkg.pan123Url
+              : pkg.baiduUrl;
       }
 
       if (!target) return c.json({ error: "该下载入口暂不可用" }, 404);

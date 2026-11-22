@@ -406,6 +406,7 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("../shared/worker.ts");
     const { pan123ShareUrlSchema } = await import("../shared/software.ts");
     const { buildPan123ShareUrl } = await import("../worker/pan123.ts");
+    assert.equal(buildPan123ShareUrl("abc1-XYZ9", ""), "https://www.123pan.cn/s/abc1-XYZ9");
     const validBaidu = workerIngestInput.parse({
       action: "baidu",
       slug: "localsend",

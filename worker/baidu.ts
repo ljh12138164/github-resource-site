@@ -193,8 +193,11 @@ async function runBypyUploadAsync(
   runner: BypyRunner,
   localFile: string,
   remotePath: string,
+  size: number,
   isStopping: () => boolean,
 ): Promise<void> {
+  // 按 256 KiB/s 预留上传时间，并保留至少 15 分钟供小文件重试。
+  const timeoutSeconds = Math.max(900, Math.ceil(size / (256 * 1024)) + 60);
   await new Promise<void>((resolve, reject) => {
     const child = spawn(runner.cmd, [...runner.prefixArgs, "-q", "-s", "512M", "upload", localFile, remotePath], {
       stdio: ["ignore", "pipe", "pipe"],
@@ -210,8 +213,8 @@ async function runBypyUploadAsync(
 
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
-      reject(new Error(`bypy 上传超时 (900s): ${remotePath}`));
-    }, 900_000);
+      reject(new Error(`bypy 上传超时 (${timeoutSeconds}s): ${remotePath}`));
+    }, timeoutSeconds * 1000);
 
     const stopPoll = setInterval(() => {
       if (isStopping()) child.kill("SIGTERM");
@@ -255,7 +258,7 @@ export async function uploadAndSharePackagesToBaidu(
   try {
     for (let i = 0; i < packages.length; i++) {
       const pkg = packages[i];
-      if (isStopping()) break;
+      if (isStopping()) throw new Error("百度网盘同步已停止");
       if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
         throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
       }
@@ -268,19 +271,20 @@ export async function uploadAndSharePackagesToBaidu(
       workerLogger.info("baidu", `downloading ${pkg.fileName} for ${slug}`, {
         size: pkg.sizeLabel || "unknown",
       });
-      const { sha256 } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localFile);
+      const { sha256, size } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localFile);
       packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
 
       const remotePath = `oss-index/${slug}/${pkg.version}/${pkg.fileName}`;
       onProgress?.(`${stepPrefix} 上传至网盘 ${pkg.fileName}`);
       workerLogger.info("baidu", `uploading ${pkg.fileName} to /apps/bypy/${remotePath}`);
       try {
-        await runBypyUploadAsync(runner, localFile, remotePath, isStopping);
+        await runBypyUploadAsync(runner, localFile, remotePath, size, isStopping);
       } finally {
         fs.rmSync(localFile, { force: true });
       }
     }
 
+    if (isStopping()) throw new Error("百度网盘同步已停止");
     onProgress?.(`正在生成网盘公开分享链接 /apps/bypy/oss-index/${slug}`);
     let share: { shareUrl: string; pwd: string } | null;
     try {

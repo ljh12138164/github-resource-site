@@ -9,7 +9,7 @@ import { workerLogger } from "./logger.ts";
 const OPEN_API_BASE = "https://open-api.123pan.com";
 const WEB_LOGIN_BASE = "https://login.123pan.com";
 const WEB_API_BASE = "https://yun.123pan.cn/b";
-const DEFAULT_SHARE_DOMAIN = "https://www.123pan.com/s/";
+const DEFAULT_SHARE_DOMAIN = "https://www.123pan.cn/s/";
 
 const WEB_COMMON_HEADERS = {
   "app-version": "3",
@@ -42,7 +42,7 @@ export function hasPan123Config(): boolean {
   return Boolean(process.env.PAN123_CLIENT_ID?.trim() && process.env.PAN123_CLIENT_SECRET?.trim());
 }
 
-/** 规范化拼接 123云盘分享短链（默认 https://www.123pan.com/s/<shareKey>） */
+/** 规范化拼接 123云盘分享短链（默认 https://www.123pan.cn/s/<shareKey>） */
 export function buildPan123ShareUrl(shareKey: string, shareDomain = process.env.PAN123_SHARE_DOMAIN): string {
   const key = shareKey.trim().replace(/^\/+/, "");
   if (!key) return "";
@@ -534,7 +534,7 @@ async function createPan123OpenShareLink(slug: string, dirId: number): Promise<s
 }
 
 /**
- * 将当前版本的全部合法安装包流式下载、校验 SHA-256、上传至 123云盘 `/oss-index/<slug>/<version>/`，
+ * 将选定的安装包流式下载、校验 SHA-256、上传至 123云盘 `/oss-index/<slug>/<version>/`，
  * 并对整软件目录 `/oss-index/<slug>` 生成永久免提取码分享链接（天然兼容多版本与 App 转存 ≥100MB 分佣）。
  */
 export async function uploadAndSharePackagesToPan123(
@@ -565,7 +565,7 @@ export async function uploadAndSharePackagesToPan123(
   try {
     for (let i = 0; i < packages.length; i++) {
       const pkg = packages[i];
-      if (isStopping()) break;
+      if (isStopping()) throw new Error("123云盘同步已停止");
       if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
         throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
       }
@@ -611,6 +611,7 @@ export async function uploadAndSharePackagesToPan123(
       }
     }
 
+    if (isStopping()) throw new Error("123云盘同步已停止");
     onProgress?.(`正在生成 123云盘永久分享链接 /${rootDirName}/${slug}`);
     const pan123Url = await createShare(slug, slugDirId);
     return { pan123Url, packageHashes };

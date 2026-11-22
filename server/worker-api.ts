@@ -4,9 +4,11 @@ import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { PACKAGE_SYNC_BATCH_SIZE, workerIngestInput } from "../shared/worker.ts";
+import { selectMirrorPackages } from "../shared/mirror-packages.ts";
 import {
   ensureTagsInDictionary,
   getDictionaryTagNames,
+  recordPackageMirror,
   upsertPackagesList,
   verifyBearerToken,
 } from "./catalog.ts";
@@ -99,6 +101,7 @@ export const workerApi = new Hono()
       SELECT 1 FROM ${softwarePackages}
       WHERE ${softwarePackages.softwareId} = ${software.id}
         AND ${softwarePackages.version} = ${software.version}
+        AND ${softwarePackages.os} <> 'Linux'
     )`;
 
     const queryMirrorTargets = async (urlCol: typeof software.baiduUrl | typeof software.pan123Url, limit: number) => {
@@ -142,7 +145,7 @@ export const workerApi = new Hono()
           version: item.version,
           license: item.license,
           sha256: item.sha256,
-          packages: pkgs.filter((p) => p.softwareId === item.id && p.version === item.version),
+          packages: selectMirrorPackages(pkgs.filter((p) => p.softwareId === item.id && p.version === item.version)),
         }))
         .filter((item) => item.packages.length > 0);
     };
@@ -274,31 +277,8 @@ export const workerApi = new Hono()
         return c.json({ ok: true }, 200);
       }
 
-      // action === "baidu" | "pan123"
-      for (const pkg of payload.packageHashes) {
-        if (!pkg.sha256) continue;
-        await db()
-          .update(softwarePackages)
-          .set({ sha256: pkg.sha256, updatedAt: sql`now()` })
-          .where(
-            and(
-              eq(softwarePackages.softwareId, existing.id),
-              eq(softwarePackages.version, pkg.version),
-              eq(softwarePackages.fileName, pkg.fileName),
-            ),
-          );
-      }
-
-      const primaryHash = payload.packageHashes.find((p) => Boolean(p.sha256))?.sha256 ?? "";
-      await db()
-        .update(software)
-        .set({
-          ...(payload.action === "baidu" && payload.baiduUrl ? { baiduUrl: payload.baiduUrl } : {}),
-          ...(payload.action === "pan123" && payload.pan123Url ? { pan123Url: payload.pan123Url } : {}),
-          ...(!existing.sha256 && primaryHash ? { sha256: primaryHash } : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(software.id, existing.id));
+      const mirror = payload.action === "baidu" ? { baiduUrl: payload.baiduUrl } : { pan123Url: payload.pan123Url };
+      await recordPackageMirror(existing, mirror, payload.packageHashes);
       return c.json({ ok: true }, 200);
     },
   );

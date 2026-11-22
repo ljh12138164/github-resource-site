@@ -146,9 +146,28 @@ test("remote worker accepts long READMEs, skips stale summaries and picks eligib
     officialUrl: "https://github.com/example/tool/releases/download/v2/test.exe",
   };
   await db().insert(softwarePackages).values({ ...pkg, version: "v1" });
+  await db().insert(softwarePackages).values({ ...pkg, version: "v2", os: "Linux", fileName: "test.AppImage" });
   assert.equal((await state()).baiduTargets.length, 0);
-  await db().insert(softwarePackages).values({ ...pkg, version: "v2" });
-  assert.equal((await state()).baiduTargets[0].slug, slug);
+  const [setup, portable] = await db().insert(softwarePackages).values([
+    { ...pkg, version: "v2", arch: "x64" },
+    { ...pkg, version: "v2", arch: "x64", fileName: "test-portable.zip" },
+  ]).returning();
+  assert.ok(setup && portable);
+  const mirrorState = await state();
+  for (const targets of [mirrorState.baiduTargets, mirrorState.pan123Targets]) {
+    assert.equal(targets[0].slug, slug);
+    assert.deepEqual(targets[0].packages.map((p: { fileName: string }) => p.fileName), [setup.fileName]);
+  }
+
+  const baiduUrl = "https://pan.baidu.com/s/1example";
+  assert.equal((await post({
+    action: "baidu", slug, baiduUrl,
+    packageHashes: [{ version: setup.version, fileName: setup.fileName, sha256: "a".repeat(64) }],
+  })).status, 200);
+  const download = `/api/software/${slug}/download`;
+  assert.equal((await app.request(`${download}/baidu?packageId=${setup.id}`)).headers.get("location"), baiduUrl);
+  assert.equal((await app.request(`${download}/baidu?packageId=${portable.id}`)).status, 404);
+  assert.equal((await app.request(`${download}/official?packageId=${portable.id}`)).status, 302);
 });
 
 test("local and remote workers check releases beyond the first 50 records", async (t) => {
