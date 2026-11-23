@@ -14,6 +14,33 @@ const XUNLEI_SHARE_URL_IN_TEXT_RE = /https:\/\/pan\.xunlei\.com\/s\/[^\s"'<>]+/i
 const PASS_CODE_IN_TEXT_RE = /(?:提取码|访问码|密码|pwd)\s*[:：=]?\s*([A-Za-z0-9]{4,8})/i;
 const DEFAULT_CDP_PORT = 9229;
 const UPLOAD_TIMEOUT_MS = 20 * 60_000;
+const DEFAULT_DAEMON_INTERVAL_MS = 30 * 60_000;
+const BETWEEN_ITEMS_DELAY_MS = 5_000;
+export const XUNLEI_FATAL_EXIT_CODE = 78;
+
+export interface XunleiCliOptions {
+  login: boolean;
+  publish: boolean;
+  keepFiles: boolean;
+  daemon: boolean;
+  all: boolean;
+  intervalMs: number;
+}
+
+export function parseXunleiCliOptions(args: string[]): XunleiCliOptions {
+  const intervalArg = args.find((arg) => arg.startsWith("--interval-ms="));
+  const parsedInterval = intervalArg ? Number(intervalArg.slice("--interval-ms=".length)) : DEFAULT_DAEMON_INTERVAL_MS;
+  const intervalMs =
+    Number.isFinite(parsedInterval) && parsedInterval >= 10_000 ? parsedInterval : DEFAULT_DAEMON_INTERVAL_MS;
+  return {
+    login: args.includes("--login"),
+    publish: args.includes("--publish"),
+    keepFiles: args.includes("--keep-files"),
+    daemon: args.includes("--daemon"),
+    all: args.includes("--all"),
+    intervalMs,
+  };
+}
 
 export function buildXunleiQuickAccessUrl(shareUrl: string, passCode?: string): string {
   const parsed = xunleiShareUrlSchema.safeParse(shareUrl.trim());
@@ -692,34 +719,33 @@ async function runLoginMode(profileDir: string): Promise<void> {
   await new Promise<void>((resolve) => browser.once("exit", () => resolve()));
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const profileDir =
-    process.env.XUNLEI_PROFILE_DIR?.trim() ||
-    path.join(os.homedir(), ".config", "openpick", "xunlei-chrome-profile");
-
-  if (args.includes("--login")) {
-    await runLoginMode(profileDir);
-    return;
+async function sleepAbortable(ms: number, isStopping: () => boolean): Promise<void> {
+  const step = 1_000;
+  let remaining = ms;
+  while (remaining > 0 && !isStopping()) {
+    await sleep(Math.min(step, remaining));
+    remaining -= step;
   }
+}
 
-  const publish = args.includes("--publish");
-  const keepFiles = args.includes("--keep-files");
-  const site = process.env.SITE_URL?.trim();
-  if (!site) throw new Error("缺少 SITE_URL");
-  const token = process.env.WORKER_TOKEN?.trim();
-  if (publish && !token) throw new Error("使用 --publish 时必须配置 WORKER_TOKEN");
-
+async function runSweep(
+  args: string[],
+  opts: XunleiCliOptions,
+  site: string,
+  token: string | undefined,
+  profileDir: string,
+  isStopping: () => boolean,
+): Promise<{ completed: number; total: number }> {
   const slugs = await resolveXunleiTargets(args, (pathname) =>
     fetchJson<{ items: Array<{ slug: string }> }>(site, pathname),
   );
   if (!slugs.length) {
-    if (args.includes("--all")) {
-      console.error("[xunlei-browser] 所有已发布软件均已存在迅雷网盘链接，无需同步。");
-      return;
+    if (opts.all) {
+      console.error("[xunlei-browser] 当前所有已发布软件均已存在迅雷网盘链接，本轮无需同步。");
+      return { completed: 0, total: 0 };
     }
     throw new Error(
-      "Usage: bun --env-file=.env scripts/xunlei-browser-sync.ts <slug...|--all|--login> [--publish] [--keep-files]",
+      "Usage: bun --env-file=.env scripts/xunlei-browser-sync.ts <slug...|--all|--login> [--publish] [--daemon] [--interval-ms=1800000] [--keep-files]",
     );
   }
 
@@ -733,8 +759,21 @@ async function main() {
     ownedBrowser = conn.ownedBrowser;
 
     for (const slug of slugs) {
+      if (isStopping()) break;
+
       const detailPath = `/api/software/${slug}`;
-      const { item, packages } = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath);
+      let item: Software;
+      let packages: SoftwarePackage[];
+      try {
+        const detail = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath);
+        item = detail.item;
+        packages = detail.packages;
+      } catch (error) {
+        if (!opts.daemon) throw error;
+        console.error(`[xunlei-browser] 跳过 ${slug}（拉取软件详情暂时失败，下轮重试）：${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+
       const selected = selectMirrorPackages(packages.filter((pkg) => pkg.version === item.version));
       if (!selected.length || selected.some((pkg) => !SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName))) {
         console.error(`[xunlei-browser] 跳过 ${slug}：当前版本没有可同步的安装包`);
@@ -752,13 +791,23 @@ async function main() {
         console.error(
           `[xunlei-browser] (${completed + 1}/${slugs.length}) 下载并校验 ${slug} ${item.version} (${selected.length} 个包)...`,
         );
-        for (const pkg of selected) {
-          const localPath = path.join(versionDir, pkg.fileName);
-          const { sha256, size } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localPath);
-          packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
-          localFilePathsByName.set(pkg.fileName, localPath);
-          console.error(`  ✓ ${pkg.fileName} (${(size / (1024 * 1024)).toFixed(1)} MB)`);
+        try {
+          for (const pkg of selected) {
+            if (isStopping()) break;
+            const localPath = path.join(versionDir, pkg.fileName);
+            const { sha256, size } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localPath);
+            packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
+            localFilePathsByName.set(pkg.fileName, localPath);
+            console.error(`  ✓ ${pkg.fileName} (${(size / (1024 * 1024)).toFixed(1)} MB)`);
+          }
+        } catch (error) {
+          if (!opts.daemon) throw error;
+          console.error(
+            `[xunlei-browser] 跳过 ${slug}（GitHub 下载暂时失败，未触达迅雷，下轮重试）：${error instanceof Error ? error.message : String(error)}`,
+          );
+          continue;
         }
+        if (isStopping()) break;
 
         await ensureOnPanRoot(cdp);
         await enterOrCreateFolder(cdp, "oss-index");
@@ -773,7 +822,7 @@ async function main() {
         console.error(`[xunlei-browser] 已自动创建并捕获迅雷分享链接：${xunleiUrl}`);
 
         const payload = { action: "xunlei" as const, slug, xunleiUrl, packageHashes };
-        if (publish) {
+        if (opts.publish) {
           const ingestRes = await fetch(new URL("/api/worker/ingest", site), {
             method: "POST",
             headers: {
@@ -803,25 +852,68 @@ async function main() {
 
         completed++;
         console.log(JSON.stringify(payload));
+        if (completed < slugs.length && !isStopping()) {
+          await sleepAbortable(BETWEEN_ITEMS_DELAY_MS, isStopping);
+        }
       } finally {
-        if (!keepFiles) {
+        if (!opts.keepFiles) {
           await rm(stageRoot, { recursive: true, force: true });
         } else {
           console.error(`[xunlei-browser] 已保留下载目录：${versionDir}`);
         }
       }
     }
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    console.error(
-      `[xunlei-browser] 迅雷网盘同步失败，已仅停止迅雷任务（已完成 ${completed}/${slugs.length}；不影响主 Worker 的 123云盘 / 百度网盘 / 版本更新）：${msg}`,
-    );
-    process.exitCode = 1;
+    return { completed, total: slugs.length };
   } finally {
     cdp?.close();
     if (ownedBrowser && ownedBrowser.exitCode === null) {
       ownedBrowser.kill("SIGTERM");
     }
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const opts = parseXunleiCliOptions(args);
+  const profileDir =
+    process.env.XUNLEI_PROFILE_DIR?.trim() ||
+    path.join(os.homedir(), ".config", "openpick", "xunlei-chrome-profile");
+
+  if (opts.login) {
+    await runLoginMode(profileDir);
+    return;
+  }
+
+  const site = process.env.SITE_URL?.trim();
+  if (!site) throw new Error("缺少 SITE_URL");
+  const token = process.env.WORKER_TOKEN?.trim();
+  if (opts.publish && !token) throw new Error("使用 --publish 时必须配置 WORKER_TOKEN");
+
+  let stopping = false;
+  const onSignal = (sig: string) => {
+    console.error(`[xunlei-browser] 收到 ${sig}，正在安全停止迅雷同步任务...`);
+    stopping = true;
+  };
+  process.on("SIGINT", () => onSignal("SIGINT"));
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+
+  let totalCompleted = 0;
+  try {
+    do {
+      const { completed } = await runSweep(args, opts, site, token, profileDir, () => stopping);
+      totalCompleted += completed;
+      if (!opts.daemon || stopping) break;
+      console.error(
+        `[xunlei-browser] 本轮完成 ${completed} 款，${Math.round(opts.intervalMs / 1000)}s 后进行下一轮检查...`,
+      );
+      await sleepAbortable(opts.intervalMs, () => stopping);
+    } while (!stopping);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(
+      `[xunlei-browser] 迅雷网盘同步失败，已仅停止迅雷任务（累计完成 ${totalCompleted}；退出码 ${XUNLEI_FATAL_EXIT_CODE}，不影响主 Worker 的 123云盘 / 百度网盘 / 版本更新）：${msg}`,
+    );
+    process.exitCode = XUNLEI_FATAL_EXIT_CODE;
   }
 }
 

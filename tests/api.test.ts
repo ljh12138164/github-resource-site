@@ -969,7 +969,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
 });
 
 test("xunlei browser sync parses CDP share responses, pasted share text, and batch targets", async () => {
-  const { buildXunleiQuickAccessUrl, parseXunleiShareInput, resolveXunleiTargets } = await import(
+  const { buildXunleiQuickAccessUrl, parseXunleiCliOptions, parseXunleiShareInput, resolveXunleiTargets, XUNLEI_FATAL_EXIT_CODE } = await import(
     "../scripts/xunlei-browser-sync.ts"
   );
 
@@ -1014,4 +1014,14 @@ test("xunlei browser sync parses CDP share responses, pasted share text, and bat
     await resolveXunleiTargets(["localsend", "notepad4", "--publish"], async () => ({ items: [] })),
     ["localsend", "notepad4"],
   );
+  assert.equal(XUNLEI_FATAL_EXIT_CODE, 78);
+  assert.deepEqual(parseXunleiCliOptions(["--all", "--publish", "--daemon", "--interval-ms=60000"]), {
+    login: false,
+    publish: true,
+    keepFiles: false,
+    daemon: true,
+    all: true,
+    intervalMs: 60_000,
+  });
+  assert.equal(parseXunleiCliOptions(["--daemon", "--interval-ms=100"]).intervalMs, 1_800_000);
 });

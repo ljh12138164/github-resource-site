@@ -44,4 +44,5 @@
 - **推荐的 Mac 持久化 Chrome 全自动同步方案**：
   - 首次登录：`pnpm xunlei:browser --login`（打开持久化 Chrome `~/.config/openpick/xunlei-chrome-profile`，手动完成一次扫码登录即可）。
   - 单款或全量自动同步：`pnpm xunlei:browser <slug...|--all> [--publish]`（自动复用 `127.0.0.1:9229` 运行中的持久化 Chrome 或自动拉起，完成下载校验 → 建目录 `oss-index/<slug>/<version>` → 网页上传 → 点分享创建带提取码快速访问链接 → CDP 捕获 `POST /drive/v1/share` → 回传 `/api/worker/ingest` 并核对线上详情）。
-  - 失败隔离：遇到登录过期、弹出安全验证/验证码或任何上传/分享失败时，绝不尝试绕过验证，立即**仅停止迅雷同步脚本**，完全不影响主 Worker 的 123云盘 / 百度网盘 / 版本更新。
+  - 一键 PM2 守护启动：`pnpm worker:pm2:start` 会同时拉起 `openpick-worker` 与独立的 `openpick-xunlei`（每 30 分钟自动补齐缺失迅雷链接的软件并上线）。
+  - 失败隔离：遇到登录过期、弹出安全验证/验证码或任何上传/分享失败时，绝不尝试绕过验证，立即以退出码 `78` **仅停止 `openpick-xunlei` 进程**（PM2 `stop_exit_codes: [78]`），完全不影响主 Worker 的 123云盘 / 百度网盘 / 版本更新。
