@@ -136,12 +136,13 @@ export async function upsertPackagesList(
 
 export async function recordPackageMirror(
   item: Pick<typeof software.$inferSelect, "id" | "version">,
-  urls: { baiduUrl?: string; pan123Url?: string },
+  urls: { baiduUrl?: string; pan123Url?: string; xunleiUrl?: string },
   packages: ReadonlyArray<{ version: string; fileName: string; sha256: string }>,
 ) {
   const links = {
     ...(urls.baiduUrl ? { baiduUrl: urls.baiduUrl } : {}),
     ...(urls.pan123Url ? { pan123Url: urls.pan123Url } : {}),
+    ...(urls.xunleiUrl ? { xunleiUrl: urls.xunleiUrl } : {}),
   };
   const latest = packages.filter((pkg) => pkg.version === item.version);
   const primaryHash = latest.find((pkg) => pkg.sha256)?.sha256;
@@ -230,6 +231,7 @@ export async function syncPackagesForSoftware(
         sha256: primaryPkg?.sha256 ?? "",
         baiduUrl: "",
         pan123Url: "",
+        xunleiUrl: "",
         readme: nextReadme,
         readmeUpdatedAt: sql`now()`,
         updatedAt: sql`now()`,
@@ -290,8 +292,14 @@ export const catalog = new Hono()
         .where(and(eq(software.slug, slug), eq(software.published, true)));
       if (!item) return c.json({ error: "该下载入口暂不可用" }, 404);
 
-      let target =
-        kind === "official" ? item.officialUrl : kind === "pan123" ? item.pan123Url : item.baiduUrl;
+      const urlFields = {
+        official: "officialUrl",
+        pan123: "pan123Url",
+        baidu: "baiduUrl",
+        xunlei: "xunleiUrl",
+      } as const;
+      const urlField = urlFields[kind];
+      let target = item[urlField];
       let pkgIdNum: number | null = null;
 
       if (packageId) {
@@ -301,12 +309,7 @@ export const catalog = new Hono()
           .from(softwarePackages)
           .where(and(eq(softwarePackages.id, pkgIdNum), eq(softwarePackages.softwareId, item.id)));
         if (!pkg) return c.json({ error: "指定的安装包不存在" }, 404);
-        target =
-          kind === "official"
-            ? pkg.officialUrl
-            : kind === "pan123"
-              ? pkg.pan123Url
-              : pkg.baiduUrl;
+        target = pkg[urlField];
       }
 
       if (!target) return c.json({ error: "该下载入口暂不可用" }, 404);

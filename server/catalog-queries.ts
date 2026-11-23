@@ -52,6 +52,7 @@ export async function queryCatalogStats(): Promise<CatalogStats> {
       platform: software.platform,
       baiduUrl: software.baiduUrl,
       pan123Url: software.pan123Url,
+      xunleiUrl: software.xunleiUrl,
     })
     .from(software)
     .where(eq(software.published, true));
@@ -62,7 +63,7 @@ export async function queryCatalogStats(): Promise<CatalogStats> {
 
   for (const row of rows) {
     totalStars += row.stars ?? 0;
-    if (row.baiduUrl || row.pan123Url) mirrorCount++;
+    if (row.baiduUrl || row.pan123Url || row.xunleiUrl) mirrorCount++;
     const lower = (row.platform ?? "").toLowerCase();
     for (const p of KNOWN_PLATFORMS) {
       if (lower.includes(p.toLowerCase())) {
@@ -88,6 +89,8 @@ export interface PublishedSoftwareFilters {
   sort?: "default" | "stars" | "updated" | "clicks";
 }
 
+const hasMirror = sql<boolean>`(${software.pan123Url} <> '' OR ${software.baiduUrl} <> '' OR ${software.xunleiUrl} <> '')`;
+
 const softwareListFields = {
   slug: software.slug,
   name: software.name,
@@ -104,7 +107,7 @@ const softwareListFields = {
   clickCount: software.clickCount,
   hasPan123: sql<boolean>`(${software.pan123Url} <> '')`,
   hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
-  hasMirror: sql<boolean>`(${software.pan123Url} <> '' OR ${software.baiduUrl} <> '')`,
+  hasMirror,
 };
 
 export async function queryPublishedSoftware(filters: PublishedSoftwareFilters = {}): Promise<SoftwareListItem[]> {
@@ -127,7 +130,7 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
   if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
   if (mirror === "pan123") conditions.push(sql`${software.pan123Url} <> ''`);
-  if (mirror === "any") conditions.push(sql`(${software.baiduUrl} <> '' OR ${software.pan123Url} <> '')`);
+  if (mirror === "any") conditions.push(hasMirror);
 
   const orderBy =
     sort === "stars"

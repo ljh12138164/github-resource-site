@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pan123ShareUrlSchema, slugSchema } from "./software.ts";
+import { pan123ShareUrlSchema, slugSchema, xunleiShareUrlSchema } from "./software.ts";
 
 export const PACKAGE_SYNC_BATCH_SIZE = 50;
 
@@ -50,6 +50,12 @@ export const workerPackageInput = z.object({
 });
 
 export type WorkerPackageInput = z.infer<typeof workerPackageInput>;
+
+const mirrorPackageHashes = z.array(z.object({
+  version: z.string().trim().min(1).max(80),
+  fileName: z.string().trim().min(1).max(200),
+  sha256: z.string().trim().max(128),
+})).max(200);
 
 export const workerIngestInput = z.discriminatedUnion("action", [
   z.object({
@@ -108,15 +114,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     action: z.literal("baidu"),
     slug: slugSchema,
     baiduUrl: z.string().trim().url().max(500).or(z.literal("")),
-    packageHashes: z
-      .array(
-        z.object({
-          version: z.string().trim().min(1).max(80),
-          fileName: z.string().trim().min(1).max(200),
-          sha256: z.string().trim().max(128),
-        }),
-      )
-      .max(200),
+    packageHashes: mirrorPackageHashes,
   }),
   z.object({
     action: z.literal("baidu-block"),
@@ -127,15 +125,13 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     action: z.literal("pan123"),
     slug: slugSchema,
     pan123Url: pan123ShareUrlSchema,
-    packageHashes: z
-      .array(
-        z.object({
-          version: z.string().trim().min(1).max(80),
-          fileName: z.string().trim().min(1).max(200),
-          sha256: z.string().trim().max(128),
-        }),
-      )
-      .max(200),
+    packageHashes: mirrorPackageHashes,
+  }),
+  z.object({
+    action: z.literal("xunlei"),
+    slug: slugSchema,
+    xunleiUrl: xunleiShareUrlSchema,
+    packageHashes: mirrorPackageHashes.min(1),
   }),
 ]);
 

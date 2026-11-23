@@ -47,6 +47,11 @@ export const pan123ShareUrlSchema = z.union([
   }, "请输入 123云盘官方分享地址"),
 ]);
 
+export const xunleiShareUrlSchema = httpsUrl.refine((value) => {
+  const url = new URL(value);
+  return url.origin === "https://pan.xunlei.com" && /^\/s\/[\w-]+\/?$/.test(url.pathname);
+}, "请输入迅雷网盘官方分享地址");
+
 export const tagItemSchema = z.string().trim().min(1).max(24);
 
 export const softwareInput = z.strictObject({
@@ -75,6 +80,7 @@ export const softwareInput = z.strictObject({
 export type SoftwareInput = z.infer<typeof softwareInput>;
 export type Software = SoftwareInput & {
   id: number;
+  xunleiUrl: string;
   clickCount: number;
   updatedAt: string;
   pushedAt?: string | null;
@@ -95,6 +101,7 @@ export interface SoftwarePackage {
   officialUrl: string;
   baiduUrl: string;
   pan123Url: string;
+  xunleiUrl: string;
   sha256: string;
   clickCount: number;
   updatedAt: string;
@@ -138,7 +145,7 @@ export const catalogQuery = z.object({
 });
 
 export const slugParam = z.object({ slug: slugSchema });
-export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu", "pan123"]) });
+export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu", "pan123", "xunlei"]) });
 export const downloadQuery = z.object({
   packageId: z
     .string()

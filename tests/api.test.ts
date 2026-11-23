@@ -588,6 +588,14 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
       "https://1852367281.share.123pan.cn/123pan/rIIMvd-yG3Kv",
     );
     assert.throws(() => pan123ShareUrlSchema.parse("https://evil.example/s/abc1"));
+    const xunlei = {
+      action: "xunlei",
+      slug: "notepad4",
+      xunleiUrl: "https://pan.xunlei.com/s/example?pwd=abcd#",
+      packageHashes: [{ version: "v1", fileName: "Notepad4.zip", sha256: "b".repeat(64) }],
+    };
+    assert.deepEqual(workerIngestInput.parse(xunlei), xunlei);
+    assert.equal(workerIngestInput.safeParse({ ...xunlei, xunleiUrl: "https://pan.xunlei.com.evil.example/s/example" }).success, false);
 
     // 180,000 字符 README 与 summary 修订时间字段必须通过校验
     assert.equal(
@@ -742,6 +750,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       baiduUrl: "",
       baiduBlocked: false,
       pan123Url: "",
+      xunleiUrl: "",
       sha256: "",
       readme: "",
       aiSummary: "",

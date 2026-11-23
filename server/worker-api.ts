@@ -283,6 +283,7 @@ export const workerApi = new Hono()
               sha256: payload.sha256,
               baiduUrl: "",
               pan123Url: "",
+              xunleiUrl: "",
               ...(payload.readme !== undefined ? { readme: payload.readme, readmeUpdatedAt: sql`now()` } : {}),
               updatedAt: sql`now()`,
             })
@@ -345,7 +346,9 @@ export const workerApi = new Hono()
         return c.json({ ok: true }, 200);
       }
 
-      const mirror = payload.action === "baidu" ? { baiduUrl: payload.baiduUrl } : { pan123Url: payload.pan123Url };
+      const mirror = payload.action === "baidu" ? { baiduUrl: payload.baiduUrl }
+        : payload.action === "pan123" ? { pan123Url: payload.pan123Url }
+        : { xunleiUrl: payload.xunleiUrl };
       await recordPackageMirror(existing, mirror, payload.packageHashes);
       return c.json({ ok: true }, 200);
     },

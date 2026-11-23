@@ -457,6 +457,19 @@ export default function Detail() {
                                       </a>
                                     </Button>
                                   )}
+                                  {pkg.xunleiUrl && (
+                                    <Button asChild variant="outline" size="sm">
+                                      <a
+                                        href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei?packageId=${pkg.id}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={recordLocalClick}
+                                      >
+                                        <Cloud size={14} />
+                                        <span>迅雷网盘</span>
+                                      </a>
+                                    </Button>
+                                  )}
                                 </div>
                               </div>
                             ))}
@@ -500,6 +513,20 @@ export default function Detail() {
                               >
                                 <Cloud size={14} />
                                 <span>备用网盘</span>
+                                <ArrowUpRight size={14} />
+                              </a>
+                            </Button>
+                          )}
+                          {item.xunleiUrl && (
+                            <Button asChild variant="outline" size="sm">
+                              <a
+                                href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={recordLocalClick}
+                              >
+                                <Cloud size={14} />
+                                <span>迅雷网盘镜像</span>
                                 <ArrowUpRight size={14} />
                               </a>
                             </Button>
@@ -562,6 +589,18 @@ export default function Detail() {
                               className="inline-flex items-center gap-1 text-verified-text hover:underline"
                             >
                               <span>备用网盘总链</span>
+                              <ArrowUpRight size={12} />
+                            </a>
+                          )}
+                          {item.xunleiUrl && recommendedPackages.length > 0 && (
+                            <a
+                              href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={recordLocalClick}
+                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
+                            >
+                              <span>迅雷网盘总链</span>
                               <ArrowUpRight size={12} />
                             </a>
                           )}
@@ -713,7 +752,7 @@ export default function Detail() {
                                       )}
                                     </div>
 
-                                    <div className="flex items-center gap-2 shrink-0">
+                                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                                       <Button asChild variant="outline" size="xs">
                                         <a
                                           href={`/api/software/${encodeURIComponent(item.slug)}/download/official?packageId=${pkg.id}`}
@@ -745,6 +784,18 @@ export default function Detail() {
                                             onClick={recordLocalClick}
                                           >
                                             备用网盘
+                                          </a>
+                                        </Button>
+                                      )}
+                                      {pkg.xunleiUrl && (
+                                        <Button asChild variant="outline" size="xs">
+                                          <a
+                                            href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei?packageId=${pkg.id}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            onClick={recordLocalClick}
+                                          >
+                                            迅雷网盘
                                           </a>
                                         </Button>
                                       )}
@@ -795,7 +846,7 @@ export default function Detail() {
                           GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
                         </div>
                       </div>
-                      {(item.pan123Url || item.baiduUrl) && (
+                      {(item.pan123Url || item.baiduUrl || item.xunleiUrl) && (
                         <Badge variant="verified" className="shrink-0">
                           <Cloud size={11} />
                           网盘可用
@@ -837,14 +888,9 @@ export default function Detail() {
                       <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">国内镜像</dt>
                         <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 text-ink shrink-0">
-                          {item.pan123Url && item.baiduUrl
-                            ? "123云盘 / 备用线路"
-                            : item.pan123Url
-                              ? "123云盘"
-                              : item.baiduUrl
-                                ? "备用线路"
-                                : "暂无"}
+                        <dd className="m-0 text-ink text-right">
+                          {[item.pan123Url && "123云盘", item.baiduUrl && "备用线路", item.xunleiUrl && "迅雷网盘"]
+                            .filter(Boolean).join(" / ") || "暂无"}
                         </dd>
                       </div>
                       <div className="flex items-center">
