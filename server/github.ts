@@ -7,6 +7,8 @@ const README_CANDIDATES = [
   "README.zh.md",
   "README.rst",
   "README.txt",
+  ".github/README.md",
+  "docs/README.md",
 ];
 
 // Topics or title keywords that signal non-executable lists, tutorials, or study repos (OpenAlternative-style filter).
@@ -276,36 +278,42 @@ export async function fetchGithubReadme(repositoryUrl: string): Promise<{ readme
   const parsed = parseGithubRepo(repositoryUrl);
   if (!parsed) throw new Error("无效的 GitHub 仓库地址");
   const { owner, repo } = parsed;
+  const repoPath = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const apiUrl = `https://api.github.com/repos/${repoPath}/readme`;
+  const token = process.env.GITHUB_TOKEN?.trim();
+  let lastFailure: unknown;
 
-  if (process.env.GITHUB_TOKEN) {
-    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`;
-    const res = await fetch(apiUrl, {
-      headers: {
-        "User-Agent": "oss-index",
-        Accept: "application/vnd.github.raw+json",
-        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-      },
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (res.ok) {
-      const text = (await res.text()).slice(0, 180_000);
-      if (text.trim()) return { readme: text, sourceUrl: apiUrl };
+  async function read(sourceUrl: string, headers: Record<string, string> = {}) {
+    try {
+      const res = await fetch(sourceUrl, {
+        headers: { "User-Agent": "oss-index", ...headers },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const readme = (await res.text()).slice(0, 180_000);
+        if (readme.trim()) return { readme, sourceUrl };
+      } else if (res.status !== 404) {
+        lastFailure = new Error(`HTTP ${res.status} (${new URL(sourceUrl).hostname})`);
+      }
+    } catch (error) {
+      lastFailure = error;
     }
+    return undefined;
   }
+
+  const canonical = await read(apiUrl, {
+    Accept: "application/vnd.github.raw+json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
+  if (canonical) return canonical;
 
   for (const filename of README_CANDIDATES) {
-    const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${filename}`;
-    const res = await fetch(rawUrl, {
-      headers: { "User-Agent": "oss-index" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.ok) {
-      const text = (await res.text()).slice(0, 180_000);
-      if (text.trim()) return { readme: text, sourceUrl: rawUrl };
-    }
+    const fallback = await read(`https://raw.githubusercontent.com/${repoPath}/HEAD/${filename}`);
+    if (fallback) return fallback;
   }
 
-  throw new Error(`未能从 GitHub 仓库 ${owner}/${repo} 读取到 README`);
+  const detail = lastFailure instanceof Error ? `（${lastFailure.message}）` : "";
+  throw new Error(`未能从 GitHub 仓库 ${owner}/${repo} 读取到 README${detail}`);
 }
 
 const DISCOVERY_TOPICS = [
