@@ -41,4 +41,7 @@
 - 在已登录的 Chrome 网盘页面，从「网络」面板复制一条 `api-pan.xunlei.com/drive/v1/` 请求为 fetch，再用 `pbpaste | bun scripts/xunlei-import-session.ts` 读取。脚本检查真实登录态后，将四个必要请求头保存在 Mac 本机的 `~/.config/openpick/xunlei-session.json`。普通请求不带 `refresh_token`，该导入方式用于验证当前登录会话。
 - 会话文件有 `refresh_token` 时，脚本会在 access token 到期前 60 秒主动刷新，也会在接口明确拒绝 access token 时更新并重试一次。可以设置 `expires_at`（Unix 秒），或使用 JWT 中的到期时间。服务端返回新 refresh token 后会以权限 `0600` 原子更新会话文件。用 `bun scripts/xunlei-sync.ts --check-session /path/to/xunlei-session.json` 检查会话。若迅雷要求重新登录或交互验证，在官方网页完成后更新会话文件。[YunX 网页刷新实现](https://github.com/tidain/YunX-Desktop/blob/main/desktop/src/main/kotlin/com/yunx/app/data/network/XunleiApi.kt)
 - 多个进程共用一个会话文件时，由旁边的 SQLite 文件协调刷新。等待中的进程会重读已更新的会话，持锁进程退出或被终止时，系统会释放锁。
-- **推荐的 Mac 有界面持久浏览器半自动辅助方案**：`pnpm xunlei:browser <slug> [--publish]`（即 `bun --env-file=.env scripts/xunlei-browser-sync.ts <slug> [--publish]`）。脚本自动下载并校验当前版本推荐安装包、在 Finder 打开待上传目录、启动持久化有界面 Chrome/Chromium（默认配置目录 `~/.config/openpick/xunlei-chrome-profile`）并打开 `https://pan.xunlei.com/`；用户在可见窗口中正常登录/处理任何安全验证、上传并点击分享，脚本通过本机 CDP 被动监听网页版 `drive/v1/share` 响应（或直接接收终端粘贴的分享文本）自动校验 `pan.xunlei.com/s/...?pwd=...`，加 `--publish` 时直接回传 `/api/worker/ingest` 并核对线上详情。
+- **推荐的 Mac 持久化 Chrome 全自动同步方案**：
+  - 首次登录：`pnpm xunlei:browser --login`（打开持久化 Chrome `~/.config/openpick/xunlei-chrome-profile`，手动完成一次扫码登录即可）。
+  - 单款或全量自动同步：`pnpm xunlei:browser <slug...|--all> [--publish]`（自动复用 `127.0.0.1:9229` 运行中的持久化 Chrome 或自动拉起，完成下载校验 → 建目录 `oss-index/<slug>/<version>` → 网页上传 → 点分享创建带提取码快速访问链接 → CDP 捕获 `POST /drive/v1/share` → 回传 `/api/worker/ingest` 并核对线上详情）。
+  - 失败隔离：遇到登录过期、弹出安全验证/验证码或任何上传/分享失败时，绝不尝试绕过验证，立即**仅停止迅雷同步脚本**，完全不影响主 Worker 的 123云盘 / 百度网盘 / 版本更新。
