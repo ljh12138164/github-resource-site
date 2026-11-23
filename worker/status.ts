@@ -207,7 +207,7 @@ class WorkerStatusTracker {
   finishSweep(
     metrics: NonNullable<WorkerStatusSnapshot["lastMetrics"]>,
     consecutiveFailures: number,
-    fatalStopReason?: string,
+    failureReason?: string,
   ) {
     this.lastMetrics = metrics;
     this.consecutiveFailures = consecutiveFailures;
@@ -224,7 +224,7 @@ class WorkerStatusTracker {
           baiduSynced: metrics.baiduSynced,
           pan123Synced: metrics.pan123Synced,
           llmFailed: metrics.llmFailed,
-          status: fatalStopReason || metrics.llmFailed > 0 ? "failed" : "done",
+          status: failureReason || metrics.llmFailed > 0 ? "failed" : "done",
         });
       } catch {
         // 忽略历史落盘异常

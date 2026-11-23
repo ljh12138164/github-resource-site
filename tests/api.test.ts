@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { hc } from "hono/client";
 import { app } from "../server/app.ts";
 import type { AppType } from "../server/app.ts";
@@ -417,6 +419,50 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     },
   );
   assert.throws(() => parseRepoReviewJson('{"verdict":"maybe","canRunStandalone":true,"softwareType":"cli","reason":"x"}'));
+});
+
+test("remote worker recovers from state timeouts and exits on fatal errors with open handles", async () => {
+  const runWorker = (statuses: number[], once = false) => promisify(execFile)(
+    process.execPath,
+    ["--input-type=module", "--eval", `
+      const statuses = ${JSON.stringify(statuses)};
+      process.argv = [process.execPath, "worker/index.ts", "--site-url", "https://worker.invalid",
+        "--token", "test-token", "--interval", "5000", "--no-discover", "--no-baidu", "--no-pan123",
+        "--status-port", "0", "--no-state-db", ...${JSON.stringify(once ? ["--once"] : [])}];
+
+      // Keep the event loop active even after the worker finishes its cleanup.
+      setInterval(() => {}, 60_000);
+      const schedule = globalThis.setTimeout;
+      globalThis.setTimeout = (callback, delay, ...args) => {
+        if (delay === 10_000 || delay === 20_000) {
+          console.log("backoff", delay);
+          return schedule(callback, 1, ...args);
+        }
+        return schedule(callback, delay, ...args);
+      };
+
+      globalThis.fetch = async (url) => {
+        if (url.pathname !== "/api/worker/state") throw new Error("Unexpected worker request");
+        const status = statuses.shift();
+        if (status === 0) throw new DOMException("State request timed out", "TimeoutError");
+        if (status !== 200) return new Response(null, { status });
+        schedule(() => process.emit("SIGTERM"), 25);
+        return Response.json({ syncPackageTargets: [], missingReadmeTargets: [], summarizeTargets: [] });
+      };
+      await import("./worker/index.ts");
+    `],
+    { timeout: 8_000 },
+  );
+
+  await Promise.all([
+    runWorker([0, 503, 200]).then(({ stdout, stderr }) => {
+      assert.match(stderr, /\/api\/worker\/state.*State request timed out/);
+      assert.match(stderr, /\/api\/worker\/state.*HTTP 503/);
+      assert.match(stdout, /backoff 10000[\s\S]*backoff 20000[\s\S]*completed sweep.*"consecutiveFailures":0/);
+    }),
+    assert.rejects(runWorker([401]), { code: 1, stderr: /fatal worker error.*HTTP 401/s }),
+    assert.rejects(runWorker([503], true), { code: 1, stderr: /fatal worker error.*HTTP 503/s }),
+  ]);
 });
 
 test("worker API requires WORKER_TOKEN remotely and validates ingest payload", async () => {

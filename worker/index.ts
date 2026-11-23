@@ -5,7 +5,7 @@ import { workerLogger } from "./logger.ts";
 import { runDryRunReview } from "./review.ts";
 import { WorkerStateDb } from "./state-db.ts";
 import { startWorkerStatusServer, workerStatus } from "./status.ts";
-import { runWorkerSweep } from "./tasks.ts";
+import { RetryableWorkerStateError, runWorkerSweep } from "./tasks.ts";
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -24,9 +24,9 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * `ai-worker` 主调度入口：
- * 支持 `--once` 单次运行与常驻轮询模式，内置 SIGINT/SIGTERM 优雅退出、本地状态监控页与 LLM 失败指数退避（最大 8 倍间隔）。
+ * 支持 `--once` 单次运行与常驻轮询模式，内置 SIGINT/SIGTERM 优雅退出和本地状态监控页。
  */
-async function main() {
+async function main(): Promise<number> {
   const config = loadWorkerConfig();
   let stopping = false;
   let consecutiveFailures = 0;
@@ -45,7 +45,7 @@ async function main() {
 
   if (config.reviewDryRun) {
     await runDryRunReview(config, () => stopping);
-    return;
+    return 0;
   }
 
   workerStatus.configure({
@@ -114,32 +114,54 @@ async function main() {
     do {
       const startedAt = Date.now();
       workerStatus.beginSweep();
-      const metrics = await runWorkerSweep(config, () => stopping);
-      const durationMs = Date.now() - startedAt;
-      consecutiveFailures = metrics.llmFailed > 0 ? consecutiveFailures + 1 : 0;
-      workerStatus.finishSweep({ durationMs, ...metrics }, consecutiveFailures, metrics.fatalStopReason);
+      try {
+        const metrics = await runWorkerSweep(config, () => stopping);
+        const durationMs = Date.now() - startedAt;
+        consecutiveFailures = metrics.llmFailed > 0 ? consecutiveFailures + 1 : 0;
+        workerStatus.finishSweep({ durationMs, ...metrics }, consecutiveFailures, metrics.fatalStopReason);
 
-      workerLogger.info("sweep", "completed sweep", {
-        durationMs,
-        discovered: metrics.discovered,
-        packagesSynced: metrics.packagesSynced,
-        readmesSynced: metrics.readmesSynced,
-        summarized: metrics.summarized,
-        baiduSynced: metrics.baiduSynced,
-        pan123Synced: metrics.pan123Synced,
-        consecutiveFailures,
-      });
-
-      if (metrics.fatalStopReason) {
-        workerLogger.error("lifecycle", "网盘分享链接创建/转存失败，停止任务（退出码 78，PM2 不会自动重启）", {
-          reason: metrics.fatalStopReason,
+        workerLogger.info("sweep", "completed sweep", {
+          durationMs,
+          discovered: metrics.discovered,
+          packagesSynced: metrics.packagesSynced,
+          readmesSynced: metrics.readmesSynced,
+          summarized: metrics.summarized,
+          baiduSynced: metrics.baiduSynced,
+          pan123Synced: metrics.pan123Synced,
+          consecutiveFailures,
         });
-        process.exitCode = 78;
-        break;
+
+        if (metrics.fatalStopReason) {
+          workerLogger.error("lifecycle", "网盘分享链接创建/转存失败，停止任务（退出码 78，PM2 不会自动重启）", {
+            reason: metrics.fatalStopReason,
+          });
+          return 78;
+        }
+      } catch (error) {
+        if (!(error instanceof RetryableWorkerStateError)) throw error;
+        if (stopping) break;
+
+        consecutiveFailures++;
+        workerStatus.finishSweep({
+          durationMs: Date.now() - startedAt,
+          discovered: 0,
+          packagesSynced: 0,
+          readmesSynced: 0,
+          summarized: 0,
+          baiduSynced: 0,
+          pan123Synced: 0,
+          llmFailed: 0,
+        }, consecutiveFailures, error.message);
+        if (config.once) throw error;
+
+        workerLogger.warn("sweep", "远端状态读取暂时失败，将在下一轮重试", {
+          error: error.message,
+          consecutiveFailures,
+        });
       }
 
       if (config.once || stopping) break;
-      // 模型接口异常时按 2^n 倍延长等待（最高 8 倍），避免压垮本地推理节点
+      // 远端状态或模型接口异常时按 2^n 倍延长等待（最高 8 倍）
       const backoffFactor = Math.min(8, 2 ** consecutiveFailures);
       const waitMs = config.intervalMs * backoffFactor;
       workerStatus.setSleeping(waitMs);
@@ -162,11 +184,16 @@ async function main() {
       workerLogger.info("lifecycle", "remote worker stopped");
     }
   }
+  return 0;
 }
 
 main().catch((error) => {
   workerLogger.error("lifecycle", "fatal worker error", {
     error: error instanceof Error ? error.stack || error.message : String(error),
   });
-  process.exitCode = 1;
+  return 1;
+}).then((exitCode) => {
+  process.exitCode = exitCode;
+  // 清理已完成，给日志留出刷新时间；残留的运行时句柄不应阻止 PM2 感知退出。
+  setTimeout(() => process.exit(exitCode), 1_000).unref();
 });

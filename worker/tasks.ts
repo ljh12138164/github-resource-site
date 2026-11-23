@@ -666,14 +666,32 @@ interface RemoteWorkerState {
   }>;
 }
 
-async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL): Promise<T> {
+export class RetryableWorkerStateError extends Error {}
+
+async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL, retryStateRead = false): Promise<T> {
   if (!config.workerToken) throw new Error("远程模式缺少 WORKER_TOKEN");
+  const endpoint = `拉取远程 Worker 数据失败 (${url.pathname})`;
+  const handleReadFailure = (cause: unknown): never => {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    const message = `${endpoint}: ${detail}`;
+    if (retryStateRead && !(cause instanceof SyntaxError)) {
+      throw new RetryableWorkerStateError(message, { cause });
+    }
+    throw new Error(message, { cause });
+  };
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${config.workerToken}` },
     signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`拉取远程 Worker 数据失败 (${url.pathname}): HTTP ${res.status}`);
-  return (await res.json()) as T;
+  }).catch(handleReadFailure);
+  if (!res.ok) {
+    const message = `${endpoint}: HTTP ${res.status}`;
+    void res.body?.cancel().catch(() => {});
+    if (retryStateRead && (res.status === 408 || res.status === 429 || res.status >= 500)) {
+      throw new RetryableWorkerStateError(message);
+    }
+    throw new Error(message);
+  }
+  return (await res.json().catch(handleReadFailure)) as T;
 }
 
 async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState> {
@@ -682,7 +700,7 @@ async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState
   url.searchParams.set("baiduLimit", String(config.baiduLimit));
   url.searchParams.set("pan123Limit", String(config.pan123Limit));
   if (config.targetSlug) url.searchParams.set("slug", config.targetSlug);
-  return fetchRemoteWorkerJson<RemoteWorkerState>(config, url);
+  return fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
 }
 
 async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput): Promise<void> {
