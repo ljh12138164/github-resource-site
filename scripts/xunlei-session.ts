@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 const drive = "https://api-pan.xunlei.com/drive/v1/";
@@ -35,28 +38,65 @@ function expiresSoon(session: z.infer<typeof sessionSchema>): boolean {
   return expiresAt <= Date.now() / 1000 + 60;
 }
 
+interface RefreshLock {
+  exec(sql: string): void;
+  close(): void;
+}
+
+async function acquireRefreshLock(lockPath: string): Promise<RefreshLock> {
+  // SQLite holds the OS lock and releases it even if the process is killed.
+  // Create the file with private permissions without opening another descriptor on an existing DB.
+  try {
+    writeFileSync(lockPath, "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const isBun = Boolean(process.versions.bun);
+  const specifier = isBun ? "bun:sqlite" : "node:sqlite";
+  const mod = await import(specifier) as {
+    Database: new (path: string) => RefreshLock;
+    DatabaseSync: new (path: string) => RefreshLock;
+  };
+  const Database = isBun ? mod.Database : mod.DatabaseSync;
+  const lock = new Database(lockPath);
+  const deadline = performance.now() + 25_000;
+  try {
+    lock.exec("PRAGMA busy_timeout = 0");
+    for (;;) {
+      try {
+        lock.exec("BEGIN IMMEDIATE");
+        return lock;
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number; errno?: number };
+        if (sqlite.code !== "SQLITE_BUSY" && sqlite.errcode !== 5 && sqlite.errno !== 5) throw error;
+        if (performance.now() >= deadline) throw new Error("等待迅雷会话刷新超时，请稍后重试");
+        await delay(100);
+      }
+    }
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
 export async function openXunleiSession(sessionPath: string, fetchImpl: typeof fetch = fetch) {
+  const sessionFile = await realpath(sessionPath);
   async function readSession() {
-    const parsed = sessionSchema.safeParse(JSON.parse(await readFile(sessionPath, "utf8")));
+    const parsed = sessionSchema.safeParse(JSON.parse(await readFile(sessionFile, "utf8")));
     if (!parsed.success) throw new Error("需要有效的迅雷网页会话文件");
     return parsed.data;
   }
 
   let session = await readSession();
 
-  async function refresh(force: boolean) {
-    if (!force && !expiresSoon(session)) return;
-    if (!session.refresh_token) throw new Error("迅雷 access token 已过期，请补充网页登录的 refresh_token");
-
-    const usedAuthorization = session.authorization;
-    const lockPath = sessionPath + ".refresh.lock";
-    const lock = await open(lockPath, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "EEXIST") throw new Error("同一迅雷会话正在刷新，请稍后重试");
-      throw error;
-    });
+  async function refresh(rejectedAuthorization?: string) {
+    const needsRefresh = () => expiresSoon(session) ||
+      (rejectedAuthorization !== undefined && rejectedAuthorization === session.authorization);
+    if (!needsRefresh()) return;
+    const lock = await acquireRefreshLock(sessionFile + ".refresh.sqlite");
     try {
       session = await readSession();
-      if (!expiresSoon(session) && (!force || session.authorization !== usedAuthorization)) return;
+      if (!needsRefresh()) return;
       if (!session.refresh_token) throw new Error("迅雷会话文件缺少 refresh_token");
 
       const res = await fetchImpl(tokenUrl, {
@@ -88,17 +128,16 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
         refresh_token: token.refresh_token ?? session.refresh_token,
         expires_at: token.expires_in ? Math.floor(Date.now() / 1000) + token.expires_in : undefined,
       };
-      const tempPath = sessionPath + "." + randomUUID();
+      const tempPath = sessionFile + "." + randomUUID();
       try {
         await writeFile(tempPath, JSON.stringify(next) + "\n", { mode: 0o600, flag: "wx" });
-        await rename(tempPath, sessionPath);
+        await rename(tempPath, sessionFile);
         session = next;
       } finally {
         await rm(tempPath, { force: true });
       }
     } finally {
-      await lock.close();
-      await rm(lockPath);
+      lock.close();
     }
   }
 
@@ -106,10 +145,11 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
     const url = new URL(route, drive);
     if (url.origin !== new URL(drive).origin) throw new Error("迅雷 API 域名不匹配");
     const run = async () => {
+      const authorization = session.authorization ?? "";
       const response = await fetchImpl(url, {
         method: body ? "POST" : "GET",
         headers: {
-          Authorization: session.authorization ?? "",
+          Authorization: authorization,
           "Content-Type": "application/json",
           "X-Device-Id": session["x-device-id"],
           "X-Client-Id": session["x-client-id"],
@@ -120,15 +160,15 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
         redirect: "error",
       });
       const data = await response.json().catch(() => null) as (T & { error?: string; error_code?: number }) | null;
-      return { response, data };
+      return { response, data, authorization };
     };
     const needsAuth = (result: Awaited<ReturnType<typeof run>>) =>
       result.response.status === 401 || ["invalid_token", "unauthenticated"].includes(result.data?.error ?? "");
 
-    await refresh(false);
+    await refresh();
     let result = await run();
     if (needsAuth(result)) {
-      await refresh(true);
+      await refresh(result.authorization);
       result = await run();
     }
     const { response, data } = result;

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { hc } from "hono/client";
@@ -57,6 +59,83 @@ test("Xunlei session renews before expiry, rotates refresh tokens and retries on
   const persisted = JSON.parse(await readFile(file, "utf8"));
   assert.equal(persisted.refresh_token, "refresh-2");
   if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+});
+
+test("Xunlei concurrent 401 responses share one renewal", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-concurrent-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "session.json");
+  await writeFile(file, JSON.stringify({
+    authorization: "Bearer old",
+    refresh_token: "before",
+    "x-device-id": "test-device",
+    "x-client-id": "test-client",
+    "x-captcha-token": "test-verification",
+  }), { mode: 0o600 });
+
+  let renewals = 0;
+  const mockFetch = (async (input, init) => {
+    if (new URL(String(input)).pathname === "/v1/auth/token") {
+      renewals++;
+      assert.equal(JSON.parse(String(init?.body)).refresh_token, "before");
+      await delay(150);
+      return Response.json({ access_token: "new", refresh_token: "after", expires_in: 3600 });
+    }
+    if (new Headers(init?.headers).get("authorization") === "Bearer new") {
+      return Response.json({ kind: "drive#about" });
+    }
+    return Response.json({ error: "invalid_token" }, { status: 401 });
+  }) as typeof fetch;
+
+  const first = await openXunleiSession(file, mockFetch);
+  const second = await openXunleiSession(file, mockFetch);
+  const results = await Promise.all([first.request("about"), first.request("about"), second.request("about")]);
+  assert.deepEqual(results, Array.from({ length: 3 }, () => ({ kind: "drive#about" })));
+  assert.equal(renewals, 1);
+});
+
+test("Xunlei refresh proceeds after a process holding the connection is killed", { timeout: 8_000 }, async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-killed-"));
+  const file = path.join(dir, "session.json");
+  await writeFile(file, JSON.stringify({
+    refresh_token: "before",
+    "x-device-id": "test-device",
+    "x-client-id": "test-client",
+    "x-captcha-token": "test-verification",
+  }), { mode: 0o600 });
+  await writeFile(file + ".refresh.lock", "", { mode: 0o600 });
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { DatabaseSync } from "node:sqlite";
+    const lock = new DatabaseSync(process.argv[1]);
+    lock.exec("BEGIN IMMEDIATE");
+    console.log("locked");
+    setInterval(() => {}, 1000);
+  `, file + ".refresh.sqlite"], { stdio: ["ignore", "pipe", "inherit"] });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const [ready] = await Promise.race([once(child.stdout!, "data"), exited]);
+  assert.equal(String(ready).trim(), "locked");
+
+  let renewed = false;
+  const mockFetch = (async (input) => {
+    if (new URL(String(input)).pathname === "/v1/auth/token") {
+      renewed = true;
+      return Response.json({ access_token: "new", expires_in: 3600 });
+    }
+    return Response.json({ kind: "drive#about" });
+  }) as typeof fetch;
+  const { request } = await openXunleiSession(file, mockFetch);
+  const pending = request("about");
+  await delay(175);
+  assert.equal(renewed, false);
+  child.kill("SIGKILL");
+  await exited;
+  assert.deepEqual(await pending, { kind: "drive#about" });
+  assert.equal(renewed, true);
 });
 
 test("RPC validates and normalizes repository input", async () => {
