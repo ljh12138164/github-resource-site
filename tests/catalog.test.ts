@@ -12,7 +12,7 @@ const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
 });
 
-test("PostgreSQL catalog: protected writes, publish, search, download counts and unpublish", async (t) => {
+test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpublish", async (t) => {
   const slug = `test-${Date.now()}`;
   t.after(async () => { await db().delete(software).where(eq(software.slug, slug)); await closeDb(); });
   const token = process.env.ADMIN_TOKEN;
@@ -24,18 +24,35 @@ test("PostgreSQL catalog: protected writes, publish, search, download counts and
     platform: "Windows", version: "test", officialUrl: "https://github.com/honojs/hono/releases",
     baiduUrl: "", sha256: "", published: false,
   };
-  assert.equal((await client.api.admin.software.$post({ json: input })).status, 401);
+  assert.equal((await app.request("/api/admin/software", { method: "POST" })).status, 404);
   assert.equal((await client.api.ready.$get()).status, 200);
-  const created = await client.api.admin.software.$post({ json: input }, { headers });
-  assert.equal(created.status, 201);
-  if (created.status !== 201) throw new Error("Create failed");
-  const item = (await created.json()).item;
+
+  const callMcp = async (id: number, name: string, argumentsPayload: Record<string, unknown>) => {
+    const res = await app.request("/api/mcp", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: argumentsPayload } }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+
+  const mcpCreate = await callMcp(1, "upsert_software", input);
+  assert.equal(mcpCreate.result.isError, undefined);
+  const createdPayload = JSON.parse(mcpCreate.result.content[0].text);
+  assert.equal(createdPayload.action, "created");
+  const item = createdPayload.item;
   assert.ok(item.id);
   assert.equal((await client.api.software[":slug"].$get({ param: { slug } })).status, 404);
-  assert.equal((await client.api.admin.software.$post({ json: input }, { headers })).status, 409);
 
-  const published = await client.api.admin.software[":id"].$put({ param: { id: String(item.id) }, json: { ...input, published: true } }, { headers });
-  assert.equal(published.status, 200);
+  const mcpPublish = await callMcp(2, "upsert_software", { ...input, published: true });
+  assert.equal(mcpPublish.result.isError, undefined);
+  assert.equal(JSON.parse(mcpPublish.result.content[0].text).action, "updated");
+
   const results = await client.api.software.$get({ query: { q: "集成测试工具", category: "集成测试" } });
   assert.equal(results.status, 200);
   if (results.status !== 200) throw new Error("List failed");
@@ -61,24 +78,10 @@ test("PostgreSQL catalog: protected writes, publish, search, download counts and
   assert.equal(afterHead!.clickCount, 1);
   assert.equal((await app.request(`/api/software/${slug}/download/baidu`)).status, 404);
 
-  const hidden = await client.api.admin.software[":id"].$put({ param: { id: String(item.id) }, json: input }, { headers });
-  assert.equal(hidden.status, 200);
+  const mcpHide = await callMcp(3, "upsert_software", { ...input, published: false });
+  assert.equal(mcpHide.result.isError, undefined);
   assert.equal((await app.request(target)).status, 404);
   assert.equal((await client.api.software[":slug"].$get({ param: { slug } })).status, 404);
-
-  const callMcp = async (id: number, name: string, argumentsPayload: Record<string, unknown>) => {
-    const res = await app.request("/api/mcp", {
-      method: "POST",
-      headers: {
-        ...headers,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: argumentsPayload } }),
-    });
-    assert.equal(res.status, 200);
-    return res.json();
-  };
 
   const mcpUpsert = await callMcp(10, "upsert_software", { ...input, version: "test-mcp", published: false });
   assert.equal(mcpUpsert.result.isError, undefined);

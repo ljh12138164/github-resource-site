@@ -103,7 +103,6 @@ test("Xunlei refresh proceeds after a process holding the connection is killed",
     "x-client-id": "test-client",
     "x-captcha-token": "test-verification",
   }), { mode: 0o600 });
-  await writeFile(file + ".refresh.lock", "", { mode: 0o600 });
   const child = spawn(process.execPath, ["--input-type=module", "-e", `
     import { DatabaseSync } from "node:sqlite";
     const lock = new DatabaseSync(process.argv[1]);
@@ -136,6 +135,56 @@ test("Xunlei refresh proceeds after a process holding the connection is killed",
   await exited;
   assert.deepEqual(await pending, { kind: "drive#about" });
   assert.equal(renewed, true);
+});
+
+test("Xunlei session refreshes per-action verification tokens on captcha_invalid and stops on interactive challenges", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-action-token-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "session.json");
+  await writeFile(file, JSON.stringify({
+    authorization: "Bearer live-access",
+    "x-device-id": "test-device",
+    "x-client-id": "test-client",
+    "x-captcha-token": "stale-seed-token",
+  }), { mode: 0o600 });
+
+  const initActions: string[] = [];
+  const mockFetch = (async (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "xluser-ssl.xunlei.com" && url.pathname === "/v1/shield/captcha/init") {
+      const body = JSON.parse(String(init?.body)) as { action: string; captcha_token: string };
+      assert.equal(body.captcha_token, "stale-seed-token");
+      initActions.push(body.action);
+      if (body.action === "POST:/drive/v1/share") {
+        return Response.json({ url: "https://pan.xunlei.com/verify" }, { status: 200 });
+      }
+      return Response.json({ captcha_token: `fresh-for-${body.action}`, expires_in: 300 }, { status: 200 });
+    }
+    const method = init?.method ?? "GET";
+    const expectedToken = `fresh-for-${method}:${url.pathname}`;
+    if (headers.get("x-captcha-token") !== expectedToken) {
+      return Response.json({ error: "captcha_invalid", error_code: 9 }, { status: 400 });
+    }
+    return Response.json({ ok: true, action: `${method}:${url.pathname}` }, { status: 200 });
+  }) as typeof fetch;
+
+  const { request } = await openXunleiSession(file, mockFetch);
+  assert.deepEqual(await request("about"), { ok: true, action: "GET:/drive/v1/about" });
+  assert.deepEqual(await request("about"), { ok: true, action: "GET:/drive/v1/about" });
+  assert.deepEqual(await request("files", { kind: "drive#folder", name: "oss-index" }), {
+    ok: true,
+    action: "POST:/drive/v1/files",
+  });
+  assert.deepEqual(initActions, ["GET:/drive/v1/about", "POST:/drive/v1/files"]);
+  await assert.rejects(
+    request("share", { file_ids: ["1"] }),
+    /迅雷会话需要在官方网页重新登录或完成验证/,
+  );
+
+  const expiredOnly = await openXunleiSession(file, (async () =>
+    Response.json({ error: "invalid_token" }, { status: 401 })) as typeof fetch);
+  await assert.rejects(expiredOnly.request("about"), /迅雷会话需要在官方网页重新登录或完成验证/);
 });
 
 test("RPC validates and normalizes repository input", async () => {
@@ -625,7 +674,24 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     assert.equal(badPayload.status, 400);
 
     const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("../shared/worker.ts");
-    const { pan123ShareUrlSchema } = await import("../shared/software.ts");
+    const { catalogQuery, pan123ShareUrlSchema, softwareInput } = await import("../shared/software.ts");
+    assert.equal(catalogQuery.parse({ mirror: "xunlei" }).mirror, "xunlei");
+    assert.equal(
+      softwareInput.parse({
+        slug: "notepad4",
+        name: "Notepad4",
+        summary: "轻量文本编辑器",
+        description: "desc",
+        category: "文本编辑器",
+        repositoryUrl: "https://github.com/zufuliu/notepad4",
+        license: "BSD-3-Clause",
+        platform: "Windows",
+        version: "v1",
+        officialUrl: "https://github.com/zufuliu/notepad4/releases",
+        xunleiUrl: "https://pan.xunlei.com/s/example?pwd=abcd#",
+      }).xunleiUrl,
+      "https://pan.xunlei.com/s/example?pwd=abcd#",
+    );
     const { buildPan123ShareUrl } = await import("../worker/pan123.ts");
     assert.equal(buildPan123ShareUrl("abc1-XYZ9", ""), "https://www.123pan.cn/s/abc1-XYZ9");
     const validBaidu = workerIngestInput.parse({
@@ -790,7 +856,8 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
   }
 });
 
-test("admin and MCP APIs return 404 for proxied, remote host, or non-loopback peer IP", async () => {
+test("removed admin routes return 404 and MCP API rejects proxied, remote, or non-loopback peer IP", async () => {
+  assert.equal((await app.request("/api/admin/software")).status, 404);
   for (const path of ["/api/admin/software", "/api/mcp"]) {
     const proxied = await app.request(path, {
       headers: { "x-forwarded-for": "203.0.113.10" },
@@ -808,15 +875,15 @@ test("admin and MCP APIs return 404 for proxied, remote host, or non-loopback pe
   assert.equal(isLocalSocketAddress("::ffff:127.0.0.1"), true);
   assert.equal(isLocalSocketAddress("203.0.113.10"), false);
 
-  const noPeerReq = new Request("http://localhost:3000/admin");
+  const noPeerReq = new Request("http://localhost:3000/api/mcp");
   assert.equal(isLocalDirectRequest(noPeerReq, { requirePeerIp: true }), false);
 
-  const remotePeerReq = Object.assign(new Request("http://localhost:3000/api/admin/software"), {
+  const remotePeerReq = Object.assign(new Request("http://localhost:3000/api/mcp"), {
     ip: "203.0.113.10",
   });
   assert.equal(isLocalDirectRequest(remotePeerReq, { requirePeerIp: true }), false);
 
-  const loopbackPeerReq = Object.assign(new Request("http://localhost:3000/api/admin/software"), {
+  const loopbackPeerReq = Object.assign(new Request("http://localhost:3000/api/mcp"), {
     ip: "127.0.0.1",
   });
   assert.equal(isLocalDirectRequest(loopbackPeerReq, { requirePeerIp: true }), true);
@@ -899,4 +966,52 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.equal(appSchema.dateModified, "2026-11-22T04:48:16.224Z");
   const breadcrumb = detailSeo.jsonLd[1] as { itemListElement: Array<{ item: string }> };
   assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`);
+});
+
+test("xunlei browser sync parses CDP share responses, pasted share text, and batch targets", async () => {
+  const { buildXunleiQuickAccessUrl, parseXunleiShareInput, resolveXunleiTargets } = await import(
+    "../scripts/xunlei-browser-sync.ts"
+  );
+
+  assert.equal(
+    buildXunleiQuickAccessUrl("https://pan.xunlei.com/s/VNabc123", "k9x2"),
+    "https://pan.xunlei.com/s/VNabc123?pwd=k9x2",
+  );
+  assert.equal(
+    buildXunleiQuickAccessUrl("https://pan.xunlei.com/s/VNabc123?pwd=ab12"),
+    "https://pan.xunlei.com/s/VNabc123?pwd=ab12",
+  );
+  assert.throws(() => buildXunleiQuickAccessUrl("https://pan.xunlei.com/s/VNabc123"));
+  assert.throws(() => buildXunleiQuickAccessUrl("https://evil.example.com/s/VNabc123", "ab12"));
+
+  assert.equal(
+    parseXunleiShareInput(JSON.stringify({ share_url: "https://pan.xunlei.com/s/VNabc123", pass_code: "m3n4" })),
+    "https://pan.xunlei.com/s/VNabc123?pwd=m3n4",
+  );
+  assert.equal(
+    parseXunleiShareInput(JSON.stringify({ share_url: "https://pan.xunlei.com/s/VNabc123", pass_code: "m3n4", share_error_files: ["bad"] })),
+    null,
+  );
+  assert.equal(
+    parseXunleiShareInput("复制这段内容后打开迅雷 https://pan.xunlei.com/s/VNabc123 提取码：q7w8"),
+    "https://pan.xunlei.com/s/VNabc123?pwd=q7w8",
+  );
+  assert.equal(
+    parseXunleiShareInput("https://pan.xunlei.com/s/VNabc123?pwd=z1x2"),
+    "https://pan.xunlei.com/s/VNabc123?pwd=z1x2",
+  );
+  assert.equal(parseXunleiShareInput("https://pan.xunlei.com/s/VNabc123"), null);
+
+  assert.deepEqual(
+    await resolveXunleiTargets(["--all", "--publish"], async (pathname) =>
+      pathname === "/api/software"
+        ? { items: [{ slug: "localsend" }, { slug: "notepad4" }, { slug: "mole" }] }
+        : { items: [{ slug: "notepad4" }] },
+    ),
+    ["localsend", "mole"],
+  );
+  assert.deepEqual(
+    await resolveXunleiTargets(["localsend", "notepad4", "--publish"], async () => ({ items: [] })),
+    ["localsend", "notepad4"],
+  );
 });

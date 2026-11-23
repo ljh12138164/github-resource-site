@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Monitor, Moon, Search, Sun } from "lucide-react";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import { CommandSearch } from "./components/CommandSearch.tsx";
@@ -8,14 +8,6 @@ import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
 import Detail from "./pages/Detail.tsx";
 import Home from "./pages/Home.tsx";
-
-const Admin = lazy(() => import("./pages/Admin.tsx"));
-
-function isLocalBrowserHost(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = window.location.hostname.toLowerCase();
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-}
 
 function BrandLogo() {
   return (
@@ -105,7 +97,6 @@ const FOOTER_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"];
 
 export function AppShell() {
   const { pathname, search } = useLocation();
-  const allowLocalAdmin = isLocalBrowserHost();
   const { mode, setMode } = useTheme();
   const [commandOpen, setCommandOpen] = useState(false);
 
@@ -208,16 +199,6 @@ export function AppShell() {
           <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/software/:slug" element={<Detail />} />
-          {allowLocalAdmin && (
-            <Route
-              path="/admin"
-              element={
-                <Suspense fallback={<div className="max-w-[1120px] mx-auto px-6 py-8 text-base">正在加载…</div>}>
-                  <Admin />
-                </Suspense>
-              }
-            />
-          )}
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

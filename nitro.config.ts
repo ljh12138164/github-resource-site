@@ -8,7 +8,5 @@ export default defineConfig({
     "/catalog": { cache: false },
     "/software/**": { cache: false, headers: { "cache-control": "no-store" } },
     "/api/**": { cache: false },
-    "/admin": { cache: false },
-    "/admin/**": { cache: false },
   },
 });

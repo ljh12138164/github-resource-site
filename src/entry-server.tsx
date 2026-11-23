@@ -76,7 +76,6 @@ const UMAMI_ANALYTICS_SCRIPT = `<script defer src="https://analytics.ljhboard.cn
 function buildHeadHtml(
   seo: SeoMetadata,
   assetTags: ReturnType<typeof renderAssetTags>,
-  includeAnalytics = true,
 ): string {
   const jsonLdTag = seo.jsonLd.length
     ? `<script id="seo-jsonld" type="application/ld+json">${escapeJsonScript(seo.jsonLd)}</script>`
@@ -107,7 +106,7 @@ function buildHeadHtml(
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
     `<title>${escapeHtml(seo.title)}</title>`,
     `<script>${THEME_INIT_SCRIPT}</script>`,
-    includeAnalytics ? UMAMI_ANALYTICS_SCRIPT : "",
+    UMAMI_ANALYTICS_SCRIPT,
     assetTags.devPreamble,
     assetTags.cssLinks,
     assetTags.preloadLinks,
@@ -157,17 +156,6 @@ export default {
     const publicHref = `${origin}${url.pathname}${url.search}`;
     const assetTags = renderAssetTags();
 
-    // Keep /admin strictly CSR-only so SSR never needs admin state or risks hydration mismatch.
-    if (pathname === "/admin" || pathname.startsWith("/admin/")) {
-      const seo = buildNotFoundSeo(origin, publicHref);
-      seo.title = `管理后台 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-      const html = renderHtmlDocument(buildHeadHtml(seo, assetTags, false), "", null, assetTags.entryScript);
-      return new Response(html, {
-        status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
-    }
-
     let status = 200;
     let initialData: InitialPageData = { route: "not-found", pathname };
     let seo: SeoMetadata = buildNotFoundSeo(origin, publicHref);
@@ -195,7 +183,9 @@ export default {
       const platform = url.searchParams.get("platform") ?? "";
       const rawMirror = url.searchParams.get("mirror");
       const mirror: CatalogMirror =
-        rawMirror === "any" || rawMirror === "pan123" || rawMirror === "baidu" ? rawMirror : "";
+        rawMirror === "any" || rawMirror === "pan123" || rawMirror === "baidu" || rawMirror === "xunlei"
+          ? rawMirror
+          : "";
       const rawSort = url.searchParams.get("sort");
       const sort: CatalogSort =
         rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";

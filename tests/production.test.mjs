@@ -69,7 +69,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const robotsRes = await fetch(`${origin}/robots.txt`);
   assert.equal(robotsRes.status, 200);
   const robotsTxt = await robotsRes.text();
-  assert.match(robotsTxt, /Disallow: \/admin/);
+  assert.match(robotsTxt, /Disallow: \/api\/mcp/);
   assert.match(robotsTxt, /Sitemap: .*\/sitemap\.xml/);
 
   const sitemapRes = await fetch(`${origin}/sitemap.xml`);
@@ -89,13 +89,14 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal((await fetch(new URL(asset, origin))).status, 200);
   assert.equal((await fetch(`${origin}/software/example`)).status, 404);
   assert.equal((await fetch(`${origin}/assets/missing.js`)).status, 404);
-  assert.equal((await fetch(`${origin}/admin`)).status, 200);
+  assert.equal((await fetch(`${origin}/admin`)).status, 404);
   assert.equal(
     (await fetch(`${origin}/admin`, { headers: { "x-forwarded-for": "203.0.113.10" } })).status,
     404,
   );
+  assert.equal((await fetch(`${origin}/api/admin/software`)).status, 404);
   assert.equal(
-    (await fetch(`${origin}/api/admin/software`, { headers: { "x-forwarded-for": "203.0.113.10" } })).status,
+    (await fetch(`${origin}/api/mcp`, { headers: { "x-forwarded-for": "203.0.113.10" } })).status,
     404,
   );
 

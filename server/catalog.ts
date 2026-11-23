@@ -6,15 +6,11 @@ import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import {
   PRESET_TAGS,
-  baiduBackfillInput,
   catalogQuery,
   downloadParam,
   downloadQuery,
-  idParam,
   slugParam,
-  softwareInput,
 } from "../shared/software.ts";
-import { parseBaiduShareText } from "./baidu.ts";
 import {
   queryCatalogStats,
   queryCategoryCounts,
@@ -24,21 +20,13 @@ import {
 } from "./catalog-queries.ts";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
-  extractReadmeSnapshotUrl,
   fetchGithubReadme,
   fetchGithubReleasePackages,
-  fetchGithubRepoHtmlMetadata,
   fetchLatestGithubReleaseTag,
   parseGithubRepo,
 } from "./github.ts";
 import { isLocalDirectRequest } from "./local-only.ts";
 import { handleMcpRequest } from "./mcp.ts";
-import { summarizeReadmeWithLocalModel } from "./summarize.ts";
-
-const validateSoftware = zValidator("json", softwareInput, (result, c) => {
-  if (!result.success) return c.json({ error: "资料格式不正确", issues: result.error.issues }, 400);
-  return undefined;
-});
 
 const localAdminOnly = async (c: Context, next: Next) => {
   if (!isLocalDirectRequest(c.req.raw)) return c.json({ error: "接口不存在" }, 404);
@@ -328,187 +316,5 @@ export const catalog = new Hono()
       return c.redirect(target, 302);
     },
   )
-  .use("/admin/*", localAdminOnly, adminAuth)
-  .get("/admin/software", async (c) => {
-    const items = await db().select().from(software).orderBy(desc(software.id)).limit(100);
-    const packages = await db()
-      .select()
-      .from(softwarePackages)
-      .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-    return c.json({ items, packages }, 200);
-  })
-  .post("/admin/software", validateSoftware, async (c) => {
-    const input = c.req.valid("json");
-    await ensureTagsInDictionary(input.tags);
-    const [item] = await db().insert(software).values(input).returning();
-    return c.json({ item: item! }, 201);
-  })
-  .put("/admin/software/:id", zValidator("param", idParam), validateSoftware, async (c) => {
-    const { id } = c.req.valid("param");
-    const input = c.req.valid("json");
-    await ensureTagsInDictionary(input.tags);
-    const [item] = await db()
-      .update(software)
-      .set({ ...input, updatedAt: sql`now()` })
-      .where(eq(software.id, Number(id)))
-      .returning();
-    if (!item) return c.json({ error: "软件不存在" }, 404);
-    return c.json({ item }, 200);
-  })
-  .post("/admin/software/:id/sync-readme", zValidator("param", idParam), async (c) => {
-    const { id } = c.req.valid("param");
-    const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
-    if (!existing) return c.json({ error: "软件不存在" }, 404);
-    const { readme } = await fetchGithubReadme(existing.repositoryUrl);
-    const snapshot = existing.previewImageUrl || extractReadmeSnapshotUrl(readme, existing.repositoryUrl);
-    const [item] = await db()
-      .update(software)
-      .set({
-        readme,
-        ...(snapshot && !existing.previewImageUrl ? { previewImageUrl: snapshot } : {}),
-        readmeUpdatedAt: sql`now()`,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(software.id, existing.id))
-      .returning();
-    return c.json({ item: item! }, 200);
-  })
-  .post("/admin/software/:id/sync-meta", zValidator("param", idParam), async (c) => {
-    const { id } = c.req.valid("param");
-    const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
-    if (!existing) return c.json({ error: "软件不存在" }, 404);
-    try {
-      const meta = await fetchGithubRepoHtmlMetadata(existing.repositoryUrl);
-      let readme = existing.readme;
-      if (!readme.trim()) {
-        try {
-          readme = (await fetchGithubReadme(existing.repositoryUrl)).readme;
-        } catch {
-          // Best-effort README fetch for snapshot extraction.
-        }
-      }
-      const extracted = extractReadmeSnapshotUrl(readme, existing.repositoryUrl) || meta.ogImage || "";
-      const nextPreview = existing.previewImageUrl || extracted;
-      const [item] = await db()
-        .update(software)
-        .set({
-          stars: meta.stars > 0 ? meta.stars : existing.stars,
-          ...(meta.pushedAt ? { pushedAt: meta.pushedAt } : {}),
-          ...(nextPreview !== existing.previewImageUrl ? { previewImageUrl: nextPreview } : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(software.id, existing.id))
-        .returning();
-      return c.json({ item: item! }, 200);
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : "同步 GitHub 元数据失败" }, 400);
-    }
-  })
-  .post("/admin/software/:id/sync-packages", zValidator("param", idParam), async (c) => {
-    const { id } = c.req.valid("param");
-    const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
-    if (!existing) return c.json({ error: "软件不存在" }, 404);
-    try {
-      const packages = await syncPackagesForSoftware(existing);
-      const [item] = await db().select().from(software).where(eq(software.id, existing.id));
-      return c.json({ item: item!, packages }, 200);
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : "同步安装包失败" }, 400);
-    }
-  })
-  .post(
-    "/admin/software/:id/backfill-baidu",
-    zValidator("param", idParam),
-    zValidator("json", baiduBackfillInput),
-    async (c) => {
-      const { id } = c.req.valid("param");
-      const { text, packageId } = c.req.valid("json");
-      const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
-      if (!existing) return c.json({ error: "软件不存在" }, 404);
-
-      const parsedShares = parseBaiduShareText(text);
-      if (!parsedShares.length) {
-        return c.json({ error: "未能从文本中识别出有效的 https://pan.baidu.com/s/... 分享链接" }, 400);
-      }
-
-      const pkgs = await db()
-        .select()
-        .from(softwarePackages)
-        .where(eq(softwarePackages.softwareId, existing.id));
-
-      let boundCount = 0;
-      if (packageId) {
-        await db()
-          .update(softwarePackages)
-          .set({ baiduUrl: parsedShares[0].normalizedUrl, updatedAt: sql`now()` })
-          .where(and(eq(softwarePackages.id, packageId), eq(softwarePackages.softwareId, existing.id)));
-        boundCount = 1;
-      } else {
-        for (const share of parsedShares) {
-          const matchedPkg = share.hintTarget
-            ? pkgs.find((p) => p.fileName.toLowerCase() === share.hintTarget.toLowerCase())
-            : undefined;
-          if (matchedPkg) {
-            await db()
-              .update(softwarePackages)
-              .set({ baiduUrl: share.normalizedUrl, updatedAt: sql`now()` })
-              .where(eq(softwarePackages.id, matchedPkg.id));
-            boundCount++;
-          } else {
-            await db()
-              .update(software)
-              .set({ baiduUrl: share.normalizedUrl, updatedAt: sql`now()` })
-              .where(eq(software.id, existing.id));
-            boundCount++;
-          }
-        }
-      }
-
-      const [item] = await db().select().from(software).where(eq(software.id, existing.id));
-      const packages = await db()
-        .select()
-        .from(softwarePackages)
-        .where(eq(softwarePackages.softwareId, existing.id))
-        .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-      return c.json({ item: item!, packages, boundCount }, 200);
-    },
-  )
-  .post("/admin/software/:id/summarize", zValidator("param", idParam), async (c) => {
-    const { id } = c.req.valid("param");
-    const [existing] = await db().select().from(software).where(eq(software.id, Number(id)));
-    if (!existing) return c.json({ error: "软件不存在" }, 404);
-    let readme = existing.readme;
-    let readmeUpdatedAt = existing.readmeUpdatedAt;
-    if (!readme.trim()) {
-      readme = (await fetchGithubReadme(existing.repositoryUrl)).readme;
-      readmeUpdatedAt = new Date().toISOString();
-    }
-    try {
-      const existingTags = await getDictionaryTagNames();
-      const { aiSummary, tags, model } = await summarizeReadmeWithLocalModel({
-        ...existing,
-        readme,
-        existingTags,
-      });
-      const nextTags = tags.length > 0 ? tags : existing.tags;
-      await ensureTagsInDictionary(nextTags);
-      const [item] = await db()
-        .update(software)
-        .set({
-          readme,
-          readmeUpdatedAt: readmeUpdatedAt ?? sql`now()`,
-          aiSummary,
-          tags: nextTags,
-          aiSummaryModel: model,
-          aiSummaryUpdatedAt: sql`now()`,
-          updatedAt: sql`now()`,
-        })
-        .where(eq(software.id, existing.id))
-        .returning();
-      return c.json({ item: item! }, 200);
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : "AI 整理失败" }, 400);
-    }
-  })
   .use("/mcp", localAdminOnly, adminAuth)
   .all("/mcp", async (c) => (await handleMcpRequest(c)) ?? c.json({ error: "无效的 MCP 请求" }, 400));

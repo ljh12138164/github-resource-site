@@ -4,26 +4,6 @@ import { build as viteBuild, defineConfig, type Plugin } from "vite";
 import { nitro } from "nitro/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { isLocalNodeIncoming } from "./server/local-only.ts";
-
-/** 开发期拦截远程/代理来源访问 `/admin`，保持与生产环境 Nitro 中间件一致的隐身行为 */
-function localAdminGuardPlugin(): Plugin {
-  return {
-    name: "local-admin-guard",
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const reqPath = req.url?.split("?")[0] ?? "/";
-        if ((reqPath === "/admin" || reqPath.startsWith("/admin/")) && !isLocalNodeIncoming(req.headers, req.socket.remoteAddress)) {
-          res.statusCode = 404;
-          res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end("页面不存在");
-          return;
-        }
-        next();
-      });
-    },
-  };
-}
 
 /** 在 `vite build` 阶段同步将 `worker/index.ts` 及其 LangChain / Drizzle 依赖打包为独立可执行的 `.output/worker/index.mjs` */
 function aiWorkerBuildPlugin(): Plugin {
@@ -74,7 +54,7 @@ function aiWorkerBuildPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [localAdminGuardPlugin(), aiWorkerBuildPlugin(), nitro(), tailwindcss(), react()],
+  plugins: [aiWorkerBuildPlugin(), nitro(), tailwindcss(), react()],
   ssr: {
     resolve: {
       conditions: ["module-sync", "import", "node", "default"],

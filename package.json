@@ -28,6 +28,7 @@
     "baidu:sync": "node --env-file=.env scripts/baidu-pipeline.mjs sync",
     "baidu:backfill": "node --env-file=.env scripts/baidu-pipeline.mjs backfill",
     "baidu:check": "node --env-file-if-exists=.env scripts/baidu-pipeline.mjs check",
+    "xunlei:browser": "bun --env-file=.env scripts/xunlei-browser-sync.ts",
     "test:db": "node --env-file=.env --test tests/catalog.test.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/api.test.ts tests/mcp.test.ts",

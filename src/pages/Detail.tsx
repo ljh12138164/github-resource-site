@@ -70,7 +70,7 @@ export default function Detail() {
   const [stickyBarVisible, setStickyBarVisible] = useState(false);
 
   const heroCardRef = useRef<HTMLDivElement>(null);
-  const tabsSectionRef = useRef<HTMLDivElement>(null);
+  const downloadsSectionRef = useRef<HTMLDivElement>(null);
   const copyTimer = useRef<number | undefined>(undefined);
   const skipInitialLoadRef = useRef(Boolean(matchedDetail || matchedNotFound));
 
@@ -145,7 +145,7 @@ export default function Detail() {
           setItem(data.item);
           const loadedPkgs = (data.packages ?? []) as SoftwarePackage[];
           setPackages(loadedPkgs);
-          setContentTab(data.item.aiSummary ? "summary" : loadedPkgs.length > 0 ? "packages" : "readme");
+          setContentTab(data.item.aiSummary ? "summary" : "readme");
           applyDetailSeo(data.item, loadedPkgs);
         }
         const listRes = await api.api.software.$get({ query: { sort: "stars" } });
@@ -185,10 +185,9 @@ export default function Detail() {
     setItem((prev) => (prev ? { ...prev, clickCount: prev.clickCount + 1 } : prev));
   }
 
-  function jumpToPackagesTab() {
-    setContentTab("packages");
+  function jumpToDownloads() {
     window.requestAnimationFrame(() => {
-      tabsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      downloadsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   }
 
@@ -203,16 +202,30 @@ export default function Detail() {
     [latestVersionPackages, device],
   );
 
+  const recommendedIdSet = useMemo(
+    () => new Set(recommendedPackages.map((p) => p.id)),
+    [recommendedPackages],
+  );
+
   const availableOsTabs = useMemo(() => {
     const set = new Set<string>();
     for (const pkg of latestVersionPackages) set.add(pkg.os);
-    return Array.from(set);
-  }, [latestVersionPackages]);
+    const list = Array.from(set);
+    if (device && device.os !== "Unknown") {
+      list.sort((a, b) => (a === device.os ? -1 : b === device.os ? 1 : 0));
+    }
+    return list;
+  }, [latestVersionPackages, device]);
 
-  const filteredPackages = useMemo(
-    () => (osTab === "all" ? latestVersionPackages : latestVersionPackages.filter((p) => p.os === osTab)),
-    [latestVersionPackages, osTab],
-  );
+  const filteredPackages = useMemo(() => {
+    const base = osTab === "all" ? latestVersionPackages : latestVersionPackages.filter((p) => p.os === osTab);
+    if (recommendedIdSet.size === 0) return base;
+    return [...base].sort((a, b) => {
+      const aRec = recommendedIdSet.has(a.id) ? 0 : 1;
+      const bRec = recommendedIdSet.has(b.id) ? 0 : 1;
+      return aRec - bRec;
+    });
+  }, [latestVersionPackages, osTab, recommendedIdSet]);
 
   const parsedPlatforms = useMemo(() => (item ? parsePlatforms(item.platform) : []), [item]);
   const pushedLabel = formatRelativeTime(item?.pushedAt);
@@ -250,24 +263,10 @@ export default function Detail() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {packages.length > 0 ? (
-                <Button type="button" size="xs" onClick={jumpToPackagesTab}>
-                  <Download size={13} />
-                  <span>全部安装包 ({packages.length})</span>
-                </Button>
-              ) : (
-                <Button asChild size="xs">
-                  <a
-                    href={`/api/software/${encodeURIComponent(item.slug)}/download/official`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={recordLocalClick}
-                  >
-                    <span>官方下载</span>
-                    <ArrowUpRight size={13} />
-                  </a>
-                </Button>
-              )}
+              <Button type="button" size="xs" onClick={jumpToDownloads}>
+                <Download size={13} />
+                <span>{packages.length > 0 ? `前往下载 (${packages.length})` : "前往下载"}</span>
+              </Button>
               <Button asChild variant="outline" size="xs">
                 <a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer">
                   <span>GitHub</span>
@@ -386,12 +385,197 @@ export default function Detail() {
                         </div>
                       </div>
 
-                      {/* Unified Smart Download Area (deduplicated) */}
+                      {/* Compact Jump-to-Download Action Bar */}
+                      <div className="pt-4 border-t border-ink-faint flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Button type="button" size="sm" onClick={jumpToDownloads}>
+                            <Download size={14} />
+                            <span>前往下载</span>
+                          </Button>
+                          <Button asChild variant="outline" size="sm">
+                            <a
+                              href={`/api/software/${encodeURIComponent(item.slug)}/download/official`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={recordLocalClick}
+                            >
+                              <span>GitHub Release</span>
+                              <ExternalLink size={13} />
+                            </a>
+                          </Button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                          {device && device.os !== "Unknown" && recommendedPackages.length > 0 ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>已适配</span>
+                              <Badge variant="mono" className="text-signal-hover border-signal/35 bg-signal-bg">
+                                {device.label}
+                              </Badge>
+                            </span>
+                          ) : packages.length > 0 ? (
+                            <span className="inline-flex items-center gap-1 font-mono">
+                              <Package size={13} />
+                              <span>{packages.length} 个平台安装包</span>
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </Card>
+                  </div>
+
+                  {/* Software UI Snapshot Showcase (16:10 framed preview + Lightbox zoom) */}
+                  {hasSnapshot && (
+                    <Card className="overflow-hidden" aria-label="软件界面快照">
+                      <div className="px-4 h-10 border-b border-ink-faint bg-paper flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink-muted">
+                          {item.name} · 界面快照
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLightboxOpen(true)}
+                          className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                        >
+                          <Maximize2 size={12} />
+                          <span>放大查看</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxOpen(true)}
+                        className="block w-full bg-paper text-left cursor-zoom-in"
+                        aria-label={`放大查看 ${item.name} 界面快照`}
+                      >
+                        <img
+                          src={item.previewImageUrl}
+                          alt={`${item.name} 软件界面快照`}
+                          loading="eager"
+                          referrerPolicy="no-referrer"
+                          onError={() => setSnapshotBroken(true)}
+                          className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
+                        />
+                      </button>
+                    </Card>
+                  )}
+
+                  {/* Tabbed Content: AI Summary / Original README */}
+                  <Card className="p-6 max-[720px]:p-4">
+                    <Tabs value={contentTab} onValueChange={setContentTab}>
+                      <div className="pb-4 mb-5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-3">
+                        <TabsList>
+                          <TabsTrigger value="summary">AI 中文概要</TabsTrigger>
+                          <TabsTrigger value="readme">原版 README</TabsTrigger>
+                        </TabsList>
+
+                        <a
+                          className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-signal-hover transition-colors"
+                          href={item.repositoryUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <span>GitHub 原文</span>
+                          <ArrowUpRight size={13} />
+                        </a>
+                      </div>
+
+                      <TabsContent value="summary">
+                        {item.aiSummary ? (
+                          <div className="max-w-[70ch]">
+                            <ReadmeViewer content={item.aiSummary} repositoryUrl={item.repositoryUrl} />
+                          </div>
+                        ) : (
+                          <div className="py-6 flex flex-col items-start gap-3 text-sm text-ink-muted">
+                            <p className="m-0">
+                              本地模型概要正在排队整理中，你可以先切换查看「原版 README」或直接滚动至下方下载安装包。
+                            </p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setContentTab("readme")}
+                            >
+                              查看原版 README
+                            </Button>
+                          </div>
+                        )}
+                      </TabsContent>
+
+                      <TabsContent value="readme">
+                        <ReadmeViewer
+                          content={item.readme || item.description}
+                          repositoryUrl={item.repositoryUrl}
+                        />
+                      </TabsContent>
+                    </Tabs>
+                  </Card>
+
+                  {/* Dedicated Lower Download Section with Auto-Recommended Package */}
+                  <div id="downloads" ref={downloadsSectionRef} className="scroll-mt-[120px]">
+                    <Card className="p-6 max-[720px]:p-4 flex flex-col gap-5" aria-label="下载安装包">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-ink-faint">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h2 className="m-0 text-base font-bold text-ink inline-flex items-center gap-2">
+                            <Download size={16} className="text-signal-hover" />
+                            <span>下载安装包</span>
+                          </h2>
+                          {item.version && <Badge variant="mono">当前版本 {item.version}</Badge>}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+                          <a
+                            href={`/api/software/${encodeURIComponent(item.slug)}/download/official`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={recordLocalClick}
+                            className="inline-flex items-center gap-1 hover:text-ink transition-colors"
+                          >
+                            <span>GitHub Release</span>
+                            <ExternalLink size={12} />
+                          </a>
+                          {item.pan123Url && (
+                            <a
+                              href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={recordLocalClick}
+                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
+                            >
+                              <span>123云盘总链</span>
+                              <ArrowUpRight size={12} />
+                            </a>
+                          )}
+                          {item.baiduUrl && (
+                            <a
+                              href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={recordLocalClick}
+                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
+                            >
+                              <span>百度网盘总链</span>
+                              <ArrowUpRight size={12} />
+                            </a>
+                          )}
+                          {item.xunleiUrl && (
+                            <a
+                              href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={recordLocalClick}
+                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
+                            >
+                              <span>迅雷网盘总链</span>
+                              <ArrowUpRight size={12} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Smart Device-Matched Recommendation Card */}
                       {device && device.os !== "Unknown" && recommendedPackages.length > 0 ? (
                         <div className="rounded-xl border border-signal/35 bg-signal-bg p-4 flex flex-col gap-3">
                           <div className="flex flex-wrap items-baseline justify-between gap-2">
                             <span className="text-xs font-bold text-ink">
-                              为你当前设备匹配：
+                              为你当前设备推荐：
                               <span className="font-mono text-signal-hover ml-1">{device.label}</span>
                             </span>
                             {device.ambiguousMacArch && (
@@ -453,7 +637,7 @@ export default function Detail() {
                                         onClick={recordLocalClick}
                                       >
                                         <Cloud size={14} />
-                                        <span>备用网盘</span>
+                                        <span>百度网盘</span>
                                       </a>
                                     </Button>
                                   )}
@@ -512,7 +696,7 @@ export default function Detail() {
                                 onClick={recordLocalClick}
                               >
                                 <Cloud size={14} />
-                                <span>备用网盘</span>
+                                <span>百度网盘</span>
                                 <ArrowUpRight size={14} />
                               </a>
                             </Button>
@@ -526,7 +710,7 @@ export default function Detail() {
                                 onClick={recordLocalClick}
                               >
                                 <Cloud size={14} />
-                                <span>迅雷网盘镜像</span>
+                                <span>迅雷网盘</span>
                                 <ArrowUpRight size={14} />
                               </a>
                             </Button>
@@ -545,275 +729,132 @@ export default function Detail() {
                           </div>
                         )}
 
-                      {/* Compact Secondary Utility Bar */}
-                      <div className="pt-3 border-t border-ink-faint flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex flex-wrap items-center gap-3 text-ink-muted">
-                          {packages.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={jumpToPackagesTab}
-                              className="inline-flex items-center gap-1.5 font-semibold text-ink hover:text-signal-hover transition-colors cursor-pointer"
-                            >
-                              <Package size={13} />
-                              <span>查看全部 {packages.length} 个平台安装包</span>
-                            </button>
-                          )}
-                          <a
-                            href={`/api/software/${encodeURIComponent(item.slug)}/download/official`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={recordLocalClick}
-                            className="inline-flex items-center gap-1 hover:text-ink transition-colors"
-                          >
-                            <span>GitHub Release 发布页</span>
-                            <ExternalLink size={12} />
-                          </a>
-                          {item.pan123Url && recommendedPackages.length > 0 && (
-                            <a
-                              href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={recordLocalClick}
-                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
-                            >
-                              <span>123云盘总链</span>
-                              <ArrowUpRight size={12} />
-                            </a>
-                          )}
-                          {item.baiduUrl && recommendedPackages.length > 0 && (
-                            <a
-                              href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={recordLocalClick}
-                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
-                            >
-                              <span>备用网盘总链</span>
-                              <ArrowUpRight size={12} />
-                            </a>
-                          )}
-                          {item.xunleiUrl && recommendedPackages.length > 0 && (
-                            <a
-                              href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={recordLocalClick}
-                              className="inline-flex items-center gap-1 text-verified-text hover:underline"
-                            >
-                              <span>迅雷网盘总链</span>
-                              <ArrowUpRight size={12} />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    </Card>
-                  </div>
-
-                  {/* Software UI Snapshot Showcase (16:10 framed preview + Lightbox zoom) */}
-                  {hasSnapshot && (
-                    <Card className="overflow-hidden" aria-label="软件界面快照">
-                      <div className="px-4 h-10 border-b border-ink-faint bg-paper flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-ink-muted">
-                          {item.name} · 界面快照
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setLightboxOpen(true)}
-                          className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
-                        >
-                          <Maximize2 size={12} />
-                          <span>放大查看</span>
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setLightboxOpen(true)}
-                        className="block w-full bg-paper text-left cursor-zoom-in"
-                        aria-label={`放大查看 ${item.name} 界面快照`}
-                      >
-                        <img
-                          src={item.previewImageUrl}
-                          alt={`${item.name} 软件界面快照`}
-                          loading="eager"
-                          referrerPolicy="no-referrer"
-                          onError={() => setSnapshotBroken(true)}
-                          className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
-                        />
-                      </button>
-                    </Card>
-                  )}
-
-                  {/* Tabbed Content: AI Summary / All Packages / Original README */}
-                  <div ref={tabsSectionRef} className="scroll-mt-[120px]">
-                    <Card className="p-6 max-[720px]:p-4">
-                      <Tabs value={contentTab} onValueChange={setContentTab}>
-                        <div className="pb-4 mb-5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-3">
-                          <TabsList>
-                            <TabsTrigger value="summary">AI 中文概要</TabsTrigger>
-                            {packages.length > 0 && (
-                              <TabsTrigger value="packages">
-                                全部安装包 ({packages.length})
-                              </TabsTrigger>
-                            )}
-                            <TabsTrigger value="readme">原版 README</TabsTrigger>
-                          </TabsList>
-
-                          <a
-                            className="inline-flex items-center gap-1 text-xs font-mono text-ink-muted hover:text-signal-hover transition-colors"
-                            href={item.repositoryUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <span>GitHub 原文</span>
-                            <ArrowUpRight size={13} />
-                          </a>
-                        </div>
-
-                        <TabsContent value="summary">
-                          {item.aiSummary ? (
-                            <div className="max-w-[70ch]">
-                              <ReadmeViewer content={item.aiSummary} repositoryUrl={item.repositoryUrl} />
-                            </div>
-                          ) : (
-                            <div className="py-6 flex flex-col items-start gap-3 text-sm text-ink-muted">
-                              <p className="m-0">
-                                本地模型概要正在排队整理中，你可以先切换查看「原版 README」或直接前往「全部安装包」下载。
-                              </p>
+                      {/* Full Platform Packages List (Auto-Recommended Sorted First & Highlighted) */}
+                      {latestVersionPackages.length > 0 && (
+                        <div className="flex flex-col gap-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <Button
                                 type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setContentTab("readme")}
+                                variant={osTab === "all" ? "default" : "outline"}
+                                size="xs"
+                                onClick={() => setOsTab("all")}
                               >
-                                查看原版 README
+                                全部 ({latestVersionPackages.length})
                               </Button>
-                            </div>
-                          )}
-                        </TabsContent>
-
-                        {packages.length > 0 && (
-                          <TabsContent value="packages">
-                            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              {availableOsTabs.map((osName) => (
                                 <Button
+                                  key={osName}
                                   type="button"
-                                  variant={osTab === "all" ? "default" : "outline"}
+                                  variant={osTab === osName ? "default" : "outline"}
                                   size="xs"
-                                  onClick={() => setOsTab("all")}
+                                  onClick={() => setOsTab(osName)}
                                 >
-                                  全部 ({latestVersionPackages.length})
+                                  {osName} ({latestVersionPackages.filter((p) => p.os === osName).length})
                                 </Button>
-                                {availableOsTabs.map((osName) => (
-                                  <Button
-                                    key={osName}
-                                    type="button"
-                                    variant={osTab === osName ? "default" : "outline"}
-                                    size="xs"
-                                    onClick={() => setOsTab(osName)}
-                                  >
-                                    {osName} ({latestVersionPackages.filter((p) => p.os === osName).length})
-                                  </Button>
-                                ))}
-                              </div>
-                              {item.version && (
-                                <Badge variant="mono" className="shrink-0">
-                                  当前版本 {item.version}
-                                </Badge>
-                              )}
+                              ))}
                             </div>
+                            {device && device.os !== "Unknown" && recommendedPackages.length > 0 && (
+                              <span className="text-[11px] text-ink-muted">
+                                适合 <span className="font-mono text-signal-hover">{device.label}</span> 的版本已置顶标注
+                              </span>
+                            )}
+                          </div>
 
-                            <div className="flex flex-col divide-y divide-ink-faint max-h-[460px] overflow-y-auto pr-1">
-                              {filteredPackages.map((pkg) => {
-                                const copyId = `pkg-${pkg.id}`;
-                                return (
-                                  <div
-                                    key={pkg.id}
-                                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
-                                  >
-                                    <div className="min-w-0 flex flex-wrap items-center gap-2">
-                                      <span className="font-mono text-[13px] font-semibold text-ink break-all">
-                                        {pkg.fileName}
-                                      </span>
-                                      <Badge variant="mono">
-                                        {pkg.os} {pkg.arch || ""} · {pkg.format}
+                          <div className="flex flex-col divide-y divide-ink-faint max-h-[480px] overflow-y-auto pr-1">
+                            {filteredPackages.map((pkg) => {
+                              const copyId = `pkg-${pkg.id}`;
+                              const isRecommended = recommendedIdSet.has(pkg.id);
+                              return (
+                                <div
+                                  key={pkg.id}
+                                  className={`py-3 flex flex-wrap items-center justify-between gap-3 text-sm ${
+                                    isRecommended
+                                      ? "bg-signal-bg/50 px-3 rounded-xl border border-signal/30 my-1"
+                                      : ""
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex flex-wrap items-center gap-2">
+                                    {isRecommended && (
+                                      <Badge className="bg-signal text-white border-signal text-[11px] font-bold">
+                                        推荐
                                       </Badge>
-                                      {pkg.sizeLabel && (
-                                        <span className="font-mono text-xs text-ink-muted">{pkg.sizeLabel}</span>
-                                      )}
-                                      {pkg.sha256 && (
-                                        <button
-                                          type="button"
-                                          onClick={() => void copyText(pkg.sha256, copyId)}
-                                          className="font-mono text-xs text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
-                                          title={`SHA-256: ${pkg.sha256}`}
-                                        >
-                                          {copiedKey === copyId ? "已复制 SHA-256" : "SHA-256"}
-                                        </button>
-                                      )}
-                                    </div>
+                                    )}
+                                    <span className="font-mono text-[13px] font-semibold text-ink break-all">
+                                      {pkg.fileName}
+                                    </span>
+                                    <Badge variant="mono">
+                                      {pkg.os} {pkg.arch || ""} · {pkg.format}
+                                    </Badge>
+                                    {pkg.sizeLabel && (
+                                      <span className="font-mono text-xs text-ink-muted">{pkg.sizeLabel}</span>
+                                    )}
+                                    {pkg.sha256 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void copyText(pkg.sha256, copyId)}
+                                        className="font-mono text-xs text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
+                                        title={`SHA-256: ${pkg.sha256}`}
+                                      >
+                                        {copiedKey === copyId ? "已复制 SHA-256" : "SHA-256"}
+                                      </button>
+                                    )}
+                                  </div>
 
-                                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                      <Button asChild variant="outline" size="xs">
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <Button asChild variant={isRecommended ? "default" : "outline"} size="xs">
+                                      <a
+                                        href={`/api/software/${encodeURIComponent(item.slug)}/download/official?packageId=${pkg.id}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={recordLocalClick}
+                                      >
+                                        直链下载
+                                      </a>
+                                    </Button>
+                                    {pkg.pan123Url && (
+                                      <Button asChild variant="verified" size="xs">
                                         <a
-                                          href={`/api/software/${encodeURIComponent(item.slug)}/download/official?packageId=${pkg.id}`}
+                                          href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123?packageId=${pkg.id}`}
                                           target="_blank"
                                           rel="noopener noreferrer"
                                           onClick={recordLocalClick}
                                         >
-                                          直链下载
+                                          123云盘
                                         </a>
                                       </Button>
-                                      {pkg.pan123Url && (
-                                        <Button asChild variant="verified" size="xs">
-                                          <a
-                                            href={`/api/software/${encodeURIComponent(item.slug)}/download/pan123?packageId=${pkg.id}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            onClick={recordLocalClick}
-                                          >
-                                            123云盘
-                                          </a>
-                                        </Button>
-                                      )}
-                                      {pkg.baiduUrl && (
-                                        <Button asChild variant={pkg.pan123Url ? "outline" : "verified"} size="xs">
-                                          <a
-                                            href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            onClick={recordLocalClick}
-                                          >
-                                            备用网盘
-                                          </a>
-                                        </Button>
-                                      )}
-                                      {pkg.xunleiUrl && (
-                                        <Button asChild variant="outline" size="xs">
-                                          <a
-                                            href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei?packageId=${pkg.id}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            onClick={recordLocalClick}
-                                          >
-                                            迅雷网盘
-                                          </a>
-                                        </Button>
-                                      )}
-                                    </div>
+                                    )}
+                                    {pkg.baiduUrl && (
+                                      <Button asChild variant={pkg.pan123Url ? "outline" : "verified"} size="xs">
+                                        <a
+                                          href={`/api/software/${encodeURIComponent(item.slug)}/download/baidu?packageId=${pkg.id}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={recordLocalClick}
+                                        >
+                                          百度网盘
+                                        </a>
+                                      </Button>
+                                    )}
+                                    {pkg.xunleiUrl && (
+                                      <Button asChild variant="outline" size="xs">
+                                        <a
+                                          href={`/api/software/${encodeURIComponent(item.slug)}/download/xunlei?packageId=${pkg.id}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={recordLocalClick}
+                                        >
+                                          迅雷网盘
+                                        </a>
+                                      </Button>
+                                    )}
                                   </div>
-                                );
-                              })}
-                            </div>
-                          </TabsContent>
-                        )}
-
-                        <TabsContent value="readme">
-                          <ReadmeViewer
-                            content={item.readme || item.description}
-                            repositoryUrl={item.repositoryUrl}
-                          />
-                        </TabsContent>
-                      </Tabs>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </Card>
                   </div>
 
@@ -889,7 +930,7 @@ export default function Detail() {
                         <dt className="text-ink-muted shrink-0">国内镜像</dt>
                         <span className="leader-line" aria-hidden="true" />
                         <dd className="m-0 text-ink text-right">
-                          {[item.pan123Url && "123云盘", item.baiduUrl && "备用线路", item.xunleiUrl && "迅雷网盘"]
+                          {[item.pan123Url && "123云盘", item.baiduUrl && "百度网盘", item.xunleiUrl && "迅雷网盘"]
                             .filter(Boolean).join(" / ") || "暂无"}
                         </dd>
                       </div>

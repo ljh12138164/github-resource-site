@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { link, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { openXunleiSession } from "./xunlei-session.ts";
@@ -37,7 +37,7 @@ async function main() {
     const { request } = await openXunleiSession(temporary);
     const account = await request<{ kind?: string }>("about");
     if (account.kind !== "drive#about") throw new Error("迅雷没有接受这条请求的登录会话");
-    await link(temporary, destination);
+    await rename(temporary, destination);
   } finally {
     await rm(temporary, { force: true });
     await rm(temporary + ".refresh.sqlite", { force: true });
@@ -48,10 +48,6 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-    console.error("原来的迅雷会话文件已保留，请先验证现有会话");
-  } else {
-    console.error(error instanceof Error ? error.message : "迅雷会话导入失败");
-  }
+  console.error(error instanceof Error ? error.message : "迅雷会话导入失败");
   process.exitCode = 1;
 }

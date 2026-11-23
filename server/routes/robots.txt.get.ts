@@ -6,8 +6,6 @@ export default defineHandler((event) => {
   const body = [
     "User-agent: *",
     "Allow: /",
-    "Disallow: /admin",
-    "Disallow: /api/admin/",
     "Disallow: /api/mcp",
     "",
     `Sitemap: ${origin}/sitemap.xml`,

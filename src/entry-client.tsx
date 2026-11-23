@@ -8,9 +8,7 @@ import App from "./App.tsx";
 import { readClientInitialData } from "./lib/ssr-data.ts";
 
 const container = document.getElementById("root")!;
-const pathname = window.location.pathname;
-const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
-const initialData = isAdmin ? null : readClientInitialData();
+const initialData = readClientInitialData();
 
 const tree = (
   <StrictMode>
@@ -18,7 +16,7 @@ const tree = (
   </StrictMode>
 );
 
-if (isAdmin || !container.hasChildNodes()) {
+if (!container.hasChildNodes()) {
   createRoot(container).render(tree);
 } else {
   hydrateRoot(container, tree);

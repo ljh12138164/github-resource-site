@@ -7,6 +7,7 @@ import { z } from "zod";
 
 const drive = "https://api-pan.xunlei.com/drive/v1/";
 const tokenUrl = "https://xluser-ssl.xunlei.com/v1/auth/token";
+const captchaInitUrl = "https://xluser-ssl.xunlei.com/v1/shield/captcha/init";
 const sessionSchema = z.object({
   authorization: z.string().regex(/^Bearer \S+$/).optional(),
   refresh_token: z.string().min(1).optional(),
@@ -20,6 +21,17 @@ const tokenSchema = z.object({
   access_token: z.string().regex(/^\S+$/),
   refresh_token: z.string().min(1).optional(),
   expires_in: z.coerce.number().positive().optional(),
+});
+
+const captchaInitSchema = z.object({
+  captcha_token: z.string().min(1).optional(),
+  expires_in: z.coerce.number().positive().optional(),
+  error: z.string().optional(),
+  error_code: z.coerce.number().optional(),
+  url: z.string().optional(),
+  captcha_url: z.string().optional(),
+  challenge: z.unknown().optional(),
+  challenge_url: z.string().optional(),
 });
 
 function expiresSoon(session: z.infer<typeof sessionSchema>): boolean {
@@ -88,6 +100,7 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
   }
 
   let session = await readSession();
+  const actionTokens = new Map<string, { token: string; expiresAtMs: number }>();
 
   async function refresh(rejectedAuthorization?: string) {
     const needsRefresh = () => expiresSoon(session) ||
@@ -97,7 +110,7 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
     try {
       session = await readSession();
       if (!needsRefresh()) return;
-      if (!session.refresh_token) throw new Error("迅雷会话文件缺少 refresh_token");
+      if (!session.refresh_token) throw new Error("迅雷会话需要在官方网页重新登录或完成验证");
 
       const res = await fetchImpl(tokenUrl, {
         method: "POST",
@@ -141,19 +154,64 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
     }
   }
 
+  async function refreshActionCaptcha(action: string): Promise<string> {
+    const res = await fetchImpl(captchaInitUrl, {
+      method: "POST",
+      headers: {
+        Authorization: session.authorization ?? "",
+        "Content-Type": "application/json",
+        "X-Device-Id": session["x-device-id"],
+        "X-Client-Id": session["x-client-id"],
+        Origin: "https://pan.xunlei.com",
+        Referer: "https://pan.xunlei.com/",
+      },
+      body: JSON.stringify({
+        client_id: session["x-client-id"],
+        device_id: session["x-device-id"],
+        action,
+        captcha_token: session["x-captcha-token"],
+      }),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
+    });
+    const parsed = captchaInitSchema.safeParse(await res.json().catch(() => null));
+    const data = parsed.success ? parsed.data : null;
+    if (
+      data?.url ||
+      data?.captcha_url ||
+      data?.challenge ||
+      data?.challenge_url ||
+      data?.error === "captcha_required"
+    ) {
+      throw new Error("迅雷会话需要在官方网页重新登录或完成验证");
+    }
+    if (!res.ok || !data?.captcha_token) {
+      throw new Error(`迅雷请求令牌刷新失败 (HTTP ${res.status}, code=${data?.error_code ?? "unknown"})`);
+    }
+    const ttlMs = Math.max(30, data.expires_in ?? 300) * 1000;
+    actionTokens.set(action, { token: data.captcha_token, expiresAtMs: Date.now() + ttlMs });
+    return data.captcha_token;
+  }
+
   async function request<T>(route: string, body?: object): Promise<T> {
     const url = new URL(route, drive);
     if (url.origin !== new URL(drive).origin) throw new Error("迅雷 API 域名不匹配");
+    const method = body ? "POST" : "GET";
+    const action = `${method}:${url.pathname}`;
+
     const run = async () => {
       const authorization = session.authorization ?? "";
+      const cached = actionTokens.get(action);
+      const captchaToken =
+        cached && cached.expiresAtMs > Date.now() + 15_000 ? cached.token : session["x-captcha-token"];
       const response = await fetchImpl(url, {
-        method: body ? "POST" : "GET",
+        method,
         headers: {
           Authorization: authorization,
           "Content-Type": "application/json",
           "X-Device-Id": session["x-device-id"],
           "X-Client-Id": session["x-client-id"],
-          "X-Captcha-Token": session["x-captcha-token"],
+          "X-Captcha-Token": captchaToken,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(30_000),
@@ -164,13 +222,30 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
     };
     const needsAuth = (result: Awaited<ReturnType<typeof run>>) =>
       result.response.status === 401 || ["invalid_token", "unauthenticated"].includes(result.data?.error ?? "");
+    const needsCaptcha = (result: Awaited<ReturnType<typeof run>>) =>
+      result.data?.error === "captcha_invalid" || result.data?.error_code === 9;
 
     await refresh();
     let result = await run();
-    if (needsAuth(result)) {
-      await refresh(result.authorization);
-      result = await run();
+    let authRetried = false;
+    let captchaRetried = false;
+    while (true) {
+      if (needsAuth(result) && !authRetried) {
+        authRetried = true;
+        await refresh(result.authorization);
+        actionTokens.clear();
+        result = await run();
+        continue;
+      }
+      if (needsCaptcha(result) && !captchaRetried) {
+        captchaRetried = true;
+        await refreshActionCaptcha(action);
+        result = await run();
+        continue;
+      }
+      break;
     }
+
     const { response, data } = result;
     if (needsAuth(result) || response.status === 403 || data?.error === "captcha_required") {
       throw new Error("迅雷会话需要在官方网页重新登录或完成验证");

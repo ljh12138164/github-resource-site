@@ -301,15 +301,26 @@ export async function fetchGithubReadme(repositoryUrl: string): Promise<{ readme
     return undefined;
   }
 
-  const canonical = await read(apiUrl, {
-    Accept: "application/vnd.github.raw+json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  });
-  if (canonical) return canonical;
+  const readCanonicalApi = () =>
+    read(apiUrl, {
+      Accept: "application/vnd.github.raw+json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    });
+
+  // 有 GITHUB_TOKEN 时优先走 REST API（5000 req/h）；无 token 时先走不限 API 配额的 raw.githubusercontent.com，避免耗尽 60 req/h 匿名配额
+  if (token) {
+    const canonical = await readCanonicalApi();
+    if (canonical) return canonical;
+  }
 
   for (const filename of README_CANDIDATES) {
     const fallback = await read(`https://raw.githubusercontent.com/${repoPath}/HEAD/${filename}`);
     if (fallback) return fallback;
+  }
+
+  if (!token) {
+    const canonical = await readCanonicalApi();
+    if (canonical) return canonical;
   }
 
   const detail = lastFailure instanceof Error ? `（${lastFailure.message}）` : "";

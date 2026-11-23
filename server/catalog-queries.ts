@@ -130,6 +130,7 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
   if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
   if (mirror === "pan123") conditions.push(sql`${software.pan123Url} <> ''`);
+  if (mirror === "xunlei") conditions.push(sql`${software.xunleiUrl} <> ''`);
   if (mirror === "any") conditions.push(hasMirror);
 
   const orderBy =

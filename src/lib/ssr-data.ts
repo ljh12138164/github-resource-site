@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { CatalogStats, Software, SoftwareListItem, SoftwarePackage } from "../../shared/software.ts";
 
 export type CatalogSort = "default" | "stars" | "updated" | "clicks";
-export type CatalogMirror = "" | "any" | "pan123" | "baidu";
+export type CatalogMirror = "" | "any" | "pan123" | "baidu" | "xunlei";
 
 export type InitialPageData =
   | {

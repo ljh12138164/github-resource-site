@@ -50,7 +50,14 @@ async function folder(parentId: string, name: string): Promise<string> {
   const find = (files: DriveFile[]) => files.find((entry) => entry.name === name && entry.kind === "drive#folder");
   const existing = find(await list(parentId));
   if (existing) return existing.id;
-  await request("files", { kind: "drive#folder", parent_id: parentId, name });
+  const createdRes = await request<{ id?: string; file?: { id?: string } }>("files", {
+    kind: "drive#folder",
+    parent_id: parentId,
+    name,
+    space: "",
+  });
+  const directId = createdRes.file?.id ?? createdRes.id;
+  if (directId) return directId;
   const created = find(await list(parentId));
   if (!created) throw new Error(`迅雷目录未出现：${name}`);
   return created.id;
@@ -120,8 +127,9 @@ try {
         });
         try {
           await s3.write(params.key, file(localPath).stream());
-        } catch {
-          throw new Error(`迅雷分片上传失败：${pkg.fileName}`);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new Error(`迅雷分片上传失败：${pkg.fileName} (${detail})`);
         }
       }
     }

@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { checkBaiduShareLink, keepAliveBaiduCookie } from "../server/baidu.ts";
 import { selectMirrorPackages } from "../shared/mirror-packages.ts";
@@ -18,15 +19,26 @@ if (mode && !publish) throw new Error(`未知选项：${mode}`);
 const site = process.env.SITE_URL?.trim();
 const token = process.env.WORKER_TOKEN?.trim();
 const runner = resolveBypyRunner();
-if (!site || (publish && !token) || !runner || !existsSync(path.join(configDir, "bypy.json"))) {
-  throw new Error("需要 SITE_URL、bypy 及新账号的 bypy.json。发布时还需要 WORKER_TOKEN");
+const cookiePath = path.join(configDir, "cookie.txt");
+if (!site || (publish && !token) || !runner || !existsSync(path.join(configDir, "bypy.json")) || !existsSync(cookiePath)) {
+  throw new Error("需要 SITE_URL、bypy 及新账号的 bypy.json 与 cookie.txt。发布时还需要 WORKER_TOKEN");
 }
 runner.prefixArgs.push("--config-dir", configDir);
-const cookiePath = path.join(configDir, "cookie.txt");
 const session = await keepAliveBaiduCookie(readFileSync(cookiePath, "utf8").trim());
 if (!session.valid) throw new Error(`新百度账号登录检查失败 (errno=${session.errno})`);
 process.env.BAIDU_COOKIE = session.cookie;
-writeFileSync(cookiePath, session.cookie + "\n", { mode: 0o600 });
+
+function writePrivateAtomic(filePath: string, content: string) {
+  const tmp = `${filePath}.${randomUUID()}`;
+  try {
+    writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
+    renameSync(tmp, filePath);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+writePrivateAtomic(cookiePath, session.cookie + "\n");
 
 async function getJson<T>(pathname: string): Promise<T> {
   const res = await fetch(new URL(pathname, site), { signal: AbortSignal.timeout(30_000) });
@@ -34,6 +46,7 @@ async function getJson<T>(pathname: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+// ponytail: /api/software 上限 100 条；目录超过 100 款软件后需改为分页读取
 const slugs = target === "--all"
   ? (await getJson<{ items: { slug: string }[] }>("/api/software?mirror=baidu")).items.map(({ slug }) => slug)
   : [slugSchema.parse(target)];
@@ -49,7 +62,14 @@ for (const slug of slugs) {
     }
 
     const checkpoint = path.join(configDir, `${slug}-migration.json`);
-    let migration = existsSync(checkpoint) ? JSON.parse(readFileSync(checkpoint, "utf8")) as Migration : undefined;
+    let migration: Migration | undefined;
+    if (existsSync(checkpoint)) {
+      try {
+        migration = JSON.parse(readFileSync(checkpoint, "utf8")) as Migration;
+      } catch {
+        migration = undefined;
+      }
+    }
     if (migration) {
       const { packageHashes } = migration;
       const matches = selected.length === packageHashes.length && selected.every((pkg) =>
@@ -62,7 +82,12 @@ for (const slug of slugs) {
     if (!migration) {
       const uploaded = await uploadAndSharePackagesToBaidu(slug, selected, runner, () => false);
       migration = { old: item.baiduUrl, ...uploaded };
-      writeFileSync(checkpoint, JSON.stringify(migration) + "\n", { mode: 0o600 });
+      writePrivateAtomic(checkpoint, JSON.stringify(migration) + "\n");
+      const refreshed = await keepAliveBaiduCookie(process.env.BAIDU_COOKIE);
+      if (refreshed.valid && refreshed.updatedKeys.length > 0) {
+        process.env.BAIDU_COOKIE = refreshed.cookie;
+        writePrivateAtomic(cookiePath, refreshed.cookie + "\n");
+      }
     }
 
     if (item.baiduUrl !== migration.old && item.baiduUrl !== migration.baiduUrl) {

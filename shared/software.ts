@@ -69,6 +69,7 @@ export const softwareInput = z.strictObject({
   baiduUrl: baiduShareUrlSchema.default(""),
   baiduBlocked: z.boolean().default(false),
   pan123Url: pan123ShareUrlSchema.default(""),
+  xunleiUrl: z.union([z.literal(""), xunleiShareUrlSchema]).default(""),
   sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
   readme: z.string().max(200000).default(""),
   aiSummary: z.string().max(20000).default(""),
@@ -80,7 +81,6 @@ export const softwareInput = z.strictObject({
 export type SoftwareInput = z.infer<typeof softwareInput>;
 export type Software = SoftwareInput & {
   id: number;
-  xunleiUrl: string;
   clickCount: number;
   updatedAt: string;
   pushedAt?: string | null;
@@ -140,7 +140,7 @@ export const catalogQuery = z.object({
   category: z.string().trim().max(40).optional(),
   tag: z.string().trim().max(24).optional(),
   platform: z.string().trim().max(40).optional(),
-  mirror: z.enum(["baidu", "pan123", "any", ""]).optional(),
+  mirror: z.enum(["baidu", "pan123", "xunlei", "any", ""]).optional(),
   sort: z.enum(["default", "stars", "updated", "clicks"]).optional(),
 });
 
