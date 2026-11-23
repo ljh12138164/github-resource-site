@@ -38,5 +38,6 @@
 - `bun scripts/baidu-quota.ts "$HOME/.bypy-openpick-new/cookie.txt"` 查询新账号容量，只输出字节数。
 - `bun --env-file=.env scripts/baidu-migrate.ts "$HOME/.bypy-openpick-new" notepad4` 复用已存在的迁移记录或重新下载上传，并用访客会话核对分享链接。加 `--publish` 后才会写入线上。
 - `bun --env-file=.env scripts/xunlei-sync.ts notepad4 /path/to/xunlei-session.json` 需要迅雷正常登录会话提供的 `authorization`、`x-device-id`、`x-client-id`、`x-captcha-token`。会话文件放在仓库外。脚本检查云盘中安装包的内容，生成快速访问分享并输出 Worker 回传 JSON。线上发布前另用访客核对分享文件。上传参考 [OpenList](https://github.com/OpenListTeam/OpenList/blob/main/drivers/thunder/driver.go)，分享参数参考 [sharelink](https://github.com/superBiuBiuMan/sharelink/blob/main/src/clouds/xunlei/drawer.tsx)。
+- 在已登录的 Chrome 网盘页面，从「网络」面板复制一条 `api-pan.xunlei.com/drive/v1/` 请求为 fetch，再用 `pbpaste | bun scripts/xunlei-import-session.ts` 读取。脚本检查真实登录态后，将四个必要请求头保存在 Mac 本机的 `~/.config/openpick/xunlei-session.json`。普通请求不带 `refresh_token`，该导入方式用于验证当前登录会话。
 - 会话文件有 `refresh_token` 时，脚本会在 access token 到期前 60 秒主动刷新，也会在接口明确拒绝 access token 时更新并重试一次。可以设置 `expires_at`（Unix 秒），或使用 JWT 中的到期时间。服务端返回新 refresh token 后会以权限 `0600` 原子更新会话文件。用 `bun scripts/xunlei-sync.ts --check-session /path/to/xunlei-session.json` 检查会话。若迅雷要求重新登录或交互验证，在官方网页完成后更新会话文件。[YunX 网页刷新实现](https://github.com/tidain/YunX-Desktop/blob/main/desktop/src/main/kotlin/com/yunx/app/data/network/XunleiApi.kt)
 - 多个进程共用一个会话文件时，由旁边的 SQLite 文件协调刷新。等待中的进程会重读已更新的会话，持锁进程退出或被终止时，系统会释放锁。
