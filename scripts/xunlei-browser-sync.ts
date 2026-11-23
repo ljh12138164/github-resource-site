@@ -917,7 +917,10 @@ async function main() {
   }
 }
 
-const isEntrypoint = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const pmExecPath = process.env.pm_exec_path;
+const isEntrypoint =
+  (Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) ||
+  (Boolean(pmExecPath) && import.meta.url === pathToFileURL(path.resolve(pmExecPath!)).href);
 if (isEntrypoint) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
