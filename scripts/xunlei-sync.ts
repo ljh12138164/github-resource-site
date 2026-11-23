@@ -1,44 +1,28 @@
 import { file, S3Client } from "bun";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { z } from "zod";
 import { selectMirrorPackages } from "../shared/mirror-packages.ts";
 import { slugSchema, xunleiShareUrlSchema, type Software, type SoftwarePackage } from "../shared/software.ts";
 import { SAFE_PACKAGE_FILE_NAME_RE } from "../shared/worker.ts";
 import { downloadAndHashPackage } from "../worker/baidu.ts";
+import { openXunleiSession } from "./xunlei-session.ts";
 
 const [, , rawSlug, sessionPath] = process.argv;
 if (!rawSlug || !sessionPath) {
-  throw new Error("Usage: bun --env-file=.env scripts/xunlei-sync.ts <slug> <xunlei-session.json>");
+  throw new Error("Usage: bun --env-file=.env scripts/xunlei-sync.ts <slug|--check-session> <xunlei-session.json>");
+}
+const { request } = await openXunleiSession(sessionPath);
+if (rawSlug === "--check-session") {
+  const account = await request<{ kind?: string }>("about");
+  if (account.kind !== "drive#about") throw new Error("迅雷未返回有效的网页会话状态");
+  console.log("迅雷会话验证通过");
+  process.exit(0);
 }
 const slug = slugSchema.parse(rawSlug);
 const site = process.env.SITE_URL?.trim();
 if (!site) throw new Error("缺少 SITE_URL");
-const session = z.object({
-  authorization: z.string().regex(/^Bearer \S+$/),
-  "x-device-id": z.string().min(1),
-  "x-client-id": z.string().min(1),
-  "x-captcha-token": z.string().min(1),
-}).safeParse(JSON.parse(await readFile(sessionPath, "utf8")));
-if (!session.success) throw new Error("需要有效的迅雷网页会话文件");
-const drive = "https://api-pan.xunlei.com/drive/v1/";
-
-async function request<T>(route: string, body?: object): Promise<T> {
-  const res = await fetch(new URL(route, drive), {
-    method: body ? "POST" : "GET",
-    headers: { ...session.data, "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30_000),
-    redirect: "error",
-  });
-  if (res.status === 401 || res.status === 403) throw new Error("迅雷会话需要在官方网页重新登录或完成验证");
-  if (!res.ok) throw new Error(`迅雷 ${route.split("?")[0]} HTTP ${res.status}`);
-  const result = await res.json() as T & { error?: string; error_code?: number };
-  if (result.error || result.error_code) throw new Error(`迅雷 ${route.split("?")[0]} 返回错误 ${result.error_code ?? ""}`);
-  return result;
-}
 
 interface DriveFile {
   id: string;

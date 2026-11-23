@@ -1,13 +1,62 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { hc } from "hono/client";
 import { app } from "../server/app.ts";
 import type { AppType } from "../server/app.ts";
+import { openXunleiSession } from "../scripts/xunlei-session.ts";
 
 const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
+});
+
+test("Xunlei session renews before expiry, rotates refresh tokens and retries one rejected request", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-session-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "session.json");
+  await writeFile(file, JSON.stringify({
+    authorization: "Bearer access-0",
+    refresh_token: "refresh-0",
+    expires_at: Math.floor(Date.now() / 1000) + 10,
+    "x-device-id": "test-device",
+    "x-client-id": "test-client",
+    "x-captcha-token": "test-verification",
+  }), { mode: 0o600 });
+
+  let renewed = 0;
+  const authorizations: string[] = [];
+  const mockFetch = (async (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "xluser-ssl.xunlei.com") {
+      assert.equal(url.pathname, "/v1/auth/token");
+      assert.equal(headers.get("x-device-id"), "test-device");
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        grant_type: "refresh_token", client_id: "test-client", refresh_token: `refresh-${renewed}`,
+      });
+      renewed++;
+      return Response.json({ access_token: `access-${renewed}`, refresh_token: `refresh-${renewed}`, expires_in: 3600 });
+    }
+    assert.equal(url.href, "https://api-pan.xunlei.com/drive/v1/about");
+    assert.equal(headers.get("x-captcha-token"), "test-verification");
+    assert.equal(headers.has("refresh_token"), false);
+    authorizations.push(headers.get("authorization") ?? "");
+    if (renewed === 1) return Response.json({ error: "invalid_token" }, { status: 401 });
+    return Response.json({ kind: "drive#about" });
+  }) as typeof fetch;
+
+  const { request } = await openXunleiSession(file, mockFetch);
+  assert.deepEqual(await request("about"), { kind: "drive#about" });
+  assert.deepEqual(await request("about"), { kind: "drive#about" });
+  assert.deepEqual(authorizations, ["Bearer access-1", "Bearer access-2", "Bearer access-2"]);
+  assert.equal(renewed, 2);
+  const persisted = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(persisted.refresh_token, "refresh-2");
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
 
 test("RPC validates and normalizes repository input", async () => {
