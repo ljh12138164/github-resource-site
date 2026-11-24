@@ -1323,3 +1323,138 @@ test("runXunleiBrowserSweep skips failed single item in daemon mode, cools it do
   assert.ok(secondStatuses.some((s) => s.slug === "bad-app" && s.status === "skipped" && /冷却/.test(s.detail ?? "")));
   assert.equal(res2.completed, 1);
 });
+
+test("matchesUploadedFileName recognizes Xunlei collision-renamed (N) files and avoids duplicate re-uploads", async (t) => {
+  const { matchesUploadedFileName } = await import("@openpick/worker-core/xunlei-browser-sync");
+  assert.equal(matchesUploadedFileName("yt-dlp_macos.zip", "yt-dlp_macos.zip"), true);
+  assert.equal(matchesUploadedFileName("yt-dlp_macos(1).zip", "yt-dlp_macos.zip"), true);
+  assert.equal(matchesUploadedFileName("yt-dlp_macos(7).zip", "yt-dlp_macos.zip"), true);
+  assert.equal(matchesUploadedFileName("yt-dlp_macos(abc).zip", "yt-dlp_macos.zip"), false);
+  assert.equal(matchesUploadedFileName("yt-dlp_macos_x64.zip", "yt-dlp_macos.zip"), false);
+  assert.equal(matchesUploadedFileName("README(2)", "README"), true);
+
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const pkgContent = Buffer.from("existing-renamed-pkg");
+  const { createHash } = await import("node:crypto");
+  const pkgSha = createHash("sha256").update(pkgContent).digest("hex");
+  let setFileCalls = 0;
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url);
+    if (url.pathname === "/api/software/yt-dlp") {
+      return Response.json({
+        item: { slug: "yt-dlp", name: "yt-dlp", version: "2026.11.23", xunleiUrl: "https://pan.xunlei.com/s/V11111?pwd=xy12" },
+        packages: [
+          {
+            version: "2026.11.23",
+            fileName: "yt-dlp_macos.zip",
+            os: "macOS",
+            arch: "",
+            officialUrl: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_macos.zip",
+            sha256: pkgSha,
+            xunleiUrl: "https://pan.xunlei.com/s/V11111?pwd=xy12",
+          },
+        ],
+      });
+    }
+    if (url.hostname === "github.com") return new Response(pkgContent, { status: 200 });
+    if (url.pathname === "/api/worker/ingest" && init?.method === "POST") return Response.json({ ok: true });
+    return new Response("Not Found", { status: 404 });
+  }) as typeof fetch;
+
+  const adapter: XunleiBrowserAdapter = {
+    mode: "electron-embedded",
+    sessionLocation: "/tmp/test-xunlei-dedup",
+    async showWindow() {
+      return { alreadyRunning: true, label: "electron:persist:xunlei-pan" };
+    },
+    async bringToFront() {},
+    async connectPage() {
+      const listeners = new Set<CdpEventListener>();
+      const transport: CdpTransport = {
+        label: "electron:persist:xunlei-pan",
+        async sendCommand(method, params) {
+          if (method === "DOM.setFileInputFiles") {
+            setFileCalls++;
+            return {};
+          }
+          if (method === "Network.getResponseBody") {
+            return {
+              body: JSON.stringify({ share_url: "https://pan.xunlei.com/s/V11111", pass_code: "xy12" }),
+              base64Encoded: false,
+            };
+          }
+          if (method === "Runtime.evaluate") {
+            const expr = String(params?.expression ?? "");
+            if (expr === "location.href") return { result: { value: "https://pan.xunlei.com/" } };
+            if (expr.includes("hasLoginDialogOrText")) {
+              return { result: { value: { ready: true, hasLoginDialogOrText: false, hasCaptcha: false } } };
+            }
+            if (expr.includes("hasUploadInput")) {
+              return {
+                result: {
+                  value: {
+                    href: "https://pan.xunlei.com/",
+                    hasUploadInput: true,
+                    hasFileMenu: true,
+                    hasLoginDialog: false,
+                    hasCaptchaDialog: false,
+                    hasLoginText: false,
+                    hasCaptchaText: false,
+                  },
+                },
+              };
+            }
+            if (expr.includes('location.pathname === "/"')) return { result: { value: true } };
+            if (expr.includes("isLoading")) return { result: { value: { isLoading: false } } };
+            // Folder ALREADY contains collision-renamed yt-dlp_macos(7).zip
+            if (expr.includes('map((a) => a.getAttribute("title")')) {
+              return { result: { value: ["yt-dlp_macos(7).zip"] } };
+            }
+            if (expr.includes("dialog-web-create-share__button-box")) {
+              setTimeout(() => {
+                for (const fn of listeners) {
+                  fn("Network.requestWillBeSent", {
+                    requestId: "share-req-3",
+                    request: { method: "POST", url: "https://api-pan.xunlei.com/drive/v1/share" },
+                  });
+                  fn("Network.responseReceived", { requestId: "share-req-3", response: { status: 200 } });
+                  fn("Network.loadingFinished", { requestId: "share-req-3" });
+                }
+              }, 10);
+              return { result: { value: undefined } };
+            }
+            return { result: { value: true } };
+          }
+          return {};
+        },
+        onEvent(fn) {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+        close() {
+          listeners.clear();
+        },
+      };
+      return { transport, label: "electron:persist:xunlei-pan" };
+    },
+  };
+
+  const result = await runXunleiBrowserSweep(
+    ["yt-dlp", "--publish"],
+    { login: false, publish: true, keepFiles: false, daemon: false, all: false, intervalMs: 60_000 },
+    "https://worker.invalid",
+    "test-token",
+    "/unused",
+    () => false,
+    undefined,
+    { browserAdapter: adapter, useInProcessAutoLogin: true, onLog: () => {} },
+  );
+
+  assert.equal(result.completed, 1);
+  assert.equal(setFileCalls, 0);
+});

@@ -1001,6 +1001,20 @@ async function enterOrCreateFolder(
   await waitForFolderListSettled(cdp, ctx?.isStopping);
 }
 
+/** 判断迅雷目录中实际文件名是否匹配目标包名（兼容迅雷重名自动追加的 `stem(1).ext` / `stem(7).ext` 后缀，避免死循环重复上传） */
+export function matchesUploadedFileName(actualName: string, expectedName: string): boolean {
+  const actual = actualName.trim();
+  const expected = expectedName.trim();
+  if (!actual || !expected) return false;
+  if (actual === expected) return true;
+  const dot = expected.lastIndexOf(".");
+  const stem = dot > 0 ? expected.slice(0, dot) : expected;
+  const ext = dot > 0 ? expected.slice(dot) : "";
+  if (!actual.startsWith(`${stem}(`) || !actual.endsWith(`)${ext}`)) return false;
+  const inner = actual.slice(stem.length + 1, actual.length - ext.length - 1);
+  return /^\d+$/.test(inner);
+}
+
 async function uploadFilesIntoCurrentFolder(
   cdp: XunleiCdpClient,
   expectedFileNames: string[],
@@ -1012,8 +1026,10 @@ async function uploadFilesIntoCurrentFolder(
   const existing = await cdp.eval<string[]>(
     `[...document.querySelectorAll("li.normal-item a[title]")].map((a) => a.getAttribute("title") || "")`,
   );
-  const existingSet = new Set(existing);
-  const missingNames = expectedFileNames.filter((name) => !existingSet.has(name));
+  const existingList = Array.isArray(existing) ? existing : [];
+  const missingNames = expectedFileNames.filter(
+    (name) => !existingList.some((actual) => matchesUploadedFileName(actual, name)),
+  );
 
   if (!missingNames.length) {
     console.error(`[xunlei-browser] 当前目录已存在全部 ${expectedFileNames.length} 个目标文件，跳过上传`);
@@ -1048,13 +1064,12 @@ async function uploadFilesIntoCurrentFolder(
     files: filesToUpload,
   });
 
-  // Wait until every expected file appears in the folder list with a non-placeholder size
+  // Wait until every expected file (or its Xunlei collision-renamed `stem(N).ext` counterpart) appears with a non-placeholder size
   const expectedJson = JSON.stringify(expectedFileNames);
-  const missingJson = JSON.stringify(missingNames);
   const timeoutMessage = `等待迅雷网页上传完成超时（目标文件：${missingNames.join(", ")}）`;
   const uploadStartedAt = Date.now();
   let lastProgressAt = uploadStartedAt;
-  let lastObservedReadyCount = existingSet.size;
+  let lastObservedReadyCount = expectedFileNames.length - missingNames.length;
 
   try {
     await waitForCondition(
@@ -1062,17 +1077,24 @@ async function uploadFilesIntoCurrentFolder(
         await assertLoggedInAndNoChallenge(cdp, ctx);
         const allReady = await cdp.eval<boolean>(`(() => {
           const expected = ${expectedJson};
+          const matchesExpected = (actual, target) => {
+            if (actual === target) return true;
+            const dot = target.lastIndexOf(".");
+            const stem = dot > 0 ? target.slice(0, dot) : target;
+            const ext = dot > 0 ? target.slice(dot) : "";
+            if (!actual.startsWith(stem + "(") || !actual.endsWith(")" + ext)) return false;
+            const inner = actual.slice(stem.length + 1, actual.length - ext.length - 1);
+            return /^\\d+$/.test(inner);
+          };
           const rows = [...document.querySelectorAll("li.normal-item")];
-          const readyNames = new Set(
-            rows
-              .map((li) => ({
-                name: li.querySelector("a[title]")?.getAttribute("title") || "",
-                size: (li.querySelector('[class*="SourceListItem__size"]')?.textContent || "").trim(),
-              }))
-              .filter((r) => r.name && r.size && r.size !== "-")
-              .map((r) => r.name),
-          );
-          return expected.every((name) => readyNames.has(name));
+          const readyNames = rows
+            .map((li) => ({
+              name: li.querySelector("a[title]")?.getAttribute("title") || "",
+              size: (li.querySelector('[class*="SourceListItem__size"]')?.textContent || "").trim(),
+            }))
+            .filter((r) => r.name && r.size && r.size !== "-")
+            .map((r) => r.name);
+          return expected.every((target) => readyNames.some((actual) => matchesExpected(actual, target)));
         })()`);
         if (allReady === true) return true;
 
@@ -1088,59 +1110,66 @@ async function uploadFilesIntoCurrentFolder(
             hasPlaceholderRow?: boolean;
             hasActiveTransfer?: boolean;
             transferError?: string;
-            renamedMatch?: string;
           }>(`(() => {
             const expected = ${expectedJson};
-            const missing = ${missingJson};
+            const matchesExpected = (actual, target) => {
+              if (actual === target) return true;
+              const dot = target.lastIndexOf(".");
+              const stem = dot > 0 ? target.slice(0, dot) : target;
+              const ext = dot > 0 ? target.slice(dot) : "";
+              if (!actual.startsWith(stem + "(") || !actual.endsWith(")" + ext)) return false;
+              const inner = actual.slice(stem.length + 1, actual.length - ext.length - 1);
+              return /^\\d+$/.test(inner);
+            };
             const rows = [...document.querySelectorAll("li.normal-item")];
             let readyCount = 0;
             let hasPlaceholderRow = false;
-            let renamedMatch = "";
-            for (const li of rows) {
-              const name = li.querySelector("a[title]")?.getAttribute("title") || "";
-              const size = (li.querySelector('[class*="SourceListItem__size"]')?.textContent || "").trim();
-              if (expected.includes(name)) {
+            for (const target of expected) {
+              const matched = rows.find((li) => {
+                const name = li.querySelector("a[title]")?.getAttribute("title") || "";
+                return name && matchesExpected(name, target);
+              });
+              if (matched) {
+                const size = (matched.querySelector('[class*="SourceListItem__size"]')?.textContent || "").trim();
                 if (size && size !== "-") readyCount++;
                 else hasPlaceholderRow = true;
               }
-              if (!renamedMatch && name) {
-                for (const m of missing) {
-                  const dot = m.lastIndexOf(".");
-                  const stem = dot > 0 ? m.slice(0, dot) : m;
-                  const ext = dot > 0 ? m.slice(dot) : "";
-                  if (name.startsWith(stem + "(") && name.endsWith(")" + ext)) {
-                    renamedMatch = name;
-                    break;
-                  }
+            }
+            const bodyText = (document.body?.innerText || "").slice(0, 6000);
+            const activeCountMatch = bodyText.match(/正在上传\\s*[（(]\\s*(\\d+)\\s*[）)]/);
+            let hasActiveTransfer = false;
+            if (activeCountMatch) {
+              hasActiveTransfer = Number(activeCountMatch[1]) > 0;
+            } else {
+              const transferEls = [...document.querySelectorAll('[class*="Upload"], [class*="upload"], [class*="Transfer"], [class*="transfer"], [class*="task-list"]')];
+              for (const el of transferEls) {
+                if (el.offsetParent === null) continue;
+                const txt = (el.textContent || "").trim().replace(/\\s+/g, " ");
+                if (!txt || txt.length > 2000) continue;
+                if (/(?:上传中|校验中|KB\\/s|MB\\/s|B\\/s|\\b(?:[1-9]?\\d)\\s*%)/.test(txt)) {
+                  hasActiveTransfer = true;
+                  break;
                 }
               }
             }
-            const transferEls = [...document.querySelectorAll('[class*="Upload"], [class*="upload"], [class*="Transfer"], [class*="transfer"], [class*="task-list"]')];
-            let hasActiveTransfer = false;
             let transferError = "";
+            const transferEls = [...document.querySelectorAll('[class*="Upload"], [class*="upload"], [class*="Transfer"], [class*="transfer"], [class*="task-list"]')];
             for (const el of transferEls) {
               if (el.offsetParent === null) continue;
               const txt = (el.textContent || "").trim().replace(/\\s+/g, " ");
-              if (!txt) continue;
-              if (/(?:上传中|校验中|秒传|KB\\/s|MB\\/s|B\\/s|\\d+\\s*%)/.test(txt)) {
-                hasActiveTransfer = true;
-              }
-              if (!transferError && /(?:上传失败|违规|违禁|空间不足|容量不足|文件过大|无法上传)/.test(txt)) {
+              if (!txt || txt.length > 2000) continue;
+              if (/(?:上传失败|违规|违禁|空间不足|容量不足|文件过大|无法上传)/.test(txt)) {
                 transferError = txt.slice(0, 120);
+                break;
               }
             }
-            return { readyCount, hasPlaceholderRow, hasActiveTransfer, transferError, renamedMatch };
+            return { readyCount, hasPlaceholderRow, hasActiveTransfer, transferError };
           })()`)
           .catch(() => null);
 
         if (progressProbe && typeof progressProbe === "object") {
           if (progressProbe.transferError && !progressProbe.hasActiveTransfer) {
             throw new XunleiUploadFailedError(`迅雷传输面板提示失败：${progressProbe.transferError}`);
-          }
-          if (progressProbe.renamedMatch && !progressProbe.hasActiveTransfer) {
-            throw new XunleiUploadFailedError(
-              `迅雷上传发生重名自动改名（${progressProbe.renamedMatch}），与目标文件名不一致`,
-            );
           }
           const readyCount = typeof progressProbe.readyCount === "number" ? progressProbe.readyCount : 0;
           if (readyCount > lastObservedReadyCount || progressProbe.hasPlaceholderRow || progressProbe.hasActiveTransfer) {
