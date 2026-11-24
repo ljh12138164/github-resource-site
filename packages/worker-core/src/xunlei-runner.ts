@@ -3,6 +3,8 @@ import {
   openXunleiLoginWindow,
   parseAgyLoginTimeoutMs,
   runXunleiBrowserSweep,
+  XunleiAuthRequiredError,
+  XunleiChallengeError,
   XUNLEI_FATAL_EXIT_CODE,
 } from "./xunlei-browser-sync.ts";
 import { recoverXunleiLoginOnSameBrowser } from "./xunlei-auto-login.ts";
@@ -59,6 +61,18 @@ export interface XunleiStartOptions {
 }
 
 const MAX_XUNLEI_LOGS = 180;
+const MAX_CONSECUTIVE_SWEEP_ERRORS = 3;
+const TRANSIENT_SWEEP_RETRY_DELAY_MS = 5 * 60_000;
+
+function isFatalXunleiAuthError(error: unknown): boolean {
+  if (error instanceof XunleiAuthRequiredError || error instanceof XunleiChallengeError) {
+    return true;
+  }
+  const msg = error instanceof Error ? error.message : String(error);
+  return /(?:账号风控|密码错误|账号或密码错误|缺少迅雷登录凭据|仍无法维持登录态|未能完成迅雷登录|安全验证|人机验证)/.test(
+    msg,
+  );
+}
 
 function resolveCdpPort(): number {
   const raw = Number(process.env.XUNLEI_CDP_PORT ?? 9229);
@@ -382,6 +396,7 @@ export class XunleiSyncController {
       }
 
       let currentDbSweepId = 0;
+      let consecutiveSweepErrors = 0;
       try {
         do {
           if (ctrl.signal.aborted) break;
@@ -412,83 +427,134 @@ export class XunleiSyncController {
             ...(publish ? ["--publish"] : []),
             ...(!once ? ["--daemon"] : []),
           ];
-          const { completed } = await runXunleiBrowserSweep(
-            args,
-            {
-              login: false,
-              publish,
-              keepFiles: false,
-              daemon: !once,
-              all: targetSlugs.length === 0,
-              intervalMs,
-            },
-            site,
-            token,
-            this.profileDir,
-            () => ctrl.signal.aborted,
-            () => {
-              this.totalCompleted++;
-              this.emit();
-            },
-            {
-              useInProcessAutoLogin: true,
-              browserAdapter: opts.browserAdapter ?? this.browserAdapter ?? undefined,
-              onLog: (level, msg) => this.pushLog(level, msg),
-              onTargets: (slugs) => {
-                const now = new Date().toISOString();
-                this.queue = slugs.map((slug) => ({ slug, status: "pending", updatedAt: now }));
+
+          let completed = 0;
+          try {
+            const sweepResult = await runXunleiBrowserSweep(
+              args,
+              {
+                login: false,
+                publish,
+                keepFiles: false,
+                daemon: !once,
+                all: targetSlugs.length === 0,
+                intervalMs,
+              },
+              site,
+              token,
+              this.profileDir,
+              () => ctrl.signal.aborted,
+              () => {
+                this.totalCompleted++;
                 this.emit();
               },
-              onItemStatus: (slug, status, detail, xunleiUrl) => {
-                const nowMs = Date.now();
-                const now = new Date(nowMs).toISOString();
-                const existing = this.queue.find((item) => item.slug === slug);
-                if (existing) {
-                  existing.status = status;
-                  if (detail !== undefined) existing.detail = detail;
-                  if (xunleiUrl !== undefined) existing.xunleiUrl = xunleiUrl;
-                  existing.updatedAt = now;
-                } else {
-                  this.queue.push({ slug, status, detail, xunleiUrl, updatedAt: now });
-                }
-                if (status === "running") {
-                  if (!this.taskStartMs.has(slug)) {
-                    this.taskStartMs.set(slug, { ms: nowMs, iso: now });
+              {
+                useInProcessAutoLogin: true,
+                browserAdapter: opts.browserAdapter ?? this.browserAdapter ?? undefined,
+                onLog: (level, msg) => this.pushLog(level, msg),
+                onTargets: (slugs) => {
+                  const now = new Date().toISOString();
+                  this.queue = slugs.map((slug) => ({ slug, status: "pending", updatedAt: now }));
+                  this.emit();
+                },
+                onItemStatus: (slug, status, detail, xunleiUrl) => {
+                  const nowMs = Date.now();
+                  const now = new Date(nowMs).toISOString();
+                  const existing = this.queue.find((item) => item.slug === slug);
+                  if (existing) {
+                    existing.status = status;
+                    if (detail !== undefined) existing.detail = detail;
+                    if (xunleiUrl !== undefined) existing.xunleiUrl = xunleiUrl;
+                    existing.updatedAt = now;
+                  } else {
+                    this.queue.push({ slug, status, detail, xunleiUrl, updatedAt: now });
                   }
-                  this.currentSlug = slug;
-                  this.currentDetail = detail ?? "";
-                  this.currentStartedAt = this.taskStartMs.get(slug)!.iso;
-                } else if (this.currentSlug === slug) {
-                  this.currentSlug = null;
-                  this.currentDetail = "";
-                  this.currentStartedAt = null;
-                }
-                if (status !== "pending") {
-                  const started = this.taskStartMs.get(slug) ?? { ms: nowMs, iso: now };
-                  const summaryDetail = xunleiUrl ? `${detail ?? "已分享"} · ${xunleiUrl}` : (detail ?? "");
-                  this.persistTaskToSqlite(
-                    sweepDb,
-                    currentDbSweepId,
-                    slug,
-                    status,
-                    summaryDetail,
-                    started.iso,
-                    now,
-                    Math.max(0, nowMs - started.ms),
-                  );
-                }
-                this.emit();
+                  if (status === "running") {
+                    if (!this.taskStartMs.has(slug)) {
+                      this.taskStartMs.set(slug, { ms: nowMs, iso: now });
+                    }
+                    this.currentSlug = slug;
+                    this.currentDetail = detail ?? "";
+                    this.currentStartedAt = this.taskStartMs.get(slug)!.iso;
+                  } else if (this.currentSlug === slug) {
+                    this.currentSlug = null;
+                    this.currentDetail = "";
+                    this.currentStartedAt = null;
+                  }
+                  if (status !== "pending") {
+                    const started = this.taskStartMs.get(slug) ?? { ms: nowMs, iso: now };
+                    const summaryDetail = xunleiUrl ? `${detail ?? "已分享"} · ${xunleiUrl}` : (detail ?? "");
+                    this.persistTaskToSqlite(
+                      sweepDb,
+                      currentDbSweepId,
+                      slug,
+                      status,
+                      summaryDetail,
+                      started.iso,
+                      now,
+                      Math.max(0, nowMs - started.ms),
+                    );
+                  }
+                  this.emit();
+                },
+                onAuthState: (state, detail) => {
+                  this.authState = state;
+                  this.authDetail = detail ?? "";
+                  this.emit();
+                },
+                onChallenge: (reason) => {
+                  opts.onChallenge?.(reason);
+                },
               },
-              onAuthState: (state, detail) => {
-                this.authState = state;
-                this.authDetail = detail ?? "";
-                this.emit();
-              },
-              onChallenge: (reason) => {
-                opts.onChallenge?.(reason);
-              },
-            },
-          );
+            );
+            completed = sweepResult.completed;
+            consecutiveSweepErrors = 0;
+            this.lastError = null;
+          } catch (sweepError) {
+            if (ctrl.signal.aborted) break;
+            if (sweepDb && currentDbSweepId > 0) {
+              try {
+                sweepDb.finishSweep(currentDbSweepId, {
+                  finishedAt: new Date().toISOString(),
+                  durationMs: Date.now() - sweepStartedMs,
+                  discovered: 0,
+                  packagesSynced: 0,
+                  readmesSynced: 0,
+                  summarized: 0,
+                  baiduSynced: 0,
+                  pan123Synced: 0,
+                  llmFailed: 0,
+                  status: "failed",
+                });
+              } catch {
+                // ignore
+              } finally {
+                currentDbSweepId = 0;
+              }
+            }
+
+            // 常驻模式下：非登录/风控类的瞬时异常自动退避重试，避免偶发网络/页面异常永久停机
+            if (!once && !isFatalXunleiAuthError(sweepError)) {
+              consecutiveSweepErrors++;
+              const msg = sweepError instanceof Error ? sweepError.message : String(sweepError);
+              if (consecutiveSweepErrors < MAX_CONSECUTIVE_SWEEP_ERRORS) {
+                const retryDelayMs = Math.min(intervalMs, TRANSIENT_SWEEP_RETRY_DELAY_MS * consecutiveSweepErrors);
+                this.phase = "sleeping";
+                this.lastError = msg;
+                this.currentSlug = null;
+                this.currentDetail = "";
+                this.currentStartedAt = null;
+                this.nextSweepAt = new Date(Date.now() + retryDelayMs).toISOString();
+                this.pushLog(
+                  "warn",
+                  `本轮迅雷同步异常（${consecutiveSweepErrors}/${MAX_CONSECUTIVE_SWEEP_ERRORS}），将在 ${Math.round(retryDelayMs / 60_000)} 分钟后自动重试：${msg}`,
+                );
+                await abortableSleep(retryDelayMs, ctrl.signal);
+                continue;
+              }
+            }
+            throw sweepError;
+          }
 
           if (sweepDb && currentDbSweepId > 0) {
             try {

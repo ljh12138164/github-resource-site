@@ -1034,3 +1034,292 @@ test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear
     /尚未部署最新的 \/api\/worker\/software 管理接口/,
   );
 });
+
+test("EmbeddedXunleiBrowserController auto-reattaches debugger and re-enables domains after unexpected detach", async () => {
+  let attached = false;
+  let attachCalls = 0;
+  const commands: string[] = [];
+  const detachListeners = new Set<(event: unknown, reason: string) => void>();
+  const messageListeners = new Set<(event: unknown, method: string, params: Record<string, unknown>) => void>();
+
+  const fakeWin: BrowserWindowLike = {
+    webContents: {
+      debugger: {
+        attach() {
+          attached = true;
+          attachCalls++;
+        },
+        detach() {
+          attached = false;
+        },
+        isAttached() {
+          return attached;
+        },
+        async sendCommand(method: string) {
+          commands.push(method);
+          return { result: { value: "ok" } };
+        },
+        on(event: string, listener: (...args: never[]) => void) {
+          if (event === "detach") detachListeners.add(listener as never);
+          if (event === "message") messageListeners.add(listener as never);
+        },
+        removeListener(event: string, listener: (...args: never[]) => void) {
+          if (event === "detach") detachListeners.delete(listener as never);
+          if (event === "message") messageListeners.delete(listener as never);
+        },
+      },
+      getURL: () => "https://pan.xunlei.com/",
+      isLoading: () => false,
+      once() {},
+      removeListener() {},
+    },
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    restore() {},
+    show() {},
+    focus() {},
+    hide() {},
+    destroy() {},
+    async loadURL() {},
+    on() {},
+  };
+
+  const ctrl = new EmbeddedXunleiBrowserController({
+    sessionLocation: "/tmp/test-xunlei-reattach",
+    createWindow: () => fakeWin,
+  });
+
+  const session = await ctrl.connectPage();
+  const seenEvents: string[] = [];
+  session.transport.onEvent((method) => seenEvents.push(method));
+  await session.transport.sendCommand("Runtime.enable");
+  await session.transport.sendCommand("Network.enable");
+  assert.equal(attachCalls, 1);
+
+  // Simulate unexpected debugger detach (e.g. renderer reload / wake from sleep)
+  attached = false;
+  for (const fn of detachListeners) fn({}, "target_closed");
+
+  // Next sendCommand should seamlessly re-attach and re-enable tracked domains
+  await session.transport.sendCommand("Runtime.evaluate", { expression: "1+1" });
+  assert.equal(attachCalls, 2);
+  assert.deepEqual(commands, [
+    "Runtime.enable",
+    "Network.enable",
+    "Runtime.enable",
+    "Network.enable",
+    "Runtime.evaluate",
+  ]);
+
+  // Event listeners remain intact after transient detach
+  for (const fn of messageListeners) fn({}, "Network.loadingFinished", { requestId: "1" });
+  assert.deepEqual(seenEvents, ["Network.loadingFinished"]);
+
+  await session.release?.();
+  ctrl.dispose();
+});
+
+test("runXunleiBrowserSweep skips failed single item in daemon mode, cools it down, and continues remaining slugs", async (t) => {
+  const { clearXunleiSlugCooldown, getXunleiSlugCooldown } = await import(
+    "@openpick/worker-core/xunlei-browser-sync"
+  );
+  const origFetch = globalThis.fetch;
+  clearXunleiSlugCooldown();
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    clearXunleiSlugCooldown();
+  });
+
+  const pkgContent = Buffer.from("openpick-daemon-resilience-test");
+  const { createHash } = await import("node:crypto");
+  const pkgSha = createHash("sha256").update(pkgContent).digest("hex");
+  const published = new Map<string, string>();
+  let workerSoftwareEndpointUsed = false;
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url);
+    if (url.pathname === "/api/worker/software") {
+      workerSoftwareEndpointUsed = true;
+      return Response.json({
+        items: [{ slug: "bad-app" }, { slug: "good-app" }],
+      });
+    }
+    if (url.pathname === "/api/software/bad-app" || url.pathname === "/api/software/good-app") {
+      const slug = url.pathname.split("/").pop()!;
+      const xunleiUrl = published.get(slug) ?? null;
+      return Response.json({
+        item: { slug, name: slug, version: "1.0.0", xunleiUrl },
+        packages: [
+          {
+            version: "1.0.0",
+            fileName: `${slug}-1.0.0.dmg`,
+            os: "macOS",
+            arch: "arm64",
+            officialUrl: `https://github.com/openpick/${slug}/releases/download/v1.0.0/${slug}-1.0.0.dmg`,
+            sha256: pkgSha,
+            xunleiUrl,
+          },
+        ],
+      });
+    }
+    if (url.hostname === "github.com") {
+      return new Response(pkgContent, { status: 200 });
+    }
+    if (url.pathname === "/api/worker/ingest" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { slug: string; xunleiUrl: string };
+      published.set(body.slug, body.xunleiUrl);
+      return Response.json({ ok: true });
+    }
+    return new Response("Not Found", { status: 404 });
+  }) as typeof fetch;
+
+  let uploadedFiles: string[] = [];
+  const adapter: XunleiBrowserAdapter = {
+    mode: "electron-embedded",
+    sessionLocation: "/tmp/openpick-test/Partitions/xunlei-pan",
+    async showWindow() {
+      return { alreadyRunning: true, label: "electron:persist:xunlei-pan" };
+    },
+    async bringToFront() {},
+    async connectPage() {
+      const listeners = new Set<CdpEventListener>();
+      const transport: CdpTransport = {
+        label: "electron:persist:xunlei-pan",
+        async sendCommand(method, params) {
+          if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+          if (method === "DOM.querySelector") return { nodeId: 2 };
+          if (method === "DOM.setFileInputFiles") {
+            uploadedFiles = (params?.files as string[]) ?? [];
+            return {};
+          }
+          if (method === "Network.getResponseBody") {
+            return {
+              body: JSON.stringify({
+                share_url: "https://pan.xunlei.com/s/V9999999999",
+                pass_code: "cd34",
+              }),
+              base64Encoded: false,
+            };
+          }
+          if (method === "Runtime.evaluate") {
+            const expr = String(params?.expression ?? "");
+            if (expr === "location.href") return { result: { value: "https://pan.xunlei.com/" } };
+            if (expr.includes("hasLoginDialogOrText")) {
+              return { result: { value: { ready: true, hasLoginDialogOrText: false, hasCaptcha: false } } };
+            }
+            if (expr.includes("hasUploadInput")) {
+              return {
+                result: {
+                  value: {
+                    href: "https://pan.xunlei.com/",
+                    hasUploadInput: true,
+                    hasFileMenu: true,
+                    hasLoginDialog: false,
+                    hasCaptchaDialog: false,
+                    hasLoginText: false,
+                    hasCaptchaText: false,
+                  },
+                },
+              };
+            }
+            if (expr.includes('location.pathname === "/"')) return { result: { value: true } };
+            if (expr.includes("isLoading")) return { result: { value: { isLoading: false } } };
+            if (expr.includes("scrollable")) return { result: { value: { scrollable: false } } };
+            // Simulate Xunlei rejecting folder creation for "bad-app" via visible toast
+            if (expr.includes('"bad-app"') && expr.includes("li.normal-item a[title]")) {
+              return { result: { value: false } };
+            }
+            if (expr.includes("td-message") && expr.includes("敏感")) {
+              return { result: { value: "文件名包含敏感字符，创建失败" } };
+            }
+            if (expr.includes('map((a) => a.getAttribute("title")')) return { result: { value: [] } };
+            if (expr.includes("readyNames")) return { result: { value: uploadedFiles.length > 0 } };
+            if (expr.includes("dialog-web-create-share__button-box")) {
+              setTimeout(() => {
+                for (const fn of listeners) {
+                  fn("Network.requestWillBeSent", {
+                    requestId: "share-req-2",
+                    request: { method: "POST", url: "https://api-pan.xunlei.com/drive/v1/share" },
+                  });
+                  fn("Network.responseReceived", { requestId: "share-req-2", response: { status: 200 } });
+                  fn("Network.loadingFinished", { requestId: "share-req-2" });
+                }
+              }, 10);
+              return { result: { value: undefined } };
+            }
+            return { result: { value: true } };
+          }
+          return {};
+        },
+        onEvent(fn) {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+        close() {
+          listeners.clear();
+        },
+      };
+      return { transport, label: "electron:persist:xunlei-pan" };
+    },
+  };
+
+  const statuses: Array<{ slug: string; status: string; detail?: string }> = [];
+  const res = await runXunleiBrowserSweep(
+    ["--all", "--publish", "--daemon"],
+    {
+      login: false,
+      publish: true,
+      keepFiles: false,
+      daemon: true,
+      all: true,
+      intervalMs: 60_000,
+    },
+    "https://worker.invalid",
+    "test-token",
+    "/unused",
+    () => false,
+    undefined,
+    {
+      browserAdapter: adapter,
+      useInProcessAutoLogin: true,
+      onLog: () => {},
+      onItemStatus: (slug, status, detail) => statuses.push({ slug, status, detail }),
+    },
+  );
+
+  // Sweep MUST NOT crash on bad-app: it fails bad-app, puts it in cooldown, and finishes good-app!
+  assert.equal(workerSoftwareEndpointUsed, true);
+  assert.equal(res.completed, 1);
+  assert.equal(published.get("good-app"), "https://pan.xunlei.com/s/V9999999999?pwd=cd34");
+  assert.ok(getXunleiSlugCooldown("bad-app") !== null);
+  assert.equal(getXunleiSlugCooldown("good-app"), null);
+  assert.ok(statuses.some((s) => s.slug === "bad-app" && s.status === "failed"));
+  assert.ok(statuses.some((s) => s.slug === "good-app" && s.status === "done"));
+
+  // Second daemon sweep skips bad-app immediately via cooldown without retrying it
+  const secondStatuses: Array<{ slug: string; status: string; detail?: string }> = [];
+  const res2 = await runXunleiBrowserSweep(
+    ["--all", "--publish", "--daemon"],
+    {
+      login: false,
+      publish: true,
+      keepFiles: false,
+      daemon: true,
+      all: true,
+      intervalMs: 60_000,
+    },
+    "https://worker.invalid",
+    "test-token",
+    "/unused",
+    () => false,
+    undefined,
+    {
+      browserAdapter: adapter,
+      useInProcessAutoLogin: true,
+      onLog: () => {},
+      onItemStatus: (slug, status, detail) => secondStatuses.push({ slug, status, detail }),
+    },
+  );
+  assert.ok(secondStatuses.some((s) => s.slug === "bad-app" && s.status === "skipped" && /冷却/.test(s.detail ?? "")));
+  assert.equal(res2.completed, 1);
+});

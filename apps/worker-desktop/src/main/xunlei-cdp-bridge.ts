@@ -268,6 +268,7 @@ export class EmbeddedXunleiBrowserController {
     this.activeTransports++;
 
     const listeners = new Set<CdpEventListener>();
+    const enabledDomains = new Set<string>();
     let released = false;
 
     const onDebuggerMessage = (
@@ -286,16 +287,31 @@ export class EmbeddedXunleiBrowserController {
     };
 
     const onDebuggerDetach = () => {
-      listeners.clear();
+      // 保留事件订阅列表，以便后续 sendCommand 自动重新 attach('1.3') 后无感恢复事件推送
+      if (released) {
+        listeners.clear();
+      }
     };
 
     dbg.on('message', onDebuggerMessage);
     dbg.on('detach', onDebuggerDetach);
 
+    const ensureAttached = async (): Promise<void> => {
+      if (dbg.isAttached()) return;
+      if (released || win.isDestroyed()) {
+        throw new Error('内置迅雷窗口 CDP 连接已关闭');
+      }
+      dbg.attach('1.3');
+      for (const domainEnableMethod of enabledDomains) {
+        await dbg.sendCommand(domainEnableMethod, {}).catch(() => {});
+      }
+    };
+
     const release = () => {
       if (released) return;
       released = true;
       listeners.clear();
+      enabledDomains.clear();
       if (!win.isDestroyed()) {
         dbg.removeListener('message', onDebuggerMessage);
         dbg.removeListener('detach', onDebuggerDetach);
@@ -323,10 +339,11 @@ export class EmbeddedXunleiBrowserController {
         if (released || win.isDestroyed()) {
           throw new Error('内置迅雷窗口 CDP 连接已关闭');
         }
-        if (!dbg.isAttached()) {
-          throw new Error('内置迅雷窗口 DevTools 调试器未附加');
-        }
+        await ensureAttached();
         const res = await dbg.sendCommand(method, params);
+        if (method.endsWith('.enable')) {
+          enabledDomains.add(method);
+        }
         return (res && typeof res === 'object' ? res : {}) as Record<
           string,
           unknown

@@ -27,11 +27,48 @@ const MIN_UPLOAD_TIMEOUT_MS = 20 * 60_000;
 const MAX_UPLOAD_TIMEOUT_MS = 60 * 60_000;
 const UPLOAD_BUDGET_BYTES_PER_SEC = 200 * 1024;
 const MAX_CONSECUTIVE_UPLOAD_TIMEOUTS = 3;
+const MAX_CONSECUTIVE_ITEM_FAILURES = 5;
 const DEFAULT_DAEMON_INTERVAL_MS = 30 * 60_000;
 const BETWEEN_ITEMS_DELAY_MS = 5_000;
 export const DEFAULT_AGY_LOGIN_TIMEOUT_MS = 10 * 60_000;
 const MAX_AGY_LOGIN_RECOVERIES_PER_SWEEP = 2;
 export const XUNLEI_FATAL_EXIT_CODE = 78;
+export const XUNLEI_ITEM_FAILURE_COOLDOWN_MS = 60 * 60_000;
+export const XUNLEI_UPLOAD_FAILURE_COOLDOWN_MS = 2 * 60 * 60_000;
+const UPLOAD_STALL_NO_ACTIVITY_MS = 2 * 60_000;
+
+const xunleiSlugCooldown = new Map<string, { expiresAt: number; reason: string }>();
+
+export function markXunleiSlugCooldown(
+  slug: string,
+  ttlMs: number,
+  reason: string,
+  now = Date.now(),
+): void {
+  xunleiSlugCooldown.set(slug.toLowerCase(), { expiresAt: now + ttlMs, reason });
+}
+
+export function getXunleiSlugCooldown(
+  slug: string,
+  now = Date.now(),
+): { remainingMs: number; reason: string } | null {
+  const key = slug.toLowerCase();
+  const entry = xunleiSlugCooldown.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= now) {
+    xunleiSlugCooldown.delete(key);
+    return null;
+  }
+  return { remainingMs: entry.expiresAt - now, reason: entry.reason };
+}
+
+export function clearXunleiSlugCooldown(slug?: string): void {
+  if (slug) {
+    xunleiSlugCooldown.delete(slug.toLowerCase());
+  } else {
+    xunleiSlugCooldown.clear();
+  }
+}
 
 export class XunleiUploadTimeoutError extends Error {
   constructor(message: string) {
@@ -40,10 +77,33 @@ export class XunleiUploadTimeoutError extends Error {
   }
 }
 
+export class XunleiUploadFailedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "XunleiUploadFailedError";
+  }
+}
+
 export class XunleiAuthRequiredError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "XunleiAuthRequiredError";
+  }
+}
+
+export class XunleiChallengeError extends Error {
+  readonly reason: string;
+  constructor(reason: string, message: string) {
+    super(message);
+    this.name = "XunleiChallengeError";
+    this.reason = reason;
+  }
+}
+
+export class XunleiStoppedError extends Error {
+  constructor(message = "收到停止信号，已中止迅雷同步任务") {
+    super(message);
+    this.name = "XunleiStoppedError";
   }
 }
 
@@ -344,12 +404,35 @@ async function waitForCondition<T>(
   timeoutMs: number,
   timeoutMessage: string,
   pollMs = 400,
+  isStopping?: () => boolean,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (isStopping?.()) {
+      throw new XunleiStoppedError();
+    }
     const val = await check();
     if (val) return val;
-    await sleep(pollMs);
+    if (isStopping?.()) {
+      throw new XunleiStoppedError();
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const sleepMs = Math.min(pollMs, remaining);
+    if (isStopping && sleepMs > 400) {
+      let left = sleepMs;
+      while (left > 0) {
+        if (isStopping()) throw new XunleiStoppedError();
+        const slice = Math.min(400, left);
+        await sleep(slice);
+        left -= slice;
+      }
+    } else {
+      await sleep(sleepMs);
+    }
+  }
+  if (isStopping?.()) {
+    throw new XunleiStoppedError();
   }
   throw new Error(timeoutMessage);
 }
@@ -448,11 +531,68 @@ async function openOrAttachXunleiPage(profileDir: string): Promise<{
 
 interface ChallengeContext {
   windowHint: string;
+  isStopping?: () => boolean;
   onChallengeDetected?: (reason: string) => Promise<void> | void;
+  onChallengeResolved?: () => void;
 }
 
-/** 检测是否弹出登录/扫码/验证码/安全验证（登录过期可触发同浏览器自动登录；纯人机安全验证绝不绕过） */
+/** 检测到验证码/安全验证弹窗时：置顶同一浏览器窗口并挂起等待人工完成验证，严禁绕过验证，也不立刻杀死常驻同步 */
+async function waitForChallengeClear(cdp: XunleiCdpClient, reason: string, ctx?: ChallengeContext): Promise<void> {
+  await ctx?.onChallengeDetected?.(reason);
+  const windowHint = ctx?.windowHint || "Chrome 窗口";
+  const timeoutMs = parseAgyLoginTimeoutMs();
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (ctx?.isStopping?.()) {
+      throw new XunleiStoppedError();
+    }
+    await sleep(1_500);
+    if (ctx?.isStopping?.()) {
+      throw new XunleiStoppedError();
+    }
+    const probe = await cdp.eval<{
+      hasCaptchaDialog?: boolean;
+      hasCaptchaText?: boolean;
+      hasLoginDialog?: boolean;
+      hasLoginText?: boolean;
+      hasUploadInput?: boolean;
+    }>(`(() => {
+      const bodyText = (document.body?.innerText || "").slice(0, 4000);
+      const visibleEls = [...document.querySelectorAll("iframe, [class*=captcha], [class*=verify], [class*=Verify], [class*=login], [class*=Login]")]
+        .filter((el) => el.offsetParent !== null);
+      const hasLoginDialog = visibleEls.some((el) => /login|xluser|passport/.test(((el.getAttribute?.("src") || "") + " " + (el.className || "")).toLowerCase()));
+      const hasCaptchaDialog = visibleEls.some((el) => /captcha|verify|geetest|tencent|nc_/.test(((el.getAttribute?.("src") || "") + " " + (el.className || "")).toLowerCase()));
+      return {
+        hasUploadInput: Boolean(document.querySelector('input#file[type="file"]')),
+        hasLoginDialog,
+        hasCaptchaDialog,
+        hasLoginText: /请先登录|扫码登录|账号密码登录|密码登录|立即登录/.test(bodyText),
+        hasCaptchaText: /安全验证|滑动完成拼图|人机验证|图形验证码/.test(bodyText),
+      };
+    })()`).catch(() => null);
+
+    if (!probe || typeof probe !== "object") continue;
+    if (probe.hasLoginDialog || probe.hasLoginText) {
+      throw new XunleiAuthRequiredError("安全验证后页面要求重新登录迅雷网盘");
+    }
+    if (!probe.hasCaptchaDialog && !probe.hasCaptchaText) {
+      ctx?.onChallengeResolved?.();
+      return;
+    }
+  }
+
+  throw new XunleiChallengeError(
+    reason,
+    `迅雷网盘页面出现${reason}，等待 ${Math.round(timeoutMs / 60_000)} 分钟仍未在${windowHint}中完成验证（绝不自动绕过验证）`,
+  );
+}
+
+/** 检测是否弹出登录/扫码/验证码/安全验证（登录过期可触发同浏览器自动登录；人机安全验证置顶等待人工处理，绝不绕过） */
 async function assertLoggedInAndNoChallenge(cdp: XunleiCdpClient, ctx?: ChallengeContext): Promise<void> {
+  if (ctx?.isStopping?.()) {
+    throw new XunleiStoppedError();
+  }
   const state = await cdp.eval<{
     href: string;
     hasUploadInput: boolean;
@@ -475,10 +615,17 @@ async function assertLoggedInAndNoChallenge(cdp: XunleiCdpClient, ctx?: Challeng
       const cls = (el.className || "").toString().toLowerCase();
       return /captcha|verify|geetest|tencent|nc_/.test(src + " " + cls);
     });
+    const hasFileMenu = Boolean(
+      document.querySelector(".FileMenu__menus--HFKwO") ||
+      document.querySelector('[class*="FileMenu__menus"]') ||
+      document.querySelector(".td-breadcrumb__text") ||
+      document.querySelector("li.normal-item") ||
+      document.querySelector('[class*="SourceList"]'),
+    );
     return {
       href: location.href,
       hasUploadInput: Boolean(document.querySelector('input#file[type="file"]')),
-      hasFileMenu: Boolean(document.querySelector(".FileMenu__menus--HFKwO")),
+      hasFileMenu,
       hasLoginDialog,
       hasCaptchaDialog,
       hasLoginText: /请先登录|扫码登录|账号密码登录|密码登录|立即登录/.test(bodyText),
@@ -486,14 +633,13 @@ async function assertLoggedInAndNoChallenge(cdp: XunleiCdpClient, ctx?: Challeng
     };
   })()`);
 
+  if (state.hasCaptchaDialog || state.hasCaptchaText) {
+    await waitForChallengeClear(cdp, "安全验证/人机验证", ctx);
+    return;
+  }
   const hasFileWorkspace = state.href.startsWith("https://pan.xunlei.com/") && state.hasUploadInput && state.hasFileMenu;
   if (state.hasLoginDialog || state.hasLoginText || !hasFileWorkspace) {
     throw new XunleiAuthRequiredError("迅雷网盘登录态已失效或尚未进入已登录文件列表页");
-  }
-  if (state.hasCaptchaDialog || state.hasCaptchaText) {
-    await ctx?.onChallengeDetected?.("安全验证/人机验证");
-    const windowHint = ctx?.windowHint || "Chrome 窗口";
-    throw new Error(`迅雷网盘页面出现安全验证或人机验证弹窗，请在${windowHint}中手动完成后重试（绝不自动绕过验证）`);
   }
 }
 
@@ -501,7 +647,7 @@ async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Pr
   const href = await cdp.eval<string>("location.href");
   if (!href.startsWith("https://pan.xunlei.com/")) {
     await cdp.call("Page.navigate", { url: "https://pan.xunlei.com/" });
-    await sleep(2_000);
+    await sleepAbortable(2_000, () => Boolean(ctx?.isStopping?.()));
   }
   const timeoutMsg = "等待迅雷网盘主界面加载超时（可能未登录或会话已过期）";
   try {
@@ -517,7 +663,13 @@ async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Pr
             .filter((el) => el.offsetParent !== null);
           const hasLoginDialog = visibleEls.some((el) => /login|xluser|passport/.test(((el.getAttribute?.("src") || "") + " " + (el.className || "")).toLowerCase()));
           const hasCaptchaDialog = visibleEls.some((el) => /captcha|verify|geetest|tencent|nc_/.test(((el.getAttribute?.("src") || "") + " " + (el.className || "")).toLowerCase()));
-          const ready = Boolean(document.querySelector('input#file[type="file"]') && document.querySelector(".FileMenu__menus--HFKwO"));
+          const hasFileWorkspaceUi = Boolean(
+            document.querySelector(".FileMenu__menus--HFKwO") ||
+            document.querySelector('[class*="FileMenu__menus"]') ||
+            document.querySelector(".td-breadcrumb__text") ||
+            document.querySelector('[class*="SourceList"]'),
+          );
+          const ready = Boolean(document.querySelector('input#file[type="file"]') && hasFileWorkspaceUi);
           return {
             ready,
             hasLoginDialogOrText: hasLoginDialog || /请先登录|扫码登录|账号密码登录|密码登录|立即登录/.test(bodyText),
@@ -525,18 +677,19 @@ async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Pr
           };
         })()`);
         if (probe.ready && !probe.hasLoginDialogOrText && !probe.hasCaptcha) return true;
+        if (probe.hasCaptcha) {
+          await waitForChallengeClear(cdp, "安全验证/人机验证", ctx);
+          return false;
+        }
         if (probe.hasLoginDialogOrText) {
           throw new XunleiAuthRequiredError("迅雷网盘出现登录弹窗或未登录提示");
-        }
-        if (probe.hasCaptcha) {
-          await ctx?.onChallengeDetected?.("安全验证/人机验证");
-          const windowHint = ctx?.windowHint || "Chrome 窗口";
-          throw new Error(`迅雷网盘页面出现安全验证或人机验证弹窗，请在${windowHint}中手动完成后重试（绝不自动绕过验证）`);
         }
         return false;
       },
       15_000,
       timeoutMsg,
+      400,
+      ctx?.isStopping,
     );
   } catch (error) {
     if (error instanceof Error && error.message === timeoutMsg) {
@@ -558,8 +711,176 @@ async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Pr
     () => cdp.eval<boolean>(`location.pathname === "/" && (!location.search || location.search === "?path=%2F")`),
     10_000,
     "返回迅雷「全部文件」根目录超时",
+    400,
+    ctx?.isStopping,
   );
-  await sleep(600);
+  await waitForFolderListSettled(cdp, ctx?.isStopping);
+}
+
+/** 等待目录列表加载指示器消失，避免长目录渲染未完成时误判目录不存在 */
+async function waitForFolderListSettled(cdp: XunleiCdpClient, isStopping?: () => boolean): Promise<void> {
+  await sleepAbortable(600, () => Boolean(isStopping?.()));
+  const deadline = Date.now() + 4_000;
+  while (Date.now() < deadline) {
+    if (isStopping?.()) throw new XunleiStoppedError();
+    const res = await cdp
+      .eval<{ isLoading?: boolean }>(`(() => {
+        const spinners = [...document.querySelectorAll('.td-loading, [class*="Loading"], [class*="loading-mask"]')];
+        const isLoading = spinners.some((el) => {
+          if (el.offsetParent === null) return false;
+          const style = getComputedStyle(el);
+          return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+        });
+        return { isLoading };
+      })()`)
+      .catch(() => null);
+    if (!res || typeof res !== "object" || res.isLoading !== true) break;
+    await sleepAbortable(300, () => Boolean(isStopping?.()));
+  }
+}
+
+/**
+ * 在可能分页/虚拟滚动的迅雷目录列表中查找指定名称的条目：
+ * 1. 先检查当前 DOM 是否已存在（零开销快路径）
+ * 2. 若未找到，滚动列表容器逐步向下加载更多项并查找，直到找到或滚动到底部
+ * 3. 若整页扫描仍未找到，将列表滚回顶部以便后续新建目录可见
+ */
+async function findItemInListWithScroll(
+  cdp: XunleiCdpClient,
+  itemName: string,
+  isStopping?: () => boolean,
+): Promise<boolean> {
+  const encoded = JSON.stringify(itemName);
+  const checkNow = () =>
+    cdp.eval<boolean>(`(() => {
+      return [...document.querySelectorAll("li.normal-item a[title]")]
+        .some((a) => a.getAttribute("title") === ${encoded});
+    })()`);
+
+  if (await checkNow()) return true;
+
+  const scrollProbe = await cdp
+    .eval<{ scrollable?: boolean }>(`(() => {
+      const findScroller = () => {
+        const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
+        let cur = sample?.parentElement || null;
+        while (cur && cur !== document.body) {
+          const style = getComputedStyle(cur);
+          if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
+            return cur;
+          }
+          cur = cur.parentElement;
+        }
+        return document.scrollingElement;
+      };
+      const scroller = findScroller();
+      return { scrollable: Boolean(scroller && scroller.scrollHeight > scroller.clientHeight + 20) };
+    })()`)
+    .catch(() => null);
+
+  if (!scrollProbe || typeof scrollProbe !== "object" || scrollProbe.scrollable !== true) return false;
+
+  // Reset scroll to top before full scan
+  await cdp
+    .eval(`(() => {
+      const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
+      let cur = sample?.parentElement || null;
+      while (cur && cur !== document.body) {
+        const style = getComputedStyle(cur);
+        if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
+          cur.scrollTop = 0;
+          return;
+        }
+        cur = cur.parentElement;
+      }
+      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    })()`)
+    .catch(() => {});
+  await sleepAbortable(250, () => Boolean(isStopping?.()));
+
+  if (await checkNow()) return true;
+
+  let stuckSteps = 0;
+  for (let step = 0; step < 30; step++) {
+    if (isStopping?.()) throw new XunleiStoppedError();
+    const scrollInfo = await cdp
+      .eval<{ moved?: boolean; atBottom?: boolean; found?: boolean }>(`(() => {
+        const existsNow = [...document.querySelectorAll("li.normal-item a[title]")]
+          .some((a) => a.getAttribute("title") === ${encoded});
+        if (existsNow) return { found: true, moved: false, atBottom: false };
+        const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
+        let scroller = null;
+        let cur = sample?.parentElement || null;
+        while (cur && cur !== document.body) {
+          const style = getComputedStyle(cur);
+          if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
+            scroller = cur;
+            break;
+          }
+          cur = cur.parentElement;
+        }
+        if (!scroller) scroller = document.scrollingElement;
+        if (!scroller) return { found: false, moved: false, atBottom: true };
+        const before = scroller.scrollTop;
+        const delta = Math.max(300, Math.floor(scroller.clientHeight * 0.8));
+        scroller.scrollTop = before + delta;
+        const after = scroller.scrollTop;
+        const atBottom = after + scroller.clientHeight >= scroller.scrollHeight - 4;
+        return { found: false, moved: after > before + 2, atBottom };
+      })()`)
+      .catch(() => null);
+
+    if (!scrollInfo || typeof scrollInfo !== "object") return false;
+    if (scrollInfo.found) return true;
+    await sleepAbortable(350, () => Boolean(isStopping?.()));
+    if (await checkNow()) return true;
+
+    if (!scrollInfo.moved) {
+      stuckSteps++;
+      // Give lazy-loading list one extra beat at bottom to fetch next page
+      if (stuckSteps >= 2) break;
+      await sleepAbortable(500, () => Boolean(isStopping?.()));
+      if (await checkNow()) return true;
+    } else {
+      stuckSteps = 0;
+    }
+  }
+
+  // Scroll back to top so new-folder inline input or top items are visible
+  await cdp
+    .eval(`(() => {
+      const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
+      let cur = sample?.parentElement || null;
+      while (cur && cur !== document.body) {
+        const style = getComputedStyle(cur);
+        if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
+          cur.scrollTop = 0;
+          return;
+        }
+        cur = cur.parentElement;
+      }
+      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    })()`)
+    .catch(() => {});
+  return false;
+}
+
+/** 读取迅雷页面可见的错误 Toast 提示（仅检查通知容器，避免误匹配文件名） */
+async function readVisibleXunleiToastError(cdp: XunleiCdpClient): Promise<string> {
+  const msg = await cdp
+    .eval<string>(`(() => {
+      const els = [...document.querySelectorAll('.td-message, .td-message__content, .td-notification, [class*="toast"], [class*="Toast"], [role="alert"]')];
+      for (const el of els) {
+        if (el.offsetParent === null) continue;
+        const text = (el.textContent || "").trim().replace(/\\s+/g, " ");
+        if (text && /(?:已存在|重名|名称重复|敏感|违规|违禁|非法|不能包含|创建失败|上传失败|空间不足|容量不足|文件过大|无法上传|操作失败)/.test(text)) {
+          return text.slice(0, 120);
+        }
+      }
+      return "";
+    })()`)
+    .catch(() => "");
+  return typeof msg === "string" ? msg : "";
 }
 
 async function enterOrCreateFolder(
@@ -570,13 +891,11 @@ async function enterOrCreateFolder(
   await assertLoggedInAndNoChallenge(cdp, ctx);
   const encoded = JSON.stringify(folderName);
 
-  const exists = await cdp.eval<boolean>(`(() => {
-    return [...document.querySelectorAll("li.normal-item a[title]")]
-      .some((a) => a.getAttribute("title") === ${encoded});
-  })()`);
+  let exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
 
   if (!exists) {
     console.error(`[xunlei-browser] 创建目录：${folderName}`);
+    await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
     const clickedNew = await cdp.eval<boolean>(`(() => {
       const item = [...document.querySelectorAll(".pan-dropdown-menu-item")]
         .find((el) => (el.textContent || "").includes("新建文件夹"));
@@ -593,6 +912,8 @@ async function enterOrCreateFolder(
         ),
       5_000,
       "等待新建文件夹输入框出现超时",
+      400,
+      ctx?.isStopping,
     );
 
     await cdp.eval(`(() => {
@@ -608,24 +929,57 @@ async function enterOrCreateFolder(
       yes.click();
     })()`);
 
+    let createAttempts = 0;
+    let duplicateDetected = false;
     await waitForCondition(
       async () => {
         await assertLoggedInAndNoChallenge(cdp, ctx);
-        return cdp.eval<boolean>(`(() => {
+        createAttempts++;
+        const inView = await cdp.eval<boolean>(`(() => {
           return [...document.querySelectorAll("li.normal-item a[title]")]
             .some((a) => a.getAttribute("title") === ${encoded});
         })()`);
+        if (inView) return true;
+
+        const toastErr = await readVisibleXunleiToastError(cdp);
+        if (toastErr) {
+          if (/(?:已存在|重名|名称重复)/.test(toastErr)) {
+            await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+            duplicateDetected = true;
+            return true;
+          }
+          await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+          throw new Error(`迅雷拒绝创建目录 ${folderName}：${toastErr}`);
+        }
+
+        // 若新建后目录被按排序规则排到首屏之外，第 6 次轮询（约 2.5s）后通过滚动查找
+        if (createAttempts === 6 || createAttempts === 15) {
+          if (await findItemInListWithScroll(cdp, folderName, ctx?.isStopping)) {
+            return true;
+          }
+        }
+        return false;
       },
       15_000,
       `等待迅雷目录出现超时：${folderName}`,
+      400,
+      ctx?.isStopping,
     );
+
+    if (duplicateDetected) {
+      exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
+      if (!exists) {
+        throw new Error(`迅雷提示目录 ${folderName} 已存在，但在列表中滚动查找失败`);
+      }
+    }
   }
 
-  // Click into folder
+  // Click into folder (ensure visible in DOM if list scrolled)
   await cdp.eval(`(() => {
     const link = [...document.querySelectorAll("li.normal-item a[title]")]
       .find((a) => a.getAttribute("title") === ${encoded});
     if (!link) throw new Error("未找到目录入口：" + ${encoded});
+    link.scrollIntoView({ block: "center" });
     link.click();
   })()`);
 
@@ -641,8 +995,10 @@ async function enterOrCreateFolder(
       })()`),
     10_000,
     `进入迅雷目录超时：${folderName}`,
+    400,
+    ctx?.isStopping,
   );
-  await sleep(700);
+  await waitForFolderListSettled(cdp, ctx?.isStopping);
 }
 
 async function uploadFilesIntoCurrentFolder(
@@ -671,6 +1027,14 @@ async function uploadFilesIntoCurrentFolder(
     `[xunlei-browser] 通过网页上传 ${filesToUpload.length} 个文件（${(totalMissingBytes / (1024 * 1024)).toFixed(1)} MB，超时 ${Math.round(uploadTimeoutMs / 60_000)} 分钟）：${missingNames.join(", ")}`,
   );
 
+  // Clear previous input value so selecting files reliably triggers React/Vue change handlers
+  await cdp
+    .eval(`(() => {
+      const input = document.querySelector('input#file[type="file"]');
+      if (input) input.value = "";
+    })()`)
+    .catch(() => {});
+
   const doc = (await cdp.call("DOM.getDocument", { depth: -1 })) as { root?: { nodeId?: number } };
   const rootId = doc.root?.nodeId;
   if (!rootId) throw new Error("无法获取页面 DOM 根节点");
@@ -686,12 +1050,17 @@ async function uploadFilesIntoCurrentFolder(
 
   // Wait until every expected file appears in the folder list with a non-placeholder size
   const expectedJson = JSON.stringify(expectedFileNames);
+  const missingJson = JSON.stringify(missingNames);
   const timeoutMessage = `等待迅雷网页上传完成超时（目标文件：${missingNames.join(", ")}）`;
+  const uploadStartedAt = Date.now();
+  let lastProgressAt = uploadStartedAt;
+  let lastObservedReadyCount = existingSet.size;
+
   try {
     await waitForCondition(
       async () => {
         await assertLoggedInAndNoChallenge(cdp, ctx);
-        return cdp.eval<boolean>(`(() => {
+        const allReady = await cdp.eval<boolean>(`(() => {
           const expected = ${expectedJson};
           const rows = [...document.querySelectorAll("li.normal-item")];
           const readyNames = new Set(
@@ -705,14 +1074,94 @@ async function uploadFilesIntoCurrentFolder(
           );
           return expected.every((name) => readyNames.has(name));
         })()`);
+        if (allReady === true) return true;
+
+        // Check visible error toasts or transfer-panel failure messages so blocked/failed uploads fail fast instead of stalling 20 min
+        const toastErr = await readVisibleXunleiToastError(cdp);
+        if (toastErr && /(?:上传失败|违规|违禁|敏感|禁止上传|空间不足|容量不足|文件过大|无法上传)/.test(toastErr)) {
+          throw new XunleiUploadFailedError(`迅雷网页提示上传失败：${toastErr}`);
+        }
+
+        const progressProbe = await cdp
+          .eval<{
+            readyCount?: number;
+            hasPlaceholderRow?: boolean;
+            hasActiveTransfer?: boolean;
+            transferError?: string;
+            renamedMatch?: string;
+          }>(`(() => {
+            const expected = ${expectedJson};
+            const missing = ${missingJson};
+            const rows = [...document.querySelectorAll("li.normal-item")];
+            let readyCount = 0;
+            let hasPlaceholderRow = false;
+            let renamedMatch = "";
+            for (const li of rows) {
+              const name = li.querySelector("a[title]")?.getAttribute("title") || "";
+              const size = (li.querySelector('[class*="SourceListItem__size"]')?.textContent || "").trim();
+              if (expected.includes(name)) {
+                if (size && size !== "-") readyCount++;
+                else hasPlaceholderRow = true;
+              }
+              if (!renamedMatch && name) {
+                for (const m of missing) {
+                  const dot = m.lastIndexOf(".");
+                  const stem = dot > 0 ? m.slice(0, dot) : m;
+                  const ext = dot > 0 ? m.slice(dot) : "";
+                  if (name.startsWith(stem + "(") && name.endsWith(")" + ext)) {
+                    renamedMatch = name;
+                    break;
+                  }
+                }
+              }
+            }
+            const transferEls = [...document.querySelectorAll('[class*="Upload"], [class*="upload"], [class*="Transfer"], [class*="transfer"], [class*="task-list"]')];
+            let hasActiveTransfer = false;
+            let transferError = "";
+            for (const el of transferEls) {
+              if (el.offsetParent === null) continue;
+              const txt = (el.textContent || "").trim().replace(/\\s+/g, " ");
+              if (!txt) continue;
+              if (/(?:上传中|校验中|秒传|KB\\/s|MB\\/s|B\\/s|\\d+\\s*%)/.test(txt)) {
+                hasActiveTransfer = true;
+              }
+              if (!transferError && /(?:上传失败|违规|违禁|空间不足|容量不足|文件过大|无法上传)/.test(txt)) {
+                transferError = txt.slice(0, 120);
+              }
+            }
+            return { readyCount, hasPlaceholderRow, hasActiveTransfer, transferError, renamedMatch };
+          })()`)
+          .catch(() => null);
+
+        if (progressProbe && typeof progressProbe === "object") {
+          if (progressProbe.transferError && !progressProbe.hasActiveTransfer) {
+            throw new XunleiUploadFailedError(`迅雷传输面板提示失败：${progressProbe.transferError}`);
+          }
+          if (progressProbe.renamedMatch && !progressProbe.hasActiveTransfer) {
+            throw new XunleiUploadFailedError(
+              `迅雷上传发生重名自动改名（${progressProbe.renamedMatch}），与目标文件名不一致`,
+            );
+          }
+          const readyCount = typeof progressProbe.readyCount === "number" ? progressProbe.readyCount : 0;
+          if (readyCount > lastObservedReadyCount || progressProbe.hasPlaceholderRow || progressProbe.hasActiveTransfer) {
+            lastObservedReadyCount = Math.max(lastObservedReadyCount, readyCount);
+            lastProgressAt = Date.now();
+          } else if (Date.now() - lastProgressAt >= UPLOAD_STALL_NO_ACTIVITY_MS) {
+            throw new XunleiUploadTimeoutError(
+              `迅雷网页上传超过 ${Math.round(UPLOAD_STALL_NO_ACTIVITY_MS / 60_000)} 分钟无任何传输活动（可能被拦截或未触发上传：${missingNames.join(", ")}）`,
+            );
+          }
+        }
+        return false;
       },
       uploadTimeoutMs,
       timeoutMessage,
       1_500,
+      ctx?.isStopping,
     );
   } catch (error) {
     if (error instanceof Error && error.message === timeoutMessage) {
-      // 若此时页面实际已掉登录或弹出验证，则按致命异常抛出退出码 78；否则标记为单项目上传超时
+      // 若此时页面实际已掉登录或弹出验证，则按登录/验证流程处理；否则标记为单项目上传超时
       await assertLoggedInAndNoChallenge(cdp, ctx);
       throw new XunleiUploadTimeoutError(timeoutMessage);
     }
@@ -740,15 +1189,13 @@ async function shareChildFolderAndCaptureUrl(
   })()`);
 
   await waitForCondition(
-    () =>
-      cdp.eval<boolean>(`(() => {
-        return [...document.querySelectorAll("li.normal-item a[title]")]
-          .some((a) => a.getAttribute("title") === ${childEncoded});
-      })()`),
+    () => findItemInListWithScroll(cdp, childFolderName, ctx?.isStopping),
     10_000,
     `返回上级目录 ${parentFolderName} 查找 ${childFolderName} 超时`,
+    400,
+    ctx?.isStopping,
   );
-  await sleep(500);
+  await sleepAbortable(500, () => Boolean(ctx?.isStopping?.()));
 
   // Arm CDP Network listener for POST /drive/v1/share BEFORE clicking 创建链接
   let resolveShare!: (url: string) => void;
@@ -814,6 +1261,8 @@ async function shareChildFolderAndCaptureUrl(
       () => cdp.eval<boolean>(`Boolean(document.querySelector(".dialog-web-create-share"))`),
       8_000,
       "等待迅雷分享弹窗出现超时",
+      400,
+      ctx?.isStopping,
     );
 
     // Ensure quick-access checkbox is checked, then click 创建链接
@@ -833,7 +1282,8 @@ async function shareChildFolderAndCaptureUrl(
     const xunleiUrl = await Promise.race([
       sharePromise,
       (async () => {
-        await sleep(20_000);
+        await sleepAbortable(20_000, () => Boolean(ctx?.isStopping?.()));
+        if (ctx?.isStopping?.()) throw new XunleiStoppedError();
         await assertLoggedInAndNoChallenge(cdp, ctx);
         throw new Error("等待迅雷创建分享链接响应超时");
       })(),
@@ -970,9 +1420,34 @@ export async function runXunleiBrowserSweep(
     if (!hooks?.onLog) console.error(`[xunlei-browser] ${msg}`);
   };
 
-  const slugs = await resolveXunleiTargets(args, (pathname) =>
-    fetchJson<{ items: Array<{ slug: string }> }>(site, pathname),
-  );
+  let slugs: string[] | null = null;
+  if (opts.all && token) {
+    try {
+      const workerListRes = await fetch(
+        new URL("/api/worker/software?published=published&mirror=missing_xunlei&limit=200", site),
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(30_000),
+        },
+      );
+      if (workerListRes.ok) {
+        const data = (await workerListRes.json()) as { items?: Array<{ slug?: string }> };
+        if (Array.isArray(data.items)) {
+          slugs = data.items
+            .map((entry) => entry.slug?.trim() ?? "")
+            .filter(Boolean)
+            .map((raw) => slugSchema.parse(raw));
+        }
+      }
+    } catch {
+      // Fall back to public catalog endpoints below
+    }
+  }
+  if (slugs === null) {
+    slugs = await resolveXunleiTargets(args, (pathname) =>
+      fetchJson<{ items: Array<{ slug: string }> }>(site, pathname),
+    );
+  }
   hooks?.onTargets?.(slugs);
   if (!slugs.length) {
     if (opts.all) {
@@ -993,10 +1468,12 @@ export async function runXunleiBrowserSweep(
   let ownedBrowser: ChildProcess | undefined;
   let completed = 0;
   let consecutiveUploadTimeouts = 0;
+  let consecutiveItemFailures = 0;
   let agyLoginRecoveries = 0;
 
   const challengeCtx: ChallengeContext = {
     windowHint: isEmbeddedElectron ? "内置迅雷窗口" : "Chrome 窗口",
+    isStopping,
     onChallengeDetected: async (reason) => {
       hooks?.onAuthState?.("challenge", reason);
       if (activeSession?.bringToFront) {
@@ -1005,6 +1482,10 @@ export async function runXunleiBrowserSweep(
         await browserAdapter.bringToFront().catch(() => {});
       }
       hooks?.onChallenge?.(reason);
+    },
+    onChallengeResolved: () => {
+      hooks?.onAuthState?.("logged_in", `已完成安全验证，继续同步 (${browserLabel})`);
+      log("info", "安全验证已解除，继续迅雷同步任务。");
     },
   };
 
@@ -1111,6 +1592,17 @@ export async function runXunleiBrowserSweep(
       const slug = slugs[index]!;
       if (isStopping()) break;
 
+      // 常驻全量模式下，近期反复失败/超时的软件先冷却跳过，避免每轮开局白等 20 分钟阻塞队列
+      if (opts.daemon && opts.all) {
+        const cooldown = getXunleiSlugCooldown(slug);
+        if (cooldown) {
+          const remainMin = Math.max(1, Math.ceil(cooldown.remainingMs / 60_000));
+          hooks?.onItemStatus?.(slug, "skipped", `失败冷却中（剩余约 ${remainMin} 分钟）：${cooldown.reason}`);
+          log("info", `冷却跳过 ${slug}（剩余约 ${remainMin} 分钟，上次原因：${cooldown.reason}）`);
+          continue;
+        }
+      }
+
       const detailPath = `/api/software/${slug}`;
       hooks?.onItemStatus?.(slug, "running", `(${index + 1}/${slugs.length}) 读取软件与安装包信息`);
       let item: Software;
@@ -1170,7 +1662,7 @@ export async function runXunleiBrowserSweep(
         if (isStopping()) break;
 
         let xunleiUrl = "";
-        let skippedDueToUploadTimeout = false;
+        let skippedCurrentItem = false;
         for (let authAttempt = 0; authAttempt < 2; authAttempt++) {
           if (isStopping()) break;
           try {
@@ -1192,27 +1684,61 @@ export async function runXunleiBrowserSweep(
             xunleiUrl = await shareChildFolderAndCaptureUrl(cdp!, slug, item.version, challengeCtx);
             break;
           } catch (error) {
+            if (error instanceof XunleiStoppedError || isStopping()) {
+              break;
+            }
             if (error instanceof XunleiAuthRequiredError && authAttempt === 0) {
               await recoverAuthOnSameBrowser(error.message);
               continue;
             }
+            if (error instanceof XunleiAuthRequiredError || error instanceof XunleiChallengeError) {
+              hooks?.onItemStatus?.(slug, "failed", error.message);
+              throw error;
+            }
             if (error instanceof XunleiUploadTimeoutError && opts.daemon) {
               consecutiveUploadTimeouts++;
+              consecutiveItemFailures++;
+              markXunleiSlugCooldown(slug, XUNLEI_UPLOAD_FAILURE_COOLDOWN_MS, "上传超时");
               if (consecutiveUploadTimeouts >= MAX_CONSECUTIVE_UPLOAD_TIMEOUTS) {
                 throw new Error(`连续 ${consecutiveUploadTimeouts} 次迅雷网页上传超时：${error.message}`);
               }
               hooks?.onItemStatus?.(
                 slug,
                 "failed",
-                `上传超时（${consecutiveUploadTimeouts}/${MAX_CONSECUTIVE_UPLOAD_TIMEOUTS}），下轮重试`,
+                `上传超时（${consecutiveUploadTimeouts}/${MAX_CONSECUTIVE_UPLOAD_TIMEOUTS}），已冷却 2 小时并继续后续`,
               );
               log(
                 "warn",
-                `跳过 ${slug}（${error.message}；登录态正常，刷新页面继续后续软件，下轮再重试，当前连续超时 ${consecutiveUploadTimeouts}/${MAX_CONSECUTIVE_UPLOAD_TIMEOUTS}）`,
+                `跳过 ${slug}（${error.message}；已冷却 2 小时，刷新页面继续后续软件，当前连续超时 ${consecutiveUploadTimeouts}/${MAX_CONSECUTIVE_UPLOAD_TIMEOUTS}）`,
               );
               await cdp!.call("Page.reload", { ignoreCache: false }).catch(() => {});
               await sleepAbortable(2_000, isStopping);
-              skippedDueToUploadTimeout = true;
+              skippedCurrentItem = true;
+              break;
+            }
+            if (opts.daemon) {
+              const msg = error instanceof Error ? error.message : String(error);
+              consecutiveItemFailures++;
+              const cooldownMs =
+                error instanceof XunleiUploadFailedError
+                  ? XUNLEI_UPLOAD_FAILURE_COOLDOWN_MS
+                  : XUNLEI_ITEM_FAILURE_COOLDOWN_MS;
+              markXunleiSlugCooldown(slug, cooldownMs, msg.slice(0, 80));
+              hooks?.onItemStatus?.(
+                slug,
+                "failed",
+                `${msg}（已冷却 ${Math.round(cooldownMs / 3_600_000)} 小时，继续后续）`,
+              );
+              if (consecutiveItemFailures >= MAX_CONSECUTIVE_ITEM_FAILURES) {
+                throw new Error(`连续 ${consecutiveItemFailures} 款软件同步失败（最后失败 ${slug}）：${msg}`);
+              }
+              log(
+                "warn",
+                `单条跳过 ${slug}（连续失败 ${consecutiveItemFailures}/${MAX_CONSECUTIVE_ITEM_FAILURES}，刷新页面继续后续软件）：${msg}`,
+              );
+              await cdp!.call("Page.reload", { ignoreCache: false }).catch(() => {});
+              await sleepAbortable(2_000, isStopping);
+              skippedCurrentItem = true;
               break;
             }
             hooks?.onItemStatus?.(slug, "failed", error instanceof Error ? error.message : String(error));
@@ -1220,39 +1746,55 @@ export async function runXunleiBrowserSweep(
           }
         }
         if (isStopping()) break;
-        if (skippedDueToUploadTimeout || !xunleiUrl) continue;
+        if (skippedCurrentItem || !xunleiUrl) continue;
         log("info", `已自动创建并捕获迅雷分享链接：${xunleiUrl}`);
 
         const payload = { action: "xunlei" as const, slug, xunleiUrl, packageHashes };
         if (opts.publish) {
           hooks?.onItemStatus?.(slug, "running", "正在回写线上并核对分享链接...");
-          const ingestRes = await fetch(new URL("/api/worker/ingest", site), {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(30_000),
-          });
-          if (!ingestRes.ok) {
-            const errBody = await ingestRes.text().catch(() => "");
-            throw new Error(`发布迅雷链接失败 HTTP ${ingestRes.status}${errBody ? `: ${errBody}` : ""}`);
-          }
+          try {
+            const ingestRes = await fetch(new URL("/api/worker/ingest", site), {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (!ingestRes.ok) {
+              const errBody = await ingestRes.text().catch(() => "");
+              throw new Error(`发布迅雷链接失败 HTTP ${ingestRes.status}${errBody ? `: ${errBody}` : ""}`);
+            }
 
-          const verified = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath);
-          const publishedMap = new Map(
-            verified.packages.filter((pkg) => pkg.version === item.version).map((pkg) => [pkg.fileName, pkg.xunleiUrl]),
-          );
-          if (
-            verified.item.xunleiUrl !== xunleiUrl ||
-            selected.some((pkg) => publishedMap.get(pkg.fileName) !== xunleiUrl)
-          ) {
-            throw new Error("线上详情与刚发布的迅雷链接不一致");
+            const verified = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath);
+            const publishedMap = new Map(
+              verified.packages.filter((pkg) => pkg.version === item.version).map((pkg) => [pkg.fileName, pkg.xunleiUrl]),
+            );
+            if (
+              verified.item.xunleiUrl !== xunleiUrl ||
+              selected.some((pkg) => publishedMap.get(pkg.fileName) !== xunleiUrl)
+            ) {
+              throw new Error("线上详情与刚发布的迅雷链接不一致");
+            }
+            log("info", `线上已发布并核对通过：${slug} (${selected.length} 个包)`);
+          } catch (error) {
+            if (!opts.daemon) throw error;
+            const msg = error instanceof Error ? error.message : String(error);
+            consecutiveItemFailures++;
+            markXunleiSlugCooldown(slug, XUNLEI_ITEM_FAILURE_COOLDOWN_MS, msg.slice(0, 80));
+            hooks?.onItemStatus?.(slug, "failed", `回写线上失败，稍后重试: ${msg}`);
+            log("warn", `跳过 ${slug}（回写线上暂时失败，继续后续软件）：${msg}`);
+            if (consecutiveItemFailures >= MAX_CONSECUTIVE_ITEM_FAILURES) {
+              throw new Error(`连续 ${consecutiveItemFailures} 款软件同步/发布失败：${msg}`);
+            }
+            continue;
           }
-          log("info", `线上已发布并核对通过：${slug} (${selected.length} 个包)`);
         }
 
+        consecutiveItemFailures = 0;
+        consecutiveUploadTimeouts = 0;
+        clearXunleiSlugCooldown(slug);
         completed++;
         hooks?.onItemStatus?.(slug, "done", `已发布 ${selected.length} 个包`, xunleiUrl);
         onCompleted?.();
@@ -1269,6 +1811,11 @@ export async function runXunleiBrowserSweep(
       }
     }
     return { completed, total: slugs.length };
+  } catch (error) {
+    if (error instanceof XunleiStoppedError || isStopping()) {
+      return { completed, total: slugs.length };
+    }
+    throw error;
   } finally {
     await releaseActiveCdp();
     if (ownedBrowser && ownedBrowser.exitCode === null) {
