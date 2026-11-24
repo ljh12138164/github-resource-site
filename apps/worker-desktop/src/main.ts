@@ -23,6 +23,15 @@ import {
   enrichMacOsPath,
   getBundledEnvSummary,
 } from './main/env.ts';
+import {
+  createCatalogSoftware,
+  deleteCatalogSoftware,
+  deleteCatalogSoftwarePackage,
+  getCatalogSoftware,
+  inspectGithubRepositoryForAdmin,
+  listCatalogSoftware,
+  updateCatalogSoftware,
+} from './main/catalog-client.ts';
 import { DesktopSettingsStore } from './main/settings.ts';
 import { DesktopTrayManager } from './main/tray.ts';
 import {
@@ -329,6 +338,27 @@ function registerIpcHandlers() {
       await shell.openPath(resolved);
     }
   });
+  ipcMain.handle('catalog:list', (_event, query) => listCatalogSoftware(query));
+  ipcMain.handle('catalog:get', (_event, id: number) =>
+    getCatalogSoftware(Number(id)),
+  );
+  ipcMain.handle('catalog:create', (_event, input) =>
+    createCatalogSoftware(input),
+  );
+  ipcMain.handle('catalog:update', (_event, id: number, patch) =>
+    updateCatalogSoftware(Number(id), patch),
+  );
+  ipcMain.handle('catalog:delete', (_event, id: number) =>
+    deleteCatalogSoftware(Number(id)),
+  );
+  ipcMain.handle(
+    'catalog:deletePackage',
+    (_event, id: number, packageId: number) =>
+      deleteCatalogSoftwarePackage(Number(id), Number(packageId)),
+  );
+  ipcMain.handle('catalog:inspectRepo', (_event, rawRepo: string) =>
+    inspectGithubRepositoryForAdmin(rawRepo),
+  );
 }
 
 if (shouldBoot) {
@@ -337,6 +367,13 @@ if (shouldBoot) {
   });
 
   app.whenReady().then(async () => {
+    // 开发模式下为 macOS Dock 显式设置应用图标（打包后由 Contents/Resources/icon.icns 自动接管）
+    if (!app.isPackaged && process.platform === 'darwin') {
+      const devIconPath = path.resolve(app.getAppPath(), 'assets/icon.png');
+      if (fs.existsSync(devIconPath)) {
+        app.dock?.setIcon(devIconPath);
+      }
+    }
     const userDataDir = app.getPath('userData');
     settingsStore = new DesktopSettingsStore(userDataDir);
     xunleiBrowser = createElectronXunleiBrowser(userDataDir);

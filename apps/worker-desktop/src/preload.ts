@@ -36,6 +36,16 @@ const desktopApi: DesktopApi = {
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   openPath: (targetPath: string) =>
     ipcRenderer.invoke('shell:openPath', targetPath),
+  listCatalogSoftware: (query) => ipcRenderer.invoke('catalog:list', query),
+  getCatalogSoftware: (id) => ipcRenderer.invoke('catalog:get', id),
+  createCatalogSoftware: (input) => ipcRenderer.invoke('catalog:create', input),
+  updateCatalogSoftware: (id, patch) =>
+    ipcRenderer.invoke('catalog:update', id, patch),
+  deleteCatalogSoftware: (id) => ipcRenderer.invoke('catalog:delete', id),
+  deleteCatalogSoftwarePackage: (id, packageId) =>
+    ipcRenderer.invoke('catalog:deletePackage', id, packageId),
+  inspectGithubRepository: (rawRepo) =>
+    ipcRenderer.invoke('catalog:inspectRepo', rawRepo),
 };
 
 contextBridge.exposeInMainWorld('openpickDesktop', desktopApi);

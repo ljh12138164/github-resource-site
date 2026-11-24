@@ -4,6 +4,7 @@ import type { DesktopSettings, DesktopStateSnapshot } from '../shared/ipc.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { WORKER_PHASE_META, XUNLEI_PHASE_META } from './constants.ts';
+import { CatalogAdminPage } from './pages/CatalogAdminPage.tsx';
 import { HistoryPage } from './pages/HistoryPage.tsx';
 import { LogsPage } from './pages/LogsPage.tsx';
 import { OverviewPage } from './pages/OverviewPage.tsx';
@@ -207,6 +208,15 @@ export function App() {
               onCancelXunleiAutoLogin={handleCancelXunleiAutoLogin}
               onExpandLogs={() => setActiveTab('logs')}
               runAction={runAction}
+            />
+          )}
+
+          {activeTab === 'catalog' && (
+            <CatalogAdminPage
+              state={state}
+              busyAction={busyAction}
+              runAction={runAction}
+              onShowToast={showToast}
             />
           )}
 

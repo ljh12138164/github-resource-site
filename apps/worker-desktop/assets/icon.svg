@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <!-- macOS Big Sur/Sequoia 风格背景渐变 -->
+    <linearGradient id="bgGrad" x1="160" y1="96" x2="864" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141C2B"/>
+      <stop offset="52%" stop-color="#0D121B"/>
+      <stop offset="100%" stop-color="#07090E"/>
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="512" cy="410" r="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#1D4ED8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0B0D10" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="borderGrad" x1="120" y1="100" x2="900" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.42"/>
+      <stop offset="45%" stop-color="#2A3649" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.32"/>
+    </linearGradient>
+    <linearGradient id="cubeTop" x1="512" y1="224" x2="512" y2="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0.30"/>
+    </linearGradient>
+    <linearGradient id="cubeLeft" x1="264" y1="368" x2="512" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="cubeRight" x1="760" y1="368" x2="512" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#0B1324" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="strokeBlue" x1="256" y1="224" x2="768" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="50%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="512" cy="512" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="cardShadow" x="56" y="64" width="912" height="920" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#000000" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <!-- macOS 标准留白圆角主卡片（100..924 = 824x824, rx=186） -->
+  <g filter="url(#cardShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bgGrad)"/>
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ambientGlow)"/>
+    <rect x="108" y="108" width="808" height="808" rx="178" stroke="url(#borderGrad)" stroke-width="10"/>
+  </g>
+
+  <!-- 细微仪表网格环，呼应 OpenPick Worker 控制台风格 -->
+  <circle cx="512" cy="512" r="326" stroke="#38BDF8" stroke-opacity="0.09" stroke-width="4" stroke-dasharray="14 14"/>
+
+  <!-- OpenPick 标志性立体六边形立方体 -->
+  <path d="M512 224L756 365V659L512 800L268 659V365L512 224Z" fill="#0F172A"/>
+  <!-- 左侧面 -->
+  <path d="M268 365L512 506V800L268 659V365Z" fill="url(#cubeLeft)"/>
+  <!-- 右侧面 -->
+  <path d="M756 365L512 506V800L756 659V365Z" fill="url(#cubeRight)"/>
+  <!-- 顶面 -->
+  <path d="M512 224L756 365L512 506L268 365L512 224Z" fill="url(#cubeTop)"/>
+
+  <!-- 清晰锐利的几何棱线 -->
+  <path d="M512 224L756 365V659L512 800L268 659V365L512 224Z" stroke="url(#strokeBlue)" stroke-width="28" stroke-linejoin="round"/>
+  <path d="M268 365L512 506L756 365" stroke="#93C5FD" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M512 506V800" stroke="#3B82F6" stroke-width="26" stroke-linecap="round"/>
+
+  <!-- 中心翡翠绿运行态光核 -->
+  <circle cx="512" cy="506" r="96" fill="url(#coreGlow)"/>
+  <circle cx="512" cy="506" r="56" fill="#064E3B" stroke="#34D399" stroke-width="12"/>
+  <circle cx="512" cy="506" r="28" fill="#34D399"/>
+</svg>

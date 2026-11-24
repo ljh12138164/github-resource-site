@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
@@ -11,6 +12,7 @@ const config: ForgeConfig = {
   packagerConfig: {
     name: 'OpenPick Worker',
     executableName: 'OpenPick Worker',
+    icon: path.resolve(import.meta.dirname, 'assets/icon'),
     appBundleId: 'cn.ljhboard.openpick.worker',
     appCategoryType: 'public.app-category.developer-tools',
     asar: true,

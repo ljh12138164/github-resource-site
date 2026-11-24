@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { pan123ShareUrlSchema, slugSchema, xunleiShareUrlSchema } from "./software.ts";
+import {
+  baiduShareUrlSchema,
+  pan123ShareUrlSchema,
+  slugSchema,
+  softwareInput,
+  tagItemSchema,
+  xunleiShareUrlSchema,
+  type Software,
+  type SoftwarePackage,
+} from "./software.ts";
 
 export const PACKAGE_SYNC_BATCH_SIZE = 50;
 
@@ -136,3 +145,106 @@ export const workerIngestInput = z.discriminatedUnion("action", [
 ]);
 
 export type WorkerIngestInput = z.infer<typeof workerIngestInput>;
+
+export const workerSoftwareListQuery = z.object({
+  q: z.string().trim().max(100).optional(),
+  published: z.enum(["all", "true", "false"]).optional().default("all"),
+  mirror: z
+    .enum(["all", "missing_baidu", "missing_pan123", "missing_xunlei", "has_any"])
+    .optional()
+    .default("all"),
+  limit: z.coerce.number().int().min(1).max(500).optional().default(200),
+});
+
+export interface WorkerSoftwareListQuery {
+  q?: string;
+  published?: "all" | "true" | "false";
+  mirror?: "all" | "missing_baidu" | "missing_pan123" | "missing_xunlei" | "has_any";
+  limit?: number;
+}
+
+const optionalHttpsUrl = z
+  .url()
+  .max(2000)
+  .refine((value) => {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  }, "请输入不含账号密码的 HTTPS 地址");
+
+export const workerSoftwareCreateInput = softwareInput;
+
+/** 局部更新软件记录（禁止默认值覆盖未传入的字段） */
+export const workerSoftwarePatchInput = z
+  .strictObject({
+    slug: slugSchema.optional(),
+    name: z.string().trim().min(1).max(100).optional(),
+    summary: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().min(1).max(12000).optional(),
+    category: z.string().trim().min(1).max(40).optional(),
+    tags: z.array(tagItemSchema).max(8).optional(),
+    repositoryUrl: optionalHttpsUrl
+      .refine((value) => new URL(value).hostname === "github.com", "请输入 GitHub 项目地址")
+      .optional(),
+    license: z.string().trim().min(1).max(100).optional(),
+    platform: z.string().trim().min(1).max(80).optional(),
+    version: z.string().trim().min(1).max(80).optional(),
+    officialUrl: optionalHttpsUrl.optional(),
+    baiduUrl: baiduShareUrlSchema.optional(),
+    baiduBlocked: z.boolean().optional(),
+    pan123Url: pan123ShareUrlSchema.optional(),
+    xunleiUrl: z.union([z.literal(""), xunleiShareUrlSchema]).optional(),
+    sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).optional(),
+    readme: z.string().max(200000).optional(),
+    aiSummary: z.string().max(20000).optional(),
+    stars: z.coerce.number().int().min(0).max(10_000_000).optional(),
+    previewImageUrl: z.union([z.literal(""), optionalHttpsUrl]).optional(),
+    published: z.boolean().optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, "请至少提供一个需要修改的字段");
+
+export type WorkerSoftwareCreateInput = z.input<typeof workerSoftwareCreateInput>;
+export type WorkerSoftwarePatchInput = z.infer<typeof workerSoftwarePatchInput>;
+
+export interface WorkerSoftwareListItem {
+  id: number;
+  slug: string;
+  name: string;
+  summary: string;
+  category: string;
+  tags: string[];
+  repositoryUrl: string;
+  license: string;
+  platform: string;
+  version: string;
+  officialUrl: string;
+  baiduUrl: string;
+  baiduBlocked: boolean;
+  pan123Url: string;
+  xunleiUrl: string;
+  stars: number;
+  clickCount: number;
+  published: boolean;
+  previewImageUrl: string;
+  pushedAt: string | null;
+  updatedAt: string;
+  packageCount: number;
+}
+
+export interface WorkerSoftwareListResponse {
+  items: WorkerSoftwareListItem[];
+  total: number;
+  stats: {
+    total: number;
+    published: number;
+    draft: number;
+    missingBaidu: number;
+    missingPan123: number;
+    missingXunlei: number;
+  };
+  tagPool: string[];
+}
+
+export interface WorkerSoftwareDetailResponse {
+  item: Software;
+  packages: SoftwarePackage[];
+}

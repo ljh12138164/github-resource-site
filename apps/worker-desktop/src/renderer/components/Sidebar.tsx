@@ -1,4 +1,11 @@
-import { Activity, Database, Settings, Terminal, Zap } from 'lucide-react';
+import {
+  Activity,
+  Database,
+  Layers,
+  Settings,
+  Terminal,
+  Zap,
+} from 'lucide-react';
 import type { DesktopStateSnapshot } from '../../shared/ipc.ts';
 import { formatDuration } from '../format.ts';
 import type { NavTab } from '../types.ts';
@@ -24,6 +31,7 @@ export function Sidebar({
     badge?: string;
   }> = [
     { id: 'overview', label: '综合看板', icon: Activity },
+    { id: 'catalog', label: '资源管理', icon: Layers },
     {
       id: 'xunlei',
       label: '迅雷专控',

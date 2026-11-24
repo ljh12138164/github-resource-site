@@ -1,9 +1,16 @@
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { PACKAGE_SYNC_BATCH_SIZE, workerIngestInput } from "@openpick/shared/worker";
+import { idParam } from "@openpick/shared/software";
+import {
+  PACKAGE_SYNC_BATCH_SIZE,
+  workerIngestInput,
+  workerSoftwareCreateInput,
+  workerSoftwareListQuery,
+  workerSoftwarePatchInput,
+} from "@openpick/shared/worker";
 import { MIRROR_PLATFORMS, selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import {
   clearBaiduMirror,
@@ -32,6 +39,20 @@ const stateQuery = z.object({
 const packageTargetsQuery = z.object({
   after: z.coerce.number().int().min(1).max(2_147_483_647),
 });
+
+const packageIdParam = idParam.extend({
+  packageId: z.string().max(10).regex(/^[1-9]\d*$/).refine((id) => Number(id) <= 2147483647),
+});
+
+function isPgUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: string; cause?: { code?: string } };
+  return record.code === "23505" || record.cause?.code === "23505";
+}
+
+function escapeIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 function queryPackageTargets(after: number, slug?: string) {
   const packages = db().select({ one: sql`1` })
@@ -352,5 +373,241 @@ export const workerApi = new Hono()
         : { xunleiUrl: payload.xunleiUrl };
       await recordPackageMirror(existing, mirror, payload.packageHashes);
       return c.json({ ok: true }, 200);
+    },
+  )
+  .get(
+    "/software",
+    zValidator("query", workerSoftwareListQuery, (result, c) => {
+      if (!result.success) return c.json({ error: "查询参数格式不正确", issues: result.error.issues }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const { q, published, mirror, limit } = c.req.valid("query");
+      const conds = [];
+
+      if (published === "true") conds.push(eq(software.published, true));
+      else if (published === "false") conds.push(eq(software.published, false));
+
+      if (mirror === "missing_baidu") conds.push(and(eq(software.baiduUrl, ""), eq(software.baiduBlocked, false)));
+      else if (mirror === "missing_pan123") conds.push(eq(software.pan123Url, ""));
+      else if (mirror === "missing_xunlei") conds.push(eq(software.xunleiUrl, ""));
+      else if (mirror === "has_any") {
+        conds.push(or(ne(software.baiduUrl, ""), ne(software.pan123Url, ""), ne(software.xunleiUrl, "")));
+      }
+
+      if (q) {
+        const pattern = `%${escapeIlikePattern(q)}%`;
+        conds.push(
+          or(
+            ilike(software.name, pattern),
+            ilike(software.slug, pattern),
+            ilike(software.summary, pattern),
+            ilike(software.category, pattern),
+            ilike(software.repositoryUrl, pattern),
+          ),
+        );
+      }
+
+      const pkgCountSubquery = sql<number>`(
+        SELECT count(*)::int FROM ${softwarePackages}
+        WHERE ${softwarePackages.softwareId} = ${software.id}
+      )`;
+
+      const [items, statsRows, tagPool] = await Promise.all([
+        db()
+          .select({
+            id: software.id,
+            slug: software.slug,
+            name: software.name,
+            summary: software.summary,
+            category: software.category,
+            tags: software.tags,
+            repositoryUrl: software.repositoryUrl,
+            license: software.license,
+            platform: software.platform,
+            version: software.version,
+            officialUrl: software.officialUrl,
+            baiduUrl: software.baiduUrl,
+            baiduBlocked: software.baiduBlocked,
+            pan123Url: software.pan123Url,
+            xunleiUrl: software.xunleiUrl,
+            stars: software.stars,
+            clickCount: software.clickCount,
+            published: software.published,
+            previewImageUrl: software.previewImageUrl,
+            pushedAt: software.pushedAt,
+            updatedAt: software.updatedAt,
+            packageCount: pkgCountSubquery,
+          })
+          .from(software)
+          .where(conds.length ? and(...conds) : undefined)
+          .orderBy(desc(software.updatedAt), desc(software.id))
+          .limit(limit),
+        db()
+          .select({
+            total: sql<number>`count(*)::int`,
+            published: sql<number>`count(*) filter (where ${software.published} = true)::int`,
+            draft: sql<number>`count(*) filter (where ${software.published} = false)::int`,
+            missingBaidu: sql<number>`count(*) filter (where ${software.baiduUrl} = '' and ${software.baiduBlocked} = false)::int`,
+            missingPan123: sql<number>`count(*) filter (where ${software.pan123Url} = '')::int`,
+            missingXunlei: sql<number>`count(*) filter (where ${software.xunleiUrl} = '')::int`,
+          })
+          .from(software),
+        getDictionaryTagNames(),
+      ]);
+
+      const stats = statsRows[0] ?? {
+        total: 0,
+        published: 0,
+        draft: 0,
+        missingBaidu: 0,
+        missingPan123: 0,
+        missingXunlei: 0,
+      };
+
+      return c.json({ items, total: items.length, stats, tagPool }, 200);
+    },
+  )
+  .get(
+    "/software/:id",
+    zValidator("param", idParam, (result, c) => {
+      if (!result.success) return c.json({ error: "软件 ID 格式不正确" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const id = Number(c.req.valid("param").id);
+      const [item] = await db().select().from(software).where(eq(software.id, id)).limit(1);
+      if (!item) return c.json({ error: "软件记录不存在" }, 404);
+      const packages = await db()
+        .select()
+        .from(softwarePackages)
+        .where(eq(softwarePackages.softwareId, item.id))
+        .orderBy(desc(softwarePackages.updatedAt), asc(softwarePackages.os), asc(softwarePackages.arch));
+      return c.json({ item, packages }, 200);
+    },
+  )
+  .post(
+    "/software",
+    zValidator("json", workerSoftwareCreateInput, (result, c) => {
+      if (!result.success) return c.json({ error: "提交数据格式不正确", issues: result.error.issues }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const payload = c.req.valid("json");
+      const tags = payload.tags.length > 0 ? payload.tags : [payload.category];
+      await ensureTagsInDictionary(tags);
+      const snapshotUrl =
+        payload.previewImageUrl ||
+        (payload.readme ? extractReadmeSnapshotUrl(payload.readme, payload.repositoryUrl) : "");
+
+      try {
+        const [created] = await db()
+          .insert(software)
+          .values({
+            ...payload,
+            tags,
+            previewImageUrl: snapshotUrl,
+            ...(payload.readme ? { readmeUpdatedAt: sql`now()` } : {}),
+            ...(payload.aiSummary ? { aiSummaryUpdatedAt: sql`now()` } : {}),
+          })
+          .returning();
+        return c.json({ item: created }, 201);
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          return c.json({ error: `slug "${payload.slug}" 已存在，请更换标识` }, 409);
+        }
+        throw error;
+      }
+    },
+  )
+  .patch(
+    "/software/:id",
+    zValidator("param", idParam, (result, c) => {
+      if (!result.success) return c.json({ error: "软件 ID 格式不正确" }, 400);
+      return undefined;
+    }),
+    zValidator("json", workerSoftwarePatchInput, (result, c) => {
+      if (!result.success) return c.json({ error: "更新数据格式不正确", issues: result.error.issues }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const id = Number(c.req.valid("param").id);
+      const patch = c.req.valid("json");
+      const [existing] = await db().select().from(software).where(eq(software.id, id)).limit(1);
+      if (!existing) return c.json({ error: "软件记录不存在" }, 404);
+
+      if (patch.tags && patch.tags.length > 0) {
+        await ensureTagsInDictionary(patch.tags);
+      }
+
+      const nextBaiduUrl = patch.baiduBlocked ? "" : patch.baiduUrl;
+      const updateValues: Record<string, unknown> = {
+        ...patch,
+        ...(nextBaiduUrl !== undefined ? { baiduUrl: nextBaiduUrl } : {}),
+        ...(patch.readme !== undefined && patch.readme !== existing.readme ? { readmeUpdatedAt: sql`now()` } : {}),
+        ...(patch.aiSummary !== undefined && patch.aiSummary !== existing.aiSummary
+          ? { aiSummaryUpdatedAt: sql`now()` }
+          : {}),
+        updatedAt: sql`now()`,
+      };
+
+      try {
+        const [updated] = await db()
+          .update(software)
+          .set(updateValues)
+          .where(eq(software.id, id))
+          .returning();
+
+        // 若编辑了网盘链接或百度屏蔽状态，同步更新当前版本所有安装包的对应网盘链接
+        const pkgMirrorPatch: Record<string, unknown> = {};
+        if (nextBaiduUrl !== undefined) pkgMirrorPatch.baiduUrl = nextBaiduUrl;
+        if (patch.pan123Url !== undefined) pkgMirrorPatch.pan123Url = patch.pan123Url;
+        if (patch.xunleiUrl !== undefined) pkgMirrorPatch.xunleiUrl = patch.xunleiUrl;
+        if (Object.keys(pkgMirrorPatch).length > 0 && updated) {
+          await db()
+            .update(softwarePackages)
+            .set({ ...pkgMirrorPatch, updatedAt: sql`now()` })
+            .where(and(eq(softwarePackages.softwareId, id), eq(softwarePackages.version, updated.version)));
+        }
+
+        return c.json({ item: updated }, 200);
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          return c.json({ error: `slug "${patch.slug}" 已被其他软件占用` }, 409);
+        }
+        throw error;
+      }
+    },
+  )
+  .delete(
+    "/software/:id",
+    zValidator("param", idParam, (result, c) => {
+      if (!result.success) return c.json({ error: "软件 ID 格式不正确" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const id = Number(c.req.valid("param").id);
+      const [deleted] = await db()
+        .delete(software)
+        .where(eq(software.id, id))
+        .returning({ id: software.id, slug: software.slug });
+      if (!deleted) return c.json({ error: "软件记录不存在" }, 404);
+      return c.json({ ok: true, id: deleted.id, slug: deleted.slug }, 200);
+    },
+  )
+  .delete(
+    "/software/:id/packages/:packageId",
+    zValidator("param", packageIdParam, (result, c) => {
+      if (!result.success) return c.json({ error: "软件或安装包 ID 格式不正确" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const { id, packageId } = c.req.valid("param");
+      const [deleted] = await db()
+        .delete(softwarePackages)
+        .where(and(eq(softwarePackages.id, Number(packageId)), eq(softwarePackages.softwareId, Number(id))))
+        .returning({ id: softwarePackages.id, fileName: softwarePackages.fileName });
+      if (!deleted) return c.json({ error: "指定的安装包不存在" }, 404);
+      return c.json({ ok: true, id: deleted.id, fileName: deleted.fileName }, 200);
     },
   );

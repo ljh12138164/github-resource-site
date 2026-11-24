@@ -904,3 +904,133 @@ test("runXunleiBrowserSweep executes upload, share capture, and same-window auth
   assert.equal(connectCount, 3);
   assert.equal(releaseCount, 3);
 });
+
+test("worker software CRUD schemas validate partial updates cleanly and enforce WORKER_TOKEN on HTTP routes", async () => {
+  const { workerSoftwareListQuery, workerSoftwarePatchInput } = await import("@openpick/shared/worker");
+  const { app } = await import("../apps/web/server/app.ts");
+
+  assert.deepEqual(workerSoftwarePatchInput.parse({ published: false }), { published: false });
+  assert.equal(workerSoftwarePatchInput.safeParse({}).success, false);
+  assert.equal(workerSoftwarePatchInput.safeParse({ unknownField: 1 }).success, false);
+  assert.equal(workerSoftwarePatchInput.safeParse({ xunleiUrl: "https://evil.example/s/123" }).success, false);
+  assert.deepEqual(workerSoftwareListQuery.parse({ q: "local", mirror: "missing_xunlei" }), {
+    q: "local",
+    published: "all",
+    mirror: "missing_xunlei",
+    limit: 200,
+  });
+
+  const prevWorkerToken = process.env.WORKER_TOKEN;
+  const prevAdminToken = process.env.ADMIN_TOKEN;
+  process.env.WORKER_TOKEN = "crud-worker-secret";
+  process.env.ADMIN_TOKEN = "crud-admin-secret";
+  try {
+    const unauth = await app.request("http://localhost/api/worker/software");
+    assert.equal(unauth.status, 401);
+
+    const adminRejected = await app.request("http://localhost/api/worker/software", {
+      headers: { Authorization: "Bearer crud-admin-secret" },
+    });
+    assert.equal(adminRejected.status, 401);
+
+    const badId = await app.request("http://localhost/api/worker/software/not-a-number", {
+      headers: { Authorization: "Bearer crud-worker-secret" },
+    });
+    assert.equal(badId.status, 400);
+
+    const emptyPatch = await app.request("http://localhost/api/worker/software/1", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer crud-worker-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(emptyPatch.status, 400);
+  } finally {
+    if (prevWorkerToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = prevWorkerToken;
+    if (prevAdminToken === undefined) delete process.env.ADMIN_TOKEN;
+    else process.env.ADMIN_TOKEN = prevAdminToken;
+  }
+});
+
+test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear errors", async () => {
+  const {
+    createCatalogSoftware,
+    deleteCatalogSoftware,
+    listCatalogSoftware,
+    parseGithubRepoInput,
+    updateCatalogSoftware,
+  } = await import("../apps/worker-desktop/src/main/catalog-client.ts");
+
+  assert.deepEqual(parseGithubRepoInput("localsend/localsend"), { owner: "localsend", name: "localsend" });
+  assert.deepEqual(parseGithubRepoInput("https://github.com/localsend/localsend.git/"), {
+    owner: "localsend",
+    name: "localsend",
+  });
+  assert.equal(parseGithubRepoInput("https://gitlab.com/a/b"), null);
+
+  const calls: Array<{ url: string; method: string; auth: string | null; body?: string }> = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    calls.push({
+      url,
+      method: init?.method ?? "GET",
+      auth: headers.get("Authorization"),
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    if (url.includes("/api/worker/software/404")) {
+      return Response.json({ error: "接口不存在" }, { status: 404 });
+    }
+    if ((init?.method ?? "GET") === "GET") {
+      return Response.json({
+        items: [],
+        total: 0,
+        stats: { total: 0, published: 0, draft: 0, missingBaidu: 0, missingPan123: 0, missingXunlei: 0 },
+        tagPool: ["系统工具"],
+      });
+    }
+    if (init?.method === "DELETE") {
+      return Response.json({ ok: true, id: 7, slug: "demo" });
+    }
+    return Response.json({ item: { id: 7, slug: "demo", name: "Demo" } }, { status: init?.method === "POST" ? 201 : 200 });
+  }) as typeof fetch;
+
+  const cfg = { siteUrl: "https://software.example.com/", workerToken: "tok-123", fetchImpl: mockFetch };
+  await listCatalogSoftware({ q: "demo", published: "true", mirror: "missing_xunlei" }, cfg);
+  await createCatalogSoftware(
+    {
+      slug: "demo",
+      name: "Demo",
+      summary: "Summary",
+      description: "Desc",
+      category: "系统工具",
+      tags: ["系统工具"],
+      repositoryUrl: "https://github.com/demo/demo",
+      license: "MIT",
+      platform: "macOS",
+      version: "v1.0.0",
+      officialUrl: "https://github.com/demo/demo/releases",
+      published: true,
+    },
+    cfg,
+  );
+  await updateCatalogSoftware(7, { published: false }, cfg);
+  await deleteCatalogSoftware(7, cfg);
+
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0]?.auth, "Bearer tok-123");
+  assert.match(calls[0]?.url ?? "", /q=demo/);
+  assert.match(calls[0]?.url ?? "", /mirror=missing_xunlei/);
+  assert.equal(calls[1]?.method, "POST");
+  assert.equal(calls[2]?.method, "PATCH");
+  assert.equal(calls[2]?.body, JSON.stringify({ published: false }));
+  assert.equal(calls[3]?.method, "DELETE");
+
+  await assert.rejects(
+    () => deleteCatalogSoftware(404, cfg),
+    /尚未部署最新的 \/api\/worker\/software 管理接口/,
+  );
+});
