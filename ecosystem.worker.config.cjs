@@ -1,14 +1,13 @@
 /**
- * Mac 本地 PM2 一键守护配置：
+ * Mac 本地 PM2 备用守护配置（推荐优先使用 `apps/worker-desktop` Electron 桌面应用，内置控制台且免开 3810 端口）：
  * 1. openpick-worker：采集 / 版本更新 / AI 总结 / 百度网盘 / 123云盘 / 定时 baidu:check 与本地状态页
  * 2. openpick-xunlei：独立迅雷持久化 Chrome 全自动同步进程（失败以退出码 78 单独停止，绝不影响 openpick-worker）
- * 启动前需已执行 `pnpm build` 生成 `.output/worker/index.mjs` 并在同目录配置 `.env`。
  */
 module.exports = {
   apps: [
     {
       name: "openpick-worker",
-      script: ".output/worker/index.mjs",
+      script: "packages/worker-core/src/index.ts",
       interpreter: "bun",
       interpreter_args: "--env-file=.env",
       exec_mode: "fork",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { app } from "../server/app.ts";
+import { app } from "../apps/web/server/app.ts";
 
 function mcpRequest(body: unknown, token?: string) {
   return app.request("/api/mcp", {

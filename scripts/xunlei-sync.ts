@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { selectMirrorPackages } from "../shared/mirror-packages.ts";
-import { slugSchema, xunleiShareUrlSchema, type Software, type SoftwarePackage } from "../shared/software.ts";
-import { SAFE_PACKAGE_FILE_NAME_RE } from "../shared/worker.ts";
-import { downloadAndHashPackage } from "../worker/baidu.ts";
+import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
+import { slugSchema, xunleiShareUrlSchema, type Software, type SoftwarePackage } from "@openpick/shared/software";
+import { SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
+import { downloadAndHashPackage } from "@openpick/worker-core/baidu";
 import { openXunleiSession } from "./xunlei-session.ts";
 
 const [, , rawSlug, sessionPath] = process.argv;

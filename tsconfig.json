@@ -1,11 +1,10 @@
 {
-  "extends": "nitro/tsconfig",
+  "extends": "./packages/typescript-config/base.json",
   "compilerOptions": {
-    "strict": true,
-    "jsx": "react-jsx",
-    "types": ["vite/client", "node"],
-    "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": false,
+    "types": ["node"]
   },
-  "include": ["src", "server", "shared", "worker", "tests", "vite.config.ts", "nitro.config.ts"]
+  "include": ["tests/api.test.ts", "tests/catalog.test.ts", "tests/mcp.test.ts", "tests/rpc.types.ts", "tests/worker-desktop.test.ts"]
 }

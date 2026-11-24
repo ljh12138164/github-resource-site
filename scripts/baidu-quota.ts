@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { keepAliveBaiduCookie, loadBaiduWebCookie } from "../server/baidu.ts";
+import { keepAliveBaiduCookie, loadBaiduWebCookie } from "@openpick/server-core/baidu";
 
 const cookiePath = process.argv[2];
 const cookie = cookiePath ? readFileSync(cookiePath, "utf8").trim() : loadBaiduWebCookie();

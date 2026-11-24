@@ -1,5 +1,5 @@
 import type { InferRequestType, InferResponseType } from "hono/client";
-import { api } from "../src/lib/api.ts";
+import { api } from "../apps/web/src/lib/api.ts";
 
 type InspectInput = InferRequestType<typeof api.api.repositories.inspect.$post>["json"];
 type InspectResponse = InferResponseType<typeof api.api.repositories.inspect.$post, 200>;

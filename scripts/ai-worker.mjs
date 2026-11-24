@@ -1,1 +1,1 @@
-import "../worker/index.ts";
+import "@openpick/worker-core/index";

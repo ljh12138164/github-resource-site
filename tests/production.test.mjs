@@ -12,7 +12,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const port = probe.address().port;
   await new Promise((resolve) => probe.close(resolve));
 
-  const server = spawn("bun", ["run", ".output/server/index.mjs"], {
+  const server = spawn("bun", ["run", "apps/web/.output/server/index.mjs"], {
     env: { ...process.env, NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   });

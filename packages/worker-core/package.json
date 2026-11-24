@@ -1,0 +1,46 @@
+{
+  "name": "@openpick/worker-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/worker-exports.ts",
+    "./baidu": "./src/baidu.ts",
+    "./baidu-check": "./src/baidu-check.ts",
+    "./config": "./src/config.ts",
+    "./discover": "./src/discover.ts",
+    "./index": "./src/index.ts",
+    "./logger": "./src/logger.ts",
+    "./pan123": "./src/pan123.ts",
+    "./review": "./src/review.ts",
+    "./runner": "./src/runner.ts",
+    "./state-db": "./src/state-db.ts",
+    "./status": "./src/status.ts",
+    "./status-ui": "./src/status-ui.ts",
+    "./tasks": "./src/tasks.ts",
+    "./xunlei-auto-login": "./src/xunlei-auto-login.ts",
+    "./xunlei-browser-sync": "./src/xunlei-browser-sync.ts",
+    "./xunlei-cdp": "./src/xunlei-cdp.ts",
+    "./xunlei-runner": "./src/xunlei-runner.ts",
+    "./xunlei-session": "./src/xunlei-session.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openpick/server-core": "workspace:*",
+    "@openpick/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.77.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

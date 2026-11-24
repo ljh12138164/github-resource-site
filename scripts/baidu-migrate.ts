@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { checkBaiduShareLink, keepAliveBaiduCookie } from "../server/baidu.ts";
-import { selectMirrorPackages } from "../shared/mirror-packages.ts";
-import { slugSchema, type Software, type SoftwarePackage } from "../shared/software.ts";
-import { resolveBypyRunner, uploadAndSharePackagesToBaidu } from "../worker/baidu.ts";
+import { checkBaiduShareLink, keepAliveBaiduCookie } from "@openpick/server-core/baidu";
+import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
+import { slugSchema, type Software, type SoftwarePackage } from "@openpick/shared/software";
+import { resolveBypyRunner, uploadAndSharePackagesToBaidu } from "@openpick/worker-core/baidu";
 
 type Detail = { item: Software; packages: SoftwarePackage[] };
 type Migration = Awaited<ReturnType<typeof uploadAndSharePackagesToBaidu>> & { old: string };

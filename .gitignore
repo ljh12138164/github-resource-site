@@ -1,7 +1,14 @@
 node_modules
 dist
+out
 .data
 .output
+.turbo
+.vite
+apps/*/.output
+apps/*/.vite
+apps/*/out
+apps/worker-desktop/src/generated
 .env
 .env.local
 .env.*
@@ -11,3 +18,5 @@ dist
 graphify-out
 work
 .review-cache
+coverage
+*.pem

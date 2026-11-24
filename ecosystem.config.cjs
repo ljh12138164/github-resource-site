@@ -1,12 +1,25 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
+const dockerEntry = path.resolve(__dirname, ".output/server/index.mjs");
+const monorepoEntry = path.resolve(__dirname, "apps/web/.output/server/index.mjs");
+const webServerScript = fs.existsSync(dockerEntry)
+  ? ".output/server/index.mjs"
+  : fs.existsSync(monorepoEntry)
+    ? "apps/web/.output/server/index.mjs"
+    : ".output/server/index.mjs";
+
 /**
  * 生产环境 PM2 守护进程配置（统一使用 Bun 运行前端 SSR + Nitro 服务端）
- * ai-worker 由本地或 GitHub Actions 独立触发，不跟随 Web 容器常驻启动。
+ * - Docker 运行镜像中构建产物位于 `.output/server/index.mjs`
+ * - 本地 Turborepo 单仓库中 `pnpm build` 产物位于 `apps/web/.output/server/index.mjs`
+ * ai-worker 由本地桌面端（apps/worker-desktop）或 GitHub Actions 独立触发，不跟随 Web 容器常驻启动。
  */
 module.exports = {
   apps: [
     {
       name: "openpick-web",
-      script: ".output/server/index.mjs",
+      script: webServerScript,
       interpreter: "bun",
       exec_mode: "fork",
       instances: 1,

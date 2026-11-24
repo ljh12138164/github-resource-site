@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { eq, like } from "drizzle-orm";
 import { hc } from "hono/client";
-import { app } from "../server/app.ts";
-import type { AppType } from "../server/app.ts";
-import { db, software, softwarePackages, closeDb } from "../server/db.ts";
-import { loadWorkerConfig } from "../worker/config.ts";
-import { runWorkerSweep, syncPackagesStage } from "../worker/tasks.ts";
+import { app } from "../apps/web/server/app.ts";
+import type { AppType } from "../apps/web/server/app.ts";
+import { db, software, softwarePackages, closeDb } from "@openpick/server-core/db";
+import { loadWorkerConfig } from "@openpick/worker-core/config";
+import { runWorkerSweep, syncPackagesStage } from "@openpick/worker-core/tasks";
 
 const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),

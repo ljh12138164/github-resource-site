@@ -9,11 +9,11 @@ import {
   createBaiduShareLinkDetailed,
   isBaiduSensitiveSoftware,
   parseBaiduShareText,
-} from "../server/baidu.ts";
-import { clearBaiduMirror, recordPackageMirror, syncPackagesForSoftware } from "../server/catalog.ts";
-import { closeDb, db, software, softwarePackages } from "../server/db.ts";
-import { fetchRecentGithubReleaseTags } from "../server/github.ts";
-import { selectMirrorPackages } from "../shared/mirror-packages.ts";
+} from "@openpick/server-core/baidu";
+import { clearBaiduMirror, recordPackageMirror, syncPackagesForSoftware } from "@openpick/server-core/catalog-store";
+import { closeDb, db, software, softwarePackages } from "@openpick/server-core/db";
+import { fetchRecentGithubReleaseTags } from "@openpick/server-core/github";
+import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
 
 /**
  * Usage:

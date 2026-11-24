@@ -8,8 +8,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { hc } from "hono/client";
-import { app } from "../server/app.ts";
-import type { AppType } from "../server/app.ts";
+import { app } from "../apps/web/server/app.ts";
+import type { AppType } from "../apps/web/server/app.ts";
 import { openXunleiSession } from "../scripts/xunlei-session.ts";
 
 const client = hc<AppType>("http://localhost", {
@@ -232,9 +232,9 @@ test("malformed JSON and unknown API return JSON errors", async () => {
 });
 
 test("boundary helpers classify release assets, filter GitHub candidates, parse Baidu share links, and clean READMEs", async () => {
-  const { classifyReleaseAsset, evaluateGithubRepoCandidate } = await import("../server/github.ts");
-  const { parseBaiduShareText } = await import("../server/baidu.ts");
-  const { cleanReadmeForPrompt } = await import("../server/summarize.ts");
+  const { classifyReleaseAsset, evaluateGithubRepoCandidate } = await import("@openpick/server-core/github");
+  const { parseBaiduShareText } = await import("@openpick/server-core/baidu");
+  const { cleanReadmeForPrompt } = await import("@openpick/server-core/summarize");
 
   assert.deepEqual(classifyReleaseAsset("LocalSend-1.17.0-windows-x86-64.exe"), {
     os: "Windows",
@@ -302,7 +302,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   assert.ok(!cleaned.includes("img.shields.io"));
   assert.ok(!cleaned.includes("old item"));
 
-  const { extractTagsFromLlmResponse, parseLlmSummaryJson, createLangChainModel } = await import("../server/summarize.ts");
+  const { extractTagsFromLlmResponse, parseLlmSummaryJson, createLangChainModel } = await import("@openpick/server-core/summarize");
   assert.deepEqual(
     extractTagsFromLlmResponse("TAGS: 文件传输, 网络工具\nLocalSend 是局域网文件传输工具。"),
     {
@@ -328,7 +328,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   const localLlm = createLangChainModel("http://127.0.0.1:8080/v1", "qwen3.5-9b", "");
   assert.equal(localLlm.model, "qwen3.5-9b");
 
-  const { loadWorkerConfig } = await import("../worker/config.ts");
+  const { loadWorkerConfig } = await import("@openpick/worker-core/config");
   const cfg = loadWorkerConfig(["--once", "--discover", "--discover-limit=3", "--dry-run"]);
   assert.deepEqual(cfg, {
     once: true,
@@ -363,7 +363,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   assert.equal(loadWorkerConfig(["--baidu-check-interval=60000"]).baiduCheckIntervalMs, 60_000);
   assert.equal(loadWorkerConfig(["--version-check-interval=120000"]).versionCheckIntervalMs, 120_000);
 
-  const { buildBaiduCheckCommand } = await import("../worker/baidu.ts");
+  const { buildBaiduCheckCommand } = await import("@openpick/worker-core/baidu");
   assert.deepEqual(
     buildBaiduCheckCommand({
       siteUrl: "https://software.ljhboard.cn",
@@ -388,8 +388,8 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   const fs = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");
-  const { WorkerStateDb } = await import("../worker/state-db.ts");
-  const { startWorkerStatusServer, workerStatus } = await import("../worker/status.ts");
+  const { WorkerStateDb } = await import("@openpick/worker-core/state-db");
+  const { startWorkerStatusServer, workerStatus } = await import("@openpick/worker-core/status");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-state-test-"));
   const tmpDbPath = path.join(tmpDir, "worker-state.sqlite");
   const stateDb = await WorkerStateDb.open(tmpDbPath);
@@ -442,8 +442,8 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     assert.equal(finishedSweeps[0].status, "done");
     assert.equal(finishedSweeps[0].pan123Synced, 1);
 
-    const { ShareLinkError } = await import("../worker/baidu.ts");
-    const { mergeBaiduSetCookies } = await import("../server/baidu.ts");
+    const { ShareLinkError } = await import("@openpick/worker-core/baidu");
+    const { mergeBaiduSetCookies } = await import("@openpick/server-core/baidu");
     const mergedCookie = mergeBaiduSetCookies(
       "BDUSS=abc; STOKEN=old_stoken; PANPSC=old_panpsc",
       [
@@ -491,7 +491,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     extractReadmeSnapshotUrl,
     isRedistributableLicense,
     verifyRepoIngestEligibility,
-  } = await import("../server/github.ts");
+  } = await import("@openpick/server-core/github");
   assert.equal(
     extractReadmeSnapshotUrl(
       [
@@ -510,7 +510,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     ),
     "https://raw.githubusercontent.com/foo/bar/main/media/preview.webp",
   );
-  const { parseRepoReviewJson } = await import("../server/summarize.ts");
+  const { parseRepoReviewJson } = await import("@openpick/server-core/summarize");
   assert.equal(ensurePublicSearchQuery("topic:cli stars:>=30"), "topic:cli stars:>=30 is:public");
   assert.equal(ensurePublicSearchQuery("topic:cli is:public"), "topic:cli is:public");
   assert.equal(isRedistributableLicense("MIT"), true);
@@ -603,7 +603,7 @@ test("remote worker recovers from state timeouts and exits on fatal errors with 
     process.execPath,
     ["--input-type=module", "--eval", `
       const statuses = ${JSON.stringify(statuses)};
-      process.argv = [process.execPath, "worker/index.ts", "--site-url", "https://worker.invalid",
+      process.argv = [process.execPath, "packages/worker-core/src/index.ts", "--site-url", "https://worker.invalid",
         "--token", "test-token", "--interval", "5000", "--no-discover", "--no-baidu", "--no-pan123",
         "--status-port", "0", "--no-state-db", ...${JSON.stringify(once ? ["--once"] : [])}];
 
@@ -626,7 +626,7 @@ test("remote worker recovers from state timeouts and exits on fatal errors with 
         schedule(() => process.emit("SIGTERM"), 25);
         return Response.json({ syncPackageTargets: [], missingReadmeTargets: [], summarizeTargets: [] });
       };
-      await import("./worker/index.ts");
+      await import("./packages/worker-core/src/index.ts");
     `],
     { timeout: 8_000 },
   );
@@ -673,8 +673,8 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     });
     assert.equal(badPayload.status, 400);
 
-    const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("../shared/worker.ts");
-    const { catalogQuery, pan123ShareUrlSchema, softwareInput } = await import("../shared/software.ts");
+    const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("@openpick/shared/worker");
+    const { catalogQuery, pan123ShareUrlSchema, softwareInput } = await import("@openpick/shared/software");
     assert.equal(catalogQuery.parse({ mirror: "xunlei" }).mirror, "xunlei");
     assert.equal(
       softwareInput.parse({
@@ -692,7 +692,7 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
       }).xunleiUrl,
       "https://pan.xunlei.com/s/example?pwd=abcd#",
     );
-    const { buildPan123ShareUrl } = await import("../worker/pan123.ts");
+    const { buildPan123ShareUrl } = await import("@openpick/worker-core/pan123");
     assert.equal(buildPan123ShareUrl("abc1-XYZ9", ""), "https://www.123pan.cn/s/abc1-XYZ9");
     const validBaidu = workerIngestInput.parse({
       action: "baidu",
@@ -707,7 +707,7 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     );
 
     const { checkBaiduShareLink, createBaiduShareLinkDetailed, isBaiduSensitiveSoftware } = await import(
-      "../server/baidu.ts"
+      "@openpick/server-core/baidu"
     );
     assert.equal(isBaiduSensitiveSoftware({ slug: "clash-verge-rev", name: "Clash Verge Rev" }), true);
     assert.equal(isBaiduSensitiveSoftware({ slug: "clash-nyanpasu" }), true);
@@ -869,7 +869,7 @@ test("removed admin routes return 404 and MCP API rejects proxied, remote, or no
     assert.equal(remoteHost.status, 404, path);
   }
 
-  const { isLocalDirectRequest, isLocalSocketAddress } = await import("../server/local-only.ts");
+  const { isLocalDirectRequest, isLocalSocketAddress } = await import("../apps/web/server/local-only.ts");
   assert.equal(isLocalSocketAddress(undefined), false);
   assert.equal(isLocalSocketAddress("127.0.0.1"), true);
   assert.equal(isLocalSocketAddress("::ffff:127.0.0.1"), true);
@@ -890,8 +890,8 @@ test("removed admin routes return 404 and MCP API rejects proxied, remote, or no
 });
 
 test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail metadata", async () => {
-  const { resolvePublicOrigin } = await import("../server/public-origin.ts");
-  const { buildCatalogSeo, buildDetailSeo } = await import("../src/lib/seo.ts");
+  const { resolvePublicOrigin } = await import("../apps/web/server/public-origin.ts");
+  const { buildCatalogSeo, buildDetailSeo } = await import("../apps/web/src/lib/seo.ts");
 
   const prevPublicUrl = process.env.PUBLIC_URL;
   delete process.env.PUBLIC_URL;
@@ -1024,4 +1024,108 @@ test("xunlei browser sync parses CDP share responses, pasted share text, and bat
     intervalMs: 60_000,
   });
   assert.equal(parseXunleiCliOptions(["--daemon", "--interval-ms=100"]).intervalMs, 1_800_000);
+
+  const {
+    buildAgyLoginPrompt,
+    computeXunleiUploadTimeoutMs,
+    DEFAULT_AGY_LOGIN_TIMEOUT_MS,
+    parseAgyLoginTimeoutMs,
+    XunleiAuthRequiredError,
+    XunleiUploadTimeoutError,
+  } = await import("../scripts/xunlei-browser-sync.ts");
+  assert.equal(computeXunleiUploadTimeoutMs(0), 20 * 60_000);
+  assert.equal(computeXunleiUploadTimeoutMs(50 * 1024 * 1024), 20 * 60_000);
+  assert.ok(computeXunleiUploadTimeoutMs(470 * 1024 * 1024) > 20 * 60_000);
+  assert.equal(computeXunleiUploadTimeoutMs(5 * 1024 * 1024 * 1024), 60 * 60_000);
+  assert.ok(new XunleiUploadTimeoutError("timeout") instanceof Error);
+  assert.ok(new XunleiAuthRequiredError("expired") instanceof Error);
+  assert.equal(DEFAULT_AGY_LOGIN_TIMEOUT_MS, 10 * 60_000);
+  assert.equal(parseAgyLoginTimeoutMs(undefined), 10 * 60_000);
+  assert.equal(parseAgyLoginTimeoutMs("120000"), 120_000);
+  assert.equal(parseAgyLoginTimeoutMs("5000"), 10 * 60_000);
+
+  const agyPrompt = buildAgyLoginPrompt("http://127.0.0.1:9229", "/tmp/xunlei-prof", 600_000);
+  assert.match(agyPrompt, /xunlei-auto-login/);
+  assert.match(agyPrompt, /http:\/\/127\.0\.0\.1:9229/);
+  assert.match(agyPrompt, /--strict-existing/);
+  assert.match(agyPrompt, /XUNLEI_LOGIN_PHONE/);
+
+  const { parseXunleiLoginCliOptions } = await import("../.agents/skills/xunlei-auto-login/scripts/login-same-browser.ts");
+  assert.deepEqual(
+    parseXunleiLoginCliOptions(["--strict-existing", "--verify-only", "--timeout-ms=540000"], {
+      XUNLEI_CDP_URL: "http://127.0.0.1:9333/",
+    }),
+    {
+      cdpUrl: "http://127.0.0.1:9333",
+      timeoutMs: 540_000,
+      inspect: false,
+      verifyOnly: true,
+      strictExisting: true,
+    },
+  );
+});
+
+test("worker cooldown helpers expire and normalize keys cleanly", async () => {
+  const { collectActiveCooldownKeys, isInCooldown, markCooldown } = await import("@openpick/worker-core/tasks");
+  const map = new Map<string, number>();
+  markCooldown(map, "NativeTavern", 10_000, 1_000);
+  assert.equal(isInCooldown(map, "nativetavern", 5_000), true);
+  assert.deepEqual(collectActiveCooldownKeys(map, 5_000), ["nativetavern"]);
+  assert.equal(isInCooldown(map, "nativetavern", 11_000), false);
+  assert.deepEqual(collectActiveCooldownKeys(map, 11_000), []);
+
+  const {
+    isApprovedSoftwareReview,
+    normalizeRepoSlug,
+    resolveDiscoveredOfficialUrl,
+    resolveDiscoveredPlatform,
+  } = await import("@openpick/worker-core/discover");
+  const { buildWideDiscoveryBuckets } = await import("@openpick/server-core/github");
+
+  const wideBuckets = buildWideDiscoveryBuckets(new Date("2026-11-24T00:00:00Z"));
+  assert.ok(wideBuckets.some((b) => b.id === "wide_popular" && !b.query.includes("topic:")));
+  assert.ok(wideBuckets.every((b) => b.id !== "confusing_controls"));
+
+  assert.equal(
+    isApprovedSoftwareReview(
+      { verdict: "approve", canRunStandalone: true, softwareType: "cli", confidence: "high" },
+      { canIndex: true },
+    ),
+    true,
+  );
+  assert.equal(
+    isApprovedSoftwareReview(
+      { verdict: "approve", canRunStandalone: true, softwareType: "library", confidence: "high" },
+      { canIndex: true },
+    ),
+    false,
+  );
+  assert.equal(
+    isApprovedSoftwareReview(
+      { verdict: "approve", canRunStandalone: true, softwareType: "self_hosted", confidence: "low" },
+      { canIndex: true },
+    ),
+    false,
+  );
+  assert.equal(
+    isApprovedSoftwareReview(
+      { verdict: "approve", canRunStandalone: true, softwareType: "desktop", confidence: "high" },
+      { canIndex: false },
+    ),
+    false,
+  );
+
+  assert.equal(resolveDiscoveredPlatform("cli", []), "CLI / 跨平台");
+  assert.equal(resolveDiscoveredPlatform("self_hosted", []), "Docker / 自托管");
+  assert.equal(resolveDiscoveredPlatform("browser_extension", []), "浏览器扩展");
+  assert.equal(resolveDiscoveredPlatform("desktop", [{ os: "macOS" }, { os: "Windows" }]), "Windows / macOS");
+  assert.equal(
+    resolveDiscoveredOfficialUrl({ htmlUrl: "https://github.com/a/b", homepage: "https://b.dev" }, ""),
+    "https://b.dev/",
+  );
+  assert.equal(
+    resolveDiscoveredOfficialUrl({ htmlUrl: "https://github.com/a/b", homepage: "" }, "v1.2.0"),
+    "https://github.com/a/b/releases/tag/v1.2.0",
+  );
+  assert.equal(normalizeRepoSlug("My_Cool.App!"), "my-cool-app");
 });

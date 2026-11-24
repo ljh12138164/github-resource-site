@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
-import { db, pgClient, software, closeDb } from "../server/db.ts";
-import { softwareInput } from "../shared/software.ts";
+import { db, pgClient, software, closeDb } from "@openpick/server-core/db";
+import { softwareInput } from "@openpick/shared/software";
 
 try {
   const client = pgClient();
