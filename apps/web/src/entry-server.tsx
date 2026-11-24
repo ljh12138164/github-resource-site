@@ -25,6 +25,7 @@ import {
   buildNotFoundSeo,
   type SeoMetadata,
 } from "./lib/seo.ts";
+import { buildEarlyHintsLinkHeader, SECURITY_HEADERS } from "./lib/early-hints.ts";
 import { InitialDataProvider, type CatalogMirror, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
 import clientAssets from "./entry-client.tsx?assets=client";
 import serverAssets from "./entry-server.tsx?assets=ssr";
@@ -56,17 +57,26 @@ function renderAssetTags() {
     import.meta.env.DEV && assets.css.length === 0
       ? `<link rel="stylesheet" href="/src/styles.css" />`
       : "";
+  const cssHrefs = assets.css.map((attr) => attr.href);
+  const jsHrefs = assets.js.map((attr) => attr.href);
   const cssLinks =
-    assets.css.map((attr) => `<link rel="stylesheet" href="${escapeHtml(attr.href)}" />`).join("") ||
+    cssHrefs.map((href) => `<link rel="stylesheet" href="${escapeHtml(href)}" />`).join("") ||
     devCssFallback;
-  const preloadLinks = assets.js
-    .map((attr) => `<link rel="modulepreload" href="${escapeHtml(attr.href)}" />`)
+  const preloadLinks = jsHrefs
+    .map((href) => `<link rel="modulepreload" href="${escapeHtml(href)}" />`)
     .join("");
   const devPreamble = import.meta.env.DEV ? DEV_REACT_REFRESH_PREAMBLE : "";
   const entryScript = assets.entry
     ? `<script type="module" src="${escapeHtml(assets.entry)}"></script>`
     : "";
-  return { cssLinks, preloadLinks, devPreamble, entryScript };
+  const earlyHintsLink = import.meta.env.DEV
+    ? ""
+    : buildEarlyHintsLinkHeader({
+        cssHrefs,
+        entryHref: assets.entry,
+        preloadJsHrefs: jsHrefs,
+      });
+  return { cssLinks, preloadLinks, devPreamble, entryScript, earlyHintsLink };
 }
 
 const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem("openpick-theme")||"system";var d=m==="dark"||(m!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
@@ -104,6 +114,8 @@ function buildHeadHtml(
     seo.image ? `<meta name="twitter:image" content="${escapeHtml(seo.image)}" />` : "",
     `<link rel="canonical" href="${escapeHtml(seo.canonicalUrl)}" />`,
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
+    `<link rel="preconnect" href="https://avatars.githubusercontent.com" crossorigin />`,
+    `<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />`,
     `<title>${escapeHtml(seo.title)}</title>`,
     `<script>${THEME_INIT_SCRIPT}</script>`,
     UMAMI_ANALYTICS_SCRIPT,
@@ -240,9 +252,16 @@ export default {
     );
 
     const html = renderHtmlDocument(buildHeadHtml(seo, assetTags), appHtml, initialData, assetTags.entryScript);
+    const responseHeaders: Record<string, string> = {
+      ...SECURITY_HEADERS,
+      "content-type": "text/html; charset=utf-8",
+    };
+    if (status === 200 && assetTags.earlyHintsLink) {
+      responseHeaders.link = assetTags.earlyHintsLink;
+    }
     return new Response(html, {
       status,
-      headers: { "content-type": "text/html; charset=utf-8" },
+      headers: responseHeaders,
     });
   },
 };

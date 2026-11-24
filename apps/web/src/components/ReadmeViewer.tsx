@@ -66,6 +66,7 @@ export function ReadmeViewer({ content, repositoryUrl }: ReadmeViewerProps) {
               src={resolveGithubAsset(src, repositoryUrl, "raw")}
               alt={alt ?? ""}
               loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
             />
           ),

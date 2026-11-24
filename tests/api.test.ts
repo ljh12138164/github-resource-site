@@ -1128,4 +1128,16 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
     "https://github.com/a/b/releases/tag/v1.2.0",
   );
   assert.equal(normalizeRepoSlug("My_Cool.App!"), "my-cool-app");
+
+  const { buildEarlyHintsLinkHeader, SECURITY_HEADERS } = await import("../apps/web/src/lib/early-hints.ts");
+  assert.equal(
+    buildEarlyHintsLinkHeader({
+      cssHrefs: ["/assets/entry-client-abc.css", "https://evil.example/a.css", "/assets/entry-client-abc.css"],
+      entryHref: "/assets/entry-client-def.js",
+      preloadJsHrefs: ["/assets/vendor-react-123.js"],
+    }),
+    "</assets/entry-client-abc.css>; rel=preload; as=style, </assets/entry-client-def.js>; rel=preload; as=script; crossorigin, </assets/vendor-react-123.js>; rel=preload; as=script; crossorigin",
+  );
+  assert.equal(SECURITY_HEADERS["x-content-type-options"], "nosniff");
+  assert.equal(SECURITY_HEADERS["x-frame-options"], "DENY");
 });

@@ -49,7 +49,13 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal(detail.status, 200);
   assert.equal((await detail.json()).item.name, "LocalSend");
 
-  const html = await (await fetch(`${origin}/`)).text();
+  const homeRes = await fetch(`${origin}/`);
+  assert.equal(homeRes.status, 200);
+  assert.equal(homeRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(homeRes.headers.get("x-frame-options"), "DENY");
+  assert.match(homeRes.headers.get("link") ?? "", /<\/assets\/entry-client-[^>]+\.css>; rel=preload; as=style/);
+  assert.match(homeRes.headers.get("link") ?? "", /rel=preload; as=script; crossorigin/);
+  const html = await homeRes.text();
   assert.match(html, /<div id="root">.+<\/div>/s);
   assert.match(html, /id="__INITIAL_DATA__"/);
   assert.match(html, /analytics\.ljhboard\.cn\/script\.js/);
