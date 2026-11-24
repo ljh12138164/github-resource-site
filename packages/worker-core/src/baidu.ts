@@ -139,51 +139,40 @@ export async function downloadAndHashPackage(
 
   const sha256Hash = createHash("sha256");
   const md5Hash = createHash("md5");
-  const out = fs.createWriteStream(destPath);
   const reader = res.body.getReader();
+  const handle = await fs.promises.open(destPath, "w");
   let totalBytes = 0;
+  let succeeded = false;
 
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value || value.byteLength === 0) continue;
       totalBytes += value.byteLength;
       if (totalBytes > MAX_PACKAGE_BYTES) {
         throw new Error(`安装包体积超过安全上限 (${MAX_PACKAGE_BYTES} bytes): ${url}`);
       }
       sha256Hash.update(value);
       md5Hash.update(value);
-      if (!out.write(value)) {
-        await new Promise<void>((resolve, reject) => {
-          const onDrain = () => {
-            out.off("error", onErr);
-            resolve();
-          };
-          const onErr = (err: Error) => {
-            out.off("drain", onDrain);
-            reject(err);
-          };
-          out.once("drain", onDrain);
-          out.once("error", onErr);
-        });
+      let offset = 0;
+      while (offset < value.byteLength) {
+        const { bytesWritten } = await handle.write(value, offset, value.byteLength - offset);
+        if (bytesWritten <= 0) {
+          throw new Error(`写入临时安装包失败（0 bytes written）: ${destPath}`);
+        }
+        offset += bytesWritten;
       }
     }
-    await new Promise<void>((resolve, reject) => {
-      const onFinish = () => {
-        out.off("error", onErr);
-        resolve();
-      };
-      const onErr = (err: Error) => {
-        out.off("finish", onFinish);
-        reject(err);
-      };
-      out.once("error", onErr);
-      out.end(onFinish);
-    });
+    succeeded = true;
   } catch (error) {
-    out.destroy();
-    fs.rmSync(destPath, { force: true });
+    await reader.cancel().catch(() => {});
     throw error;
+  } finally {
+    await handle.close().catch(() => {});
+    if (!succeeded) {
+      fs.rmSync(destPath, { force: true });
+    }
   }
 
   const actualSha256 = sha256Hash.digest("hex").toLowerCase();

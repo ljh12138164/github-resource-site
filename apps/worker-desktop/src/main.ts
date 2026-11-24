@@ -14,6 +14,7 @@ import {
   loadWorkerConfig,
   type WorkerConfig,
 } from '@openpick/worker-core/config';
+import { workerLogger } from '@openpick/worker-core/logger';
 import { WorkerController } from '@openpick/worker-core/runner';
 import { WorkerStateDb } from '@openpick/worker-core/state-db';
 import { workerStatus } from '@openpick/worker-core/status';
@@ -48,6 +49,20 @@ import type {
 // 第一时间注入构建期内置的环境变量并补全 macOS PATH，实现 0 配置开箱运行
 applyBundledEnv();
 enrichMacOsPath();
+
+// 防止偶发的异步流/网络未捕获异常在 Electron 主进程弹出阻塞式崩溃弹窗中断后台同步
+process.on('uncaughtException', (error) => {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  const msg = error instanceof Error ? error.stack || error.message : String(error);
+  workerLogger.error('lifecycle', `主进程捕获未处理异常${code ? ` (${code})` : ''}: ${msg}`);
+  console.error('[main/uncaughtException]', error);
+});
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+  workerLogger.error('lifecycle', `主进程捕获未处理 Promise 拒绝: ${msg}`);
+  console.error('[main/unhandledRejection]', reason);
+});
 
 const shouldBoot = !started && app.requestSingleInstanceLock();
 if (!shouldBoot) {

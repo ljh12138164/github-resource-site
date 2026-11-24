@@ -1458,3 +1458,50 @@ test("matchesUploadedFileName recognizes Xunlei collision-renamed (N) files and 
   assert.equal(result.completed, 1);
   assert.equal(setFileCalls, 0);
 });
+
+test("downloadAndHashPackage cleans up partial file on mid-stream abort without ERR_STREAM_DESTROYED", async (t) => {
+  const { downloadAndHashPackage } = await import("@openpick/worker-core/baidu");
+  const origFetch = globalThis.fetch;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-dl-stream-test-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (err: unknown) => uncaught.push(err);
+  process.on("uncaughtException", onUncaught);
+
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    process.off("uncaughtException", onUncaught);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // Simulate a GitHub download stream that emits one chunk then errors mid-download
+  globalThis.fetch = (async () => {
+    let chunkIndex = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (chunkIndex === 0) {
+          chunkIndex++;
+          controller.enqueue(new Uint8Array(64 * 1024).fill(0x41));
+        } else {
+          controller.error(new Error("simulated network reset"));
+        }
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "application/octet-stream" } });
+  }) as typeof fetch;
+
+  const dest = path.join(tmpDir, "partial.dmg");
+  await assert.rejects(
+    () =>
+      downloadAndHashPackage(
+        "https://github.com/openpick/demo/releases/download/v1.0.0/partial.dmg",
+        "",
+        dest,
+      ),
+    /simulated network reset/,
+  );
+
+  // Give libuv / fs callbacks a tick to verify zero late ERR_STREAM_DESTROYED emissions
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(fs.existsSync(dest), false);
+  assert.deepEqual(uncaught, []);
+});
