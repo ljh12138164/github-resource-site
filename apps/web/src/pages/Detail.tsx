@@ -56,8 +56,10 @@ export default function Detail() {
 
   const [item, setItem] = useState<Item | null>(() => (matchedDetail?.item as Item | undefined) ?? null);
   const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
+  const [aiSummaryHtml, setAiSummaryHtml] = useState<string>(() => matchedDetail?.aiSummaryHtml ?? "");
+  const [readmeHtml, setReadmeHtml] = useState<string>(() => matchedDetail?.readmeHtml ?? "");
   const [contentTab, setContentTab] = useState<string>(() =>
-    matchedDetail?.item.aiSummary ? "summary" : "readme",
+    matchedDetail?.aiSummaryHtml ? "summary" : "readme",
   );
   const [osTab, setOsTab] = useState<string>("all");
   const [related, setRelated] = useState<SoftwareListItem[]>(() => matchedDetail?.related ?? []);
@@ -132,6 +134,8 @@ export default function Detail() {
     setError("");
     setItem(null);
     setPackages([]);
+    setAiSummaryHtml("");
+    setReadmeHtml("");
     setOsTab("all");
     setRelated([]);
     setCopiedKey("");
@@ -145,7 +149,10 @@ export default function Detail() {
           setItem(data.item);
           const loadedPkgs = (data.packages ?? []) as SoftwarePackage[];
           setPackages(loadedPkgs);
-          setContentTab(data.item.aiSummary ? "summary" : "readme");
+          const nextSummaryHtml = data.aiSummaryHtml ?? "";
+          setAiSummaryHtml(nextSummaryHtml);
+          setReadmeHtml(data.readmeHtml ?? "");
+          setContentTab(nextSummaryHtml ? "summary" : "readme");
           applyDetailSeo(data.item, loadedPkgs);
         }
         const listRes = await api.api.software.$get({ query: { sort: "stars" } });
@@ -479,9 +486,9 @@ export default function Detail() {
                       </div>
 
                       <TabsContent value="summary">
-                        {item.aiSummary ? (
+                        {aiSummaryHtml ? (
                           <div className="max-w-[70ch]">
-                            <ReadmeViewer content={item.aiSummary} repositoryUrl={item.repositoryUrl} />
+                            <ReadmeViewer html={aiSummaryHtml} />
                           </div>
                         ) : (
                           <div className="py-6 flex flex-col items-start gap-3 text-sm text-ink-muted">
@@ -501,10 +508,7 @@ export default function Detail() {
                       </TabsContent>
 
                       <TabsContent value="readme">
-                        <ReadmeViewer
-                          content={item.readme || item.description}
-                          repositoryUrl={item.repositoryUrl}
-                        />
+                        <ReadmeViewer html={readmeHtml} />
                       </TabsContent>
                     </Tabs>
                   </Card>

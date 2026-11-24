@@ -8,6 +8,7 @@ import {
 } from "@openpick/shared/software";
 import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "@openpick/server-core/db";
+import { renderSafeMarkdownHtml } from "./markdown.ts";
 
 export function escapeLike(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
@@ -150,9 +151,12 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
     .limit(100);
 }
 
-export async function querySoftwareDetail(
-  slug: string,
-): Promise<{ item: Software; packages: SoftwarePackage[] } | null> {
+export async function querySoftwareDetail(slug: string): Promise<{
+  item: Software;
+  packages: SoftwarePackage[];
+  aiSummaryHtml: string;
+  readmeHtml: string;
+} | null> {
   const [item] = await db()
     .select()
     .from(software)
@@ -163,7 +167,12 @@ export async function querySoftwareDetail(
     .from(softwarePackages)
     .where(eq(softwarePackages.softwareId, item.id))
     .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-  return { item, packages: selectPreferredPackages(packages) };
+  return {
+    item,
+    packages: selectPreferredPackages(packages),
+    aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
+    readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),
+  };
 }
 
 export async function queryRelatedSoftware(item: Software, limit = 3): Promise<SoftwareListItem[]> {

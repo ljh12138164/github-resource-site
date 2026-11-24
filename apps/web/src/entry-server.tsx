@@ -229,9 +229,11 @@ export default {
         const related = await queryRelatedSoftware(detail.item, 3);
         initialData = {
           route: "detail",
-          item: detail.item,
+          item: { ...detail.item, readme: "", aiSummary: "" },
           packages: detail.packages,
           related,
+          aiSummaryHtml: detail.aiSummaryHtml,
+          readmeHtml: detail.readmeHtml,
         };
         seo = buildDetailSeo(detail.item, detail.packages, origin);
       } else {

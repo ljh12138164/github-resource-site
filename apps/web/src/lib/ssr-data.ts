@@ -24,6 +24,8 @@ export type InitialPageData =
       item: Software;
       packages: SoftwarePackage[];
       related: SoftwareListItem[];
+      aiSummaryHtml: string;
+      readmeHtml: string;
     }
   | {
       route: "not-found";

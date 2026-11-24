@@ -1141,3 +1141,53 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
   assert.equal(SECURITY_HEADERS["x-content-type-options"], "nosniff");
   assert.equal(SECURITY_HEADERS["x-frame-options"], "DENY");
 });
+
+test("server-side Markdown pre-rendering sanitizes XSS and resolves GitHub assets", async () => {
+  const { renderSafeMarkdownHtml, resolveGithubAsset } = await import("../apps/web/server/markdown.ts");
+  const repo = "https://github.com/localsend/localsend";
+
+  assert.equal(
+    resolveGithubAsset("./assets/demo.png", repo, "raw"),
+    "https://raw.githubusercontent.com/localsend/localsend/HEAD/assets/demo.png",
+  );
+  assert.equal(
+    resolveGithubAsset("docs/guide.md", repo, "blob"),
+    "https://github.com/localsend/localsend/blob/HEAD/docs/guide.md",
+  );
+  assert.equal(resolveGithubAsset("#install", repo, "blob"), "#install");
+
+  const markdown = [
+    "# Title",
+    "",
+    "| Col A | Col B |",
+    "| --- | --- |",
+    "| 1 | 2 |",
+    "",
+    "[Docs](docs/guide.md) [Jump](#install) [Evil](javascript:alert(1))",
+    "",
+    "![Shot](./img/shot.png)",
+    "",
+    '<p align="center">Centered</p>',
+    '<script>alert("xss")</script>',
+    '<img src="https://example.com/a.png" onerror="alert(1)" />',
+  ].join("\n");
+
+  const html = renderSafeMarkdownHtml(markdown, repo);
+  assert.match(html, /<h1>Title<\/h1>/);
+  assert.match(html, /<table>.*<th>Col A<\/th>.*<td>2<\/td>.*<\/table>/s);
+  assert.match(
+    html,
+    /href="https:\/\/github\.com\/localsend\/localsend\/blob\/HEAD\/docs\/guide\.md"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/,
+  );
+  assert.match(html, /<a href="#install">Jump<\/a>/);
+  assert.doesNotMatch(html, /javascript:/i);
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(html, /onerror/i);
+  assert.match(
+    html,
+    /src="https:\/\/raw\.githubusercontent\.com\/localsend\/localsend\/HEAD\/img\/shot\.png"[^>]*loading="lazy"[^>]*decoding="async"[^>]*referrerpolicy="no-referrer"/i,
+  );
+  assert.match(html, /<p align="center">Centered<\/p>/);
+  assert.equal(renderSafeMarkdownHtml("   ", repo), "");
+  assert.equal(renderSafeMarkdownHtml(markdown, repo), html);
+});
