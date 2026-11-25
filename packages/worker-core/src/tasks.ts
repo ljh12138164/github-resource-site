@@ -31,7 +31,7 @@ import {
   type BaiduSyncPackage,
 } from "./baidu.ts";
 import type { WorkerConfig } from "./config.ts";
-import { discoverGithubSoftwareWithAi } from "./discover.ts";
+import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
 import { hasPan123Config, uploadAndSharePackagesToPan123 } from "./pan123.ts";
 import { workerStatus } from "./status.ts";
@@ -208,9 +208,13 @@ export async function discoverGithubSoftwareStage(
         });
       }
     } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
       markDiscoverCandidateFailure(cand.slug, cand.repositoryUrl);
+      if (cand.githubRepoId) {
+        await recordDiscoverRejection(config.reviewOutDir, cand.githubRepoId, cand.name, `入库总结失败：${msg}`).catch(() => {});
+      }
       workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
-        error: error instanceof Error ? error.message : String(error),
+        error: msg,
         cooldownHours: DISCOVER_FAILURE_COOLDOWN_MS / 3600_000,
       });
     }
@@ -982,6 +986,9 @@ async function runRemoteWorkerSweep(
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         markDiscoverCandidateFailure(cand.slug, cand.repositoryUrl);
+        if (cand.githubRepoId) {
+          await recordDiscoverRejection(config.reviewOutDir, cand.githubRepoId, cand.name, `入库总结失败：${msg}`).catch(() => {});
+        }
         workerStatus.upsertQueueItem("discover", cand.slug, "failed", msg);
         workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
           error: msg,

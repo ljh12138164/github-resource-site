@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   buildWideDiscoveryBuckets,
+  detectDisqualifiedDiscoveryRepo,
   inspectGithubRepoClues,
   searchGithubRepositories,
   verifyRepoIngestEligibility,
@@ -182,6 +183,30 @@ function isCacheRejectionFresh(entry: DiscoverReviewCacheEntry | undefined, now 
   return now - ts < REVIEW_REJECT_TTL_MS;
 }
 
+/** 在后续总结/入库失败（如安全拒答或非法格式）时将仓库写回持久化拒绝缓存，避免重启后重复捞取 */
+export async function recordDiscoverRejection(
+  cacheDir: string,
+  githubRepoId: number,
+  fullName: string,
+  reason: string,
+): Promise<void> {
+  if (!cacheDir || !Number.isFinite(githubRepoId) || githubRepoId <= 0) return;
+  const cachePath = path.join(cacheDir, "ai-discover-cache.jsonl");
+  const cache = await loadDiscoverReviewCache(cachePath);
+  cache.set(githubRepoId, {
+    githubRepoId,
+    fullName,
+    verdict: "reject",
+    canRunStandalone: false,
+    softwareType: "non_software",
+    confidence: "high",
+    canIndex: false,
+    reason: reason.slice(0, 300),
+    reviewedAt: new Date().toISOString(),
+  });
+  await saveDiscoverReviewCache(cachePath, cache);
+}
+
 /**
  * 全站不限 Topic 宽搜 + 本地大模型判定发现器：
  * 1. 按持久化游标轮巡多个宽搜桶并自动翻页（1..10 页），覆盖桌面/移动/CLI/自托管/浏览器扩展等全类型软件；
@@ -283,9 +308,56 @@ export async function discoverGithubSoftwareWithAi(options: {
           continue;
         }
 
+        // 元数据层硬预过滤：零成本拦截商业引流/破甲/NSFW/评测基准/技能包/脚手架
+        const metaDisqualified = detectDisqualifiedDiscoveryRepo({
+          fullName: repo.fullName,
+          name: repo.name,
+          description: repo.description,
+          topics: repo.topics,
+        });
+        if (metaDisqualified) {
+          reviewCache.set(repo.id, {
+            githubRepoId: repo.id,
+            fullName: repo.fullName,
+            verdict: "prefilter_reject",
+            canRunStandalone: false,
+            softwareType: "non_software",
+            confidence: "high",
+            canIndex: false,
+            reason: metaDisqualified,
+            reviewedAt: new Date().toISOString(),
+          });
+          cacheDirty = true;
+          workerLogger.info("discover", `prefilter rejected ${repo.fullName}`, { reason: metaDisqualified });
+          continue;
+        }
+
         try {
           workerStatus.setCurrentTask("discover", slug, `采集线索并 AI 评审 ${repo.fullName}（★ ${repo.stars}）`);
           const clues = await inspectGithubRepoClues(repo);
+          const readmeDisqualified = detectDisqualifiedDiscoveryRepo({
+            fullName: repo.fullName,
+            name: repo.name,
+            description: repo.description,
+            topics: repo.topics,
+            readme: clues.readme,
+          });
+          if (readmeDisqualified) {
+            reviewCache.set(repo.id, {
+              githubRepoId: repo.id,
+              fullName: repo.fullName,
+              verdict: "prefilter_reject",
+              canRunStandalone: false,
+              softwareType: "non_software",
+              confidence: "high",
+              canIndex: false,
+              reason: readmeDisqualified,
+              reviewedAt: new Date().toISOString(),
+            });
+            cacheDirty = true;
+            workerLogger.info("discover", `prefilter rejected ${repo.fullName} via README`, { reason: readmeDisqualified });
+            continue;
+          }
           const ingest = verifyRepoIngestEligibility({
             licenseSpdx: spdx,
             homepage: repo.homepage,
@@ -353,6 +425,7 @@ export async function discoverGithubSoftwareWithAi(options: {
           const officialUrl = resolveDiscoveredOfficialUrl(repo, clues.releaseTag);
 
           results.push({
+            githubRepoId: repo.id,
             slug,
             name: repo.name,
             repositoryUrl: repo.htmlUrl,

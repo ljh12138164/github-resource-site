@@ -1267,3 +1267,86 @@ test("snapshot refresh probes reachability, upgrades to newer valid README scree
     assert.equal(parsedMeta.replacePreviewImage, true);
   }
 });
+
+test("discovery safety prefilter rejects ad-relays/NSFW/benchmarks/scaffolds and LLM JSON parser repairs minor syntax issues", async () => {
+  const { detectDisqualifiedDiscoveryRepo } = await import("@openpick/server-core/github");
+  const { LlmSafetyRefusalError, parseLlmSummaryJson, parseRepoReviewJson } = await import(
+    "@openpick/server-core/summarize"
+  );
+
+  // Paid relay / jailbreak ad repo like gpt6-Astra
+  assert.match(
+    detectDisqualifiedDiscoveryRepo({
+      fullName: "3641397194-wq/gpt6-Astra",
+      name: "gpt6-Astra",
+      description: "冷咖啡破甲工作台 · 官方付费中转与闭源定制",
+      topics: ["jailbreak", "gpt-6-2"],
+    }) ?? "",
+    /商业引流|付费中转/,
+  );
+  // NSFW repo
+  assert.match(
+    detectDisqualifiedDiscoveryRepo({
+      fullName: "ccloli/E-Hentai-Downloader",
+      name: "E-Hentai-Downloader",
+      description: "Download E-Hentai galleries",
+    }) ?? "",
+    /成人|NSFW/,
+  );
+  // Benchmark framework
+  assert.match(
+    detectDisqualifiedDiscoveryRepo({
+      fullName: "IBM/AssetOpsBench",
+      name: "AssetOpsBench",
+      description: "Unified benchmark framework for industrial AI agents",
+      topics: ["benchmark"],
+    }) ?? "",
+    /评测基准/,
+  );
+  // Starter template / scaffold
+  assert.match(
+    detectDisqualifiedDiscoveryRepo({
+      fullName: "agmmnn/tauri-ui",
+      name: "tauri-ui",
+      description: "基于 shadcn/ui 和 Tauri 的桌面应用脚手架",
+    }) ?? "",
+    /脚手架|开发框架/,
+  );
+  // Legitimate open-source software must pass prefilter
+  assert.equal(
+    detectDisqualifiedDiscoveryRepo({
+      fullName: "localsend/localsend",
+      name: "localsend",
+      description: "An open-source cross-platform alternative to AirDrop",
+      topics: ["flutter", "file-sharing"],
+    }),
+    null,
+  );
+  assert.equal(
+    detectDisqualifiedDiscoveryRepo({
+      fullName: "ollama/ollama",
+      name: "ollama",
+      description: "Get up and running with local large language models.",
+      topics: ["llm", "cli"],
+    }),
+    null,
+  );
+
+  // LLM JSON parser handles unclosed <think>, trailing commas, raw newlines inside strings, and trailing prose with braces
+  const repaired = parseLlmSummaryJson(
+    `<think>thinking about summary...\n{"oneLineSummary":"局域网文件传输工具","tags":["文件传输",],"aiSummary":"支持多端互传\n无需外网服务器",} note: {ignored}`,
+  );
+  assert.equal(repaired.oneLineSummary, "局域网文件传输工具");
+  assert.deepEqual(repaired.tags, ["文件传输"]);
+  assert.match(repaired.aiSummary, /支持多端互传\n无需外网服务器/);
+
+  // Model safety refusal raises LlmSafetyRefusalError instead of generic JSON error
+  assert.throws(
+    () => parseLlmSummaryJson("抱歉，我无法为涉及破甲越狱或付费中转广告的内容生成总结。"),
+    LlmSafetyRefusalError,
+  );
+  assert.throws(
+    () => parseRepoReviewJson("I'm sorry, I cannot assist with summarizing jailbreak tools."),
+    LlmSafetyRefusalError,
+  );
+});

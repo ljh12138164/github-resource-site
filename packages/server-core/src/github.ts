@@ -573,6 +573,7 @@ export async function resolveFreshSoftwareSnapshotUrl(options: {
 }
 
 export interface DiscoveredGithubSoftware {
+  githubRepoId?: number;
   slug: string;
   name: string;
   repositoryUrl: string;
@@ -589,6 +590,56 @@ export interface DiscoveredGithubSoftware {
   readme?: string;
   softwareType?: string;
   reviewReason?: string;
+}
+
+const DISQUALIFIED_SPAM_AD_RE =
+  /(?:付费中转|官方付费|收费闭源|闭源定制|破甲工作台|定制破甲|买\s*key|购买\s*key|发卡网|加群购买|四个\s*qq\s*群|微信群买)/i;
+const DISQUALIFIED_CRACK_JAILBREAK_RE =
+  /(?:^|[\s,/_-])(?:jailbreak|keygen|activator|activation[-_\s]?scripts?|captcha[-_\s]?(?:solver|bypass)|recaptcha[-_\s]?(?:solver|bypass)|aimbot|wallhack)(?:$|[\s,/_-])|(?:破甲|越狱提示词|破解激活|激活工具|激活脚本|绕过验证码|验证码绕过)/i;
+const DISQUALIFIED_NSFW_RE =
+  /(?:^|[\s,/_-])(?:hentai|e-?hentai|exhentai|nhentai|porn|nsfw|picacg|bika|haka[-_]?comic)(?:$|[\s,/_-])|(?:哔咔漫画|成人漫画|色情|里番|绅士漫画)/i;
+const DISQUALIFIED_BENCHMARK_OR_MODEL_RE =
+  /(?:^|[\s,/_-])(?:benchmark|benchmarks|leaderboard|eval[-_]?suite|eval[-_]?harness|dataset|datasets|model[-_]?weights|safetensors|pretrained[-_]?weights)(?:$|[\s,/_-])|(?:评测基准|基准框架|评估基准|数据集仓库|模型权重仓库)/i;
+const DISQUALIFIED_SKILL_OR_PROMPT_PACK_RE =
+  /(?:^|[\s,/_-])(?:awesome[-_]|prompt[-_]?engineering|prompts?[-_]?(?:collection|library|list)|agent[-_]?skills?|automation[-_]?skill|skills?[-_]?pack)(?:$|[\s,/_-])|(?:提示词合集|技能包|角色配置合集)/i;
+const DISQUALIFIED_TEMPLATE_OR_FRAMEWORK_RE =
+  /(?:^|[\s,/_-])(?:starter[-_]?template|boilerplate|scaffold|project[-_]?template)(?:$|[\s,/_-])|(?:应用脚手架|项目脚手架|开发框架|扩展开发框架|教学示例|实战教学)/i;
+
+/**
+ * 发现阶段硬性预过滤：在调用大模型前零成本拦截明显不属于“可收录开源独立软件”的仓库
+ *（付费中转/闭源广告壳、破甲/破解/验证码绕过、成人/NSFW、评测基准/纯模型权重、Prompt/Skill 配置包、开发框架/脚手架）。
+ */
+export function detectDisqualifiedDiscoveryRepo(input: {
+  fullName: string;
+  name: string;
+  description?: string;
+  topics?: readonly string[];
+  readme?: string;
+}): string | null {
+  const topicsText = (input.topics ?? []).join(" ");
+  const metaText = `${input.fullName} ${input.name} ${input.description ?? ""} ${topicsText}`;
+  const readmeLead = (input.readme ?? "").slice(0, 2_500);
+  const fullText = `${metaText}\n${readmeLead}`;
+
+  if (DISQUALIFIED_SPAM_AD_RE.test(fullText)) {
+    return "命中商业引流/付费中转/收费闭源广告仓特征";
+  }
+  if (DISQUALIFIED_NSFW_RE.test(metaText) || DISQUALIFIED_NSFW_RE.test(readmeLead.slice(0, 800))) {
+    return "命中成人/NSFW 内容过滤规则";
+  }
+  if (DISQUALIFIED_CRACK_JAILBREAK_RE.test(metaText)) {
+    return "命中越狱/破甲/破解激活/验证码绕过过滤规则";
+  }
+  if (DISQUALIFIED_BENCHMARK_OR_MODEL_RE.test(metaText)) {
+    return "命中评测基准/数据集/纯模型权重过滤规则";
+  }
+  if (DISQUALIFIED_SKILL_OR_PROMPT_PACK_RE.test(metaText)) {
+    return "命中提示词/技能配置包或 Awesome 导航清单过滤规则";
+  }
+  if (DISQUALIFIED_TEMPLATE_OR_FRAMEWORK_RE.test(metaText)) {
+    return "命中开发框架/脚手架模板或教学示例过滤规则";
+  }
+  return null;
 }
 
 export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promise<{
