@@ -95,6 +95,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     stars: z.number().int().min(0).max(10_000_000),
     pushedAt: z.string().trim().max(64).nullable().optional(),
     previewImageUrl: z.string().trim().max(2000).optional(),
+    replacePreviewImage: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("packages"),

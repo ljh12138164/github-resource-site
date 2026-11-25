@@ -1191,3 +1191,79 @@ test("server-side Markdown pre-rendering sanitizes XSS and resolves GitHub asset
   assert.equal(renderSafeMarkdownHtml("   ", repo), "");
   assert.equal(renderSafeMarkdownHtml(markdown, repo), html);
 });
+
+test("snapshot refresh probes reachability, upgrades to newer valid README screenshots, and heals broken links safely", async () => {
+  const { probeSnapshotImageReachable, resolveFreshSoftwareSnapshotUrl } = await import(
+    "@openpick/server-core/github"
+  );
+  const { workerIngestInput } = await import("@openpick/shared/worker");
+
+  const repo = "https://github.com/acme/editor";
+  const readme = [
+    "# Acme Editor",
+    "![Main Screenshot](./docs/broken-v1.png)",
+    "![Desktop Preview](./docs/v2-preview.png)",
+  ].join("\n");
+
+  const brokenUrl = "https://raw.githubusercontent.com/acme/editor/HEAD/docs/broken-v1.png";
+  const validNewUrl = "https://raw.githubusercontent.com/acme/editor/HEAD/docs/v2-preview.png";
+  const oldOgImage = "https://repository-images.githubusercontent.com/12345/old-og.png";
+
+  // 1. Falls back from broken #1 candidate to valid #2 candidate and upgrades over old ogImage
+  const upgraded = await resolveFreshSoftwareSnapshotUrl({
+    currentUrl: oldOgImage,
+    readme,
+    repositoryUrl: repo,
+    ogImage: oldOgImage,
+    probeImage: async (url) => (url === brokenUrl ? "broken" : "ok"),
+  });
+  assert.deepEqual(upgraded, { url: validNewUrl, changed: true, replace: true });
+
+  // 2. Transient network failures ("unknown") preserve existing working URL instead of clearing it
+  const preservedOnNetworkBlip = await resolveFreshSoftwareSnapshotUrl({
+    currentUrl: oldOgImage,
+    readme,
+    repositoryUrl: repo,
+    ogImage: oldOgImage,
+    probeImage: async () => "unknown",
+  });
+  assert.deepEqual(preservedOnNetworkBlip, { url: oldOgImage, changed: false, replace: false });
+
+  // 3. If all fresh candidates fail AND currentUrl is confirmed 404/broken, clear it to avoid broken UI
+  const clearedBroken = await resolveFreshSoftwareSnapshotUrl({
+    currentUrl: brokenUrl,
+    readme: "# No images anymore",
+    repositoryUrl: repo,
+    probeImage: async () => "broken",
+  });
+  assert.deepEqual(clearedBroken, { url: "", changed: true, replace: true });
+
+  // 4. probeSnapshotImageReachable handles HEAD 405 -> GET Range fallback and rejects HTML/localhost
+  let calls = 0;
+  const probeFallback = await probeSnapshotImageReachable("https://cdn.example.com/shot.png", (async (_input, init) => {
+    calls++;
+    if (init?.method === "HEAD") return new Response(null, { status: 405 });
+    return new Response(new Uint8Array([0x89]), { status: 206, headers: { "content-type": "image/png" } });
+  }) as typeof fetch);
+  assert.equal(probeFallback, "ok");
+  assert.equal(calls, 2);
+
+  const probeHtml = await probeSnapshotImageReachable("https://cdn.example.com/404.png", (async () =>
+    new Response("<html>Not found</html>", { status: 200, headers: { "content-type": "text/html" } })) as typeof fetch);
+  assert.equal(probeHtml, "broken");
+  assert.equal(await probeSnapshotImageReachable("https://127.0.0.1/shot.png"), "broken");
+
+  // 5. workerIngestInput accepts replacePreviewImage on meta action
+  const parsedMeta = workerIngestInput.parse({
+    action: "meta",
+    slug: "acme-editor",
+    stars: 4200,
+    pushedAt: "2026-11-25T00:00:00Z",
+    previewImageUrl: validNewUrl,
+    replacePreviewImage: true,
+  });
+  assert.equal(parsedMeta.action, "meta");
+  if (parsedMeta.action === "meta") {
+    assert.equal(parsedMeta.replacePreviewImage, true);
+  }
+});

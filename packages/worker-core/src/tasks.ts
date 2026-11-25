@@ -16,6 +16,7 @@ import {
   fetchLatestGithubReleaseTag,
   isRedistributableLicense,
   parseGithubRepo,
+  resolveFreshSoftwareSnapshotUrl,
 } from "@openpick/server-core/github";
 import { isLlmConfigured, summarizeReadmeWithLocalModel } from "@openpick/server-core/summarize";
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "@openpick/shared/worker";
@@ -361,8 +362,32 @@ export async function syncReadmesStage(
   return synced;
 }
 
+async function resolveLatestMetaAndSnapshot(item: {
+  repositoryUrl: string;
+  previewImageUrl: string;
+  readme: string;
+}) {
+  const meta = await fetchGithubRepoHtmlMetadata(item.repositoryUrl);
+  let latestReadme = item.readme;
+  try {
+    const fetched = await fetchGithubReadme(item.repositoryUrl);
+    if (fetched.readme.trim()) {
+      latestReadme = fetched.readme;
+    }
+  } catch {
+    // 拉取最新 README 偶发失败时回退使用现有 README 提取快照，避免阻断元数据刷新
+  }
+  const snapshot = await resolveFreshSoftwareSnapshotUrl({
+    currentUrl: item.previewImageUrl,
+    readme: latestReadme,
+    repositoryUrl: item.repositoryUrl,
+    ogImage: meta.ogImage,
+  });
+  return { meta, snapshot };
+}
+
 /**
- * 补齐缺失的 GitHub Star 数、最近活跃时间与软件界面快照（从 README 截图或仓库自定义封面提取）。
+ * 补齐并定期（每 7 天）刷新 GitHub Star 数、最近活跃时间与最新软件界面快照（含失效外链校验与自动升级）。
  */
 export async function syncMetaStage(
   config: WorkerConfig,
@@ -372,9 +397,15 @@ export async function syncMetaStage(
     eq(software.stars, 0),
     isNull(software.pushedAt),
     and(eq(software.previewImageUrl, ""), lt(software.updatedAt, sql`now() - interval '24 hours'`)),
+    lt(software.updatedAt, sql`now() - interval '7 days'`),
   );
   const whereClause = config.targetSlug ? and(needsMeta, eq(software.slug, config.targetSlug)) : needsMeta;
-  const pending = await db().select().from(software).where(whereClause).orderBy(asc(software.id)).limit(20);
+  const pending = await db()
+    .select()
+    .from(software)
+    .where(whereClause)
+    .orderBy(asc(software.updatedAt), asc(software.id))
+    .limit(10);
 
   let synced = 0;
   for (const item of pending) {
@@ -382,22 +413,22 @@ export async function syncMetaStage(
     if (config.dryRun) continue;
     if (!config.once && !config.targetSlug && isInCooldown(metaSyncCooldown, item.slug)) continue;
     try {
-      const meta = await fetchGithubRepoHtmlMetadata(item.repositoryUrl);
-      const extracted = item.previewImageUrl || extractReadmeSnapshotUrl(item.readme, item.repositoryUrl) || meta.ogImage || "";
+      const { meta, snapshot } = await resolveLatestMetaAndSnapshot(item);
       await db()
         .update(software)
         .set({
           stars: meta.stars > 0 ? meta.stars : item.stars,
           ...(meta.pushedAt ? { pushedAt: meta.pushedAt } : {}),
-          ...(extracted !== item.previewImageUrl ? { previewImageUrl: extracted } : {}),
+          ...(snapshot.changed ? { previewImageUrl: snapshot.url } : {}),
           updatedAt: sql`now()`,
         })
         .where(eq(software.id, item.id));
       synced++;
       markCooldown(metaSyncCooldown, item.slug, META_SYNC_COOLDOWN_MS);
-      workerLogger.info("meta", `synced GitHub meta for ${item.slug}`, {
+      workerLogger.info("meta", `synced GitHub meta & snapshot for ${item.slug}`, {
         stars: meta.stars,
-        hasSnapshot: Boolean(extracted),
+        hasSnapshot: Boolean(snapshot.url),
+        snapshotUpdated: snapshot.changed,
       });
     } catch (error) {
       workerLogger.warn("meta", `meta sync failed for ${item.slug}`, {
@@ -1099,20 +1130,20 @@ async function runRemoteWorkerSweep(
     if (isStopping() || config.dryRun) break;
     if (!config.once && !config.targetSlug && isInCooldown(metaSyncCooldown, item.slug)) continue;
     try {
-      const meta = await fetchGithubRepoHtmlMetadata(item.repositoryUrl);
-      const previewImageUrl =
-        item.previewImageUrl || extractReadmeSnapshotUrl(item.readme, item.repositoryUrl) || meta.ogImage || "";
+      const { meta, snapshot } = await resolveLatestMetaAndSnapshot(item);
       await postRemoteIngest(config, {
         action: "meta",
         slug: item.slug,
         stars: meta.stars,
         pushedAt: meta.pushedAt ?? null,
-        previewImageUrl,
+        previewImageUrl: snapshot.url,
+        replacePreviewImage: snapshot.replace,
       });
       markCooldown(metaSyncCooldown, item.slug, META_SYNC_COOLDOWN_MS);
-      workerLogger.info("meta", `remote synced GitHub meta for ${item.slug}`, {
+      workerLogger.info("meta", `remote synced GitHub meta & snapshot for ${item.slug}`, {
         stars: meta.stars,
-        hasSnapshot: Boolean(previewImageUrl),
+        hasSnapshot: Boolean(snapshot.url),
+        snapshotUpdated: snapshot.changed,
       });
     } catch (error) {
       workerLogger.warn("meta", `meta sync failed for ${item.slug}`, {

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, ne, notInArray, or, sql } from "drizzle-orm";
 import { PRESET_TAGS } from "@openpick/shared/software";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
+  extractReadmeSnapshotUrl,
   fetchGithubReadme,
   fetchGithubReleasePackages,
   fetchLatestGithubReleaseTag,
@@ -187,6 +188,7 @@ export async function syncPackagesForSoftware(
     } catch {
       // Preserve existing README if transient GitHub error occurs.
     }
+    const refreshedSnapshot = extractReadmeSnapshotUrl(nextReadme, item.repositoryUrl);
     await db()
       .update(software)
       .set({
@@ -198,6 +200,7 @@ export async function syncPackagesForSoftware(
         xunleiUrl: "",
         readme: nextReadme,
         readmeUpdatedAt: sql`now()`,
+        ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
         updatedAt: sql`now()`,
       })
       .where(eq(software.id, item.id));

@@ -198,6 +198,8 @@ export const workerApi = new Hono()
       isNull(software.pushedAt),
       // 已有星标与活跃时间但缺少截图的项目，每 24 小时才重探一次，避免无图仓库每轮死循环重刷
       and(eq(software.previewImageUrl, ""), lt(software.updatedAt, sql`now() - interval '24 hours'`)),
+      // 所有已收录软件每 7 天轮转刷新一次最新快照、Star 与最近提交时间
+      lt(software.updatedAt, sql`now() - interval '7 days'`),
     );
     const metaTargets = await db()
       .select({
@@ -211,8 +213,8 @@ export const workerApi = new Hono()
       })
       .from(software)
       .where(slug ? and(needsMetaCond, eq(software.slug, slug)) : needsMetaCond)
-      .orderBy(asc(software.id))
-      .limit(20);
+      .orderBy(asc(software.updatedAt), asc(software.id))
+      .limit(10);
 
     return c.json(
       {
@@ -280,7 +282,9 @@ export const workerApi = new Hono()
       if (!existing) return c.json({ error: "软件记录不存在" }, 404);
 
       if (payload.action === "meta") {
-        const nextPreview = existing.previewImageUrl || (payload.previewImageUrl ?? "");
+        const nextPreview = payload.replacePreviewImage
+          ? (payload.previewImageUrl ?? "")
+          : existing.previewImageUrl || (payload.previewImageUrl ?? "");
         await db()
           .update(software)
           .set({
@@ -296,7 +300,9 @@ export const workerApi = new Hono()
       if (payload.action === "packages") {
         await upsertPackagesList(existing.id, payload.version, payload.packages, { replaceAll: true });
         if (payload.isNewLatestRelease) {
-          // 升版时用新版本校验值覆盖（若无则清空），并清空旧版百度网盘总链以便为新版本重新排队镜像
+          const refreshedSnapshot =
+            payload.readme !== undefined ? extractReadmeSnapshotUrl(payload.readme, existing.repositoryUrl) : "";
+          // 升版时用新版本校验值覆盖（若无则清空），并清空旧版网盘总链以便为新版本重新排队镜像；若新 README 有快照则一并刷新
           await db()
             .update(software)
             .set({
@@ -307,6 +313,7 @@ export const workerApi = new Hono()
               pan123Url: "",
               xunleiUrl: "",
               ...(payload.readme !== undefined ? { readme: payload.readme, readmeUpdatedAt: sql`now()` } : {}),
+              ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
               updatedAt: sql`now()`,
             })
             .where(eq(software.id, existing.id));

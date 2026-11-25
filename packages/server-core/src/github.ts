@@ -371,9 +371,9 @@ function resolveSnapshotAssetUrl(rawUrl: string, repositoryUrl: string): string 
   }
 }
 
-/** 从项目 README 中提取最适合作为软件界面快照的高质量 HTTPS 截图地址，自动过滤徽章、赞助按钮与鸣谢区的第三方配图 */
-export function extractReadmeSnapshotUrl(readme: string, repositoryUrl: string): string {
-  if (!readme.trim()) return "";
+/** 从项目 README 中按优先级提取候选软件界面快照（HTTPS 地址列表），自动过滤徽章、赞助按钮与鸣谢区的第三方配图 */
+export function extractReadmeSnapshotCandidates(readme: string, repositoryUrl: string): string[] {
+  if (!readme.trim()) return [];
   // 截断末尾的鸣谢/赞助/贡献者章节，避免把依赖库 Banner 当成软件自身快照
   const trimmedReadme = readme.replace(
     /\n#{1,3}\s+(?:sponsors?|backers?|donat(?:e|ion)|acknowledg(?:e)?ments?|credits?|contributors?|powered\s+by|built\s+with|鸣谢|致谢|赞助)[\s\S]*$/i,
@@ -442,7 +442,134 @@ export function extractReadmeSnapshotUrl(readme: string, repositoryUrl: string):
   }
 
   candidates.sort((a, b) => b.score - a.score || a.order - b.order);
-  return candidates[0]?.url ?? "";
+  return candidates.map((c) => c.url);
+}
+
+/** 从项目 README 中提取最适合作为软件界面快照的高质量 HTTPS 截图地址，自动过滤徽章、赞助按钮与鸣谢区的第三方配图 */
+export function extractReadmeSnapshotUrl(readme: string, repositoryUrl: string): string {
+  return extractReadmeSnapshotCandidates(readme, repositoryUrl)[0] ?? "";
+}
+
+export type SnapshotProbeResult = "ok" | "broken" | "unknown";
+
+function isSafeExternalImageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      /^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|\[::1\]|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 轻量校验外链快照图是否有效可访问：返回 ok（可访问图片）、broken（确定失效/404/HTML页）或 unknown（网络抖动，不误删旧图） */
+export async function probeSnapshotImageReachable(
+  rawUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SnapshotProbeResult> {
+  const url = rawUrl.trim();
+  if (!url || !isSafeExternalImageUrl(url)) return "broken";
+
+  const evaluateResponse = (res: Response): SnapshotProbeResult | "retry-get" => {
+    const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (res.ok) {
+      if (ct.includes("text/html")) return "broken";
+      if (!ct || ct.startsWith("image/") || ct.includes("octet-stream")) return "ok";
+      return "broken";
+    }
+    if (res.status === 405 || res.status === 403) return "retry-get";
+    if (res.status === 404 || res.status === 410 || res.status === 400) return "broken";
+    return "unknown";
+  };
+
+  try {
+    const headRes = await fetchImpl(url, {
+      method: "HEAD",
+      redirect: "follow",
+      headers: { "User-Agent": "OpenPick-Snapshot-Probe/1.0" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    const headVerdict = evaluateResponse(headRes);
+    if (headVerdict !== "retry-get") return headVerdict;
+
+    const getRes = await fetchImpl(url, {
+      method: "GET",
+      redirect: "follow",
+      headers: { "User-Agent": "OpenPick-Snapshot-Probe/1.0", Range: "bytes=0-0" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    await getRes.body?.cancel().catch(() => {});
+    const getVerdict = evaluateResponse(getRes);
+    return getVerdict === "retry-get" ? "unknown" : getVerdict;
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * 结合最新 README 候选图与仓库 ogImage 刷新软件快照：
+ * - 优先选用首个通过可访问性校验的最新 README 截图（若无则回退至仓库自定义 ogImage）
+ * - 新图可访问且与旧图不同时自动升级覆盖；若无可用新图且旧图确认失效（404/HTML）则清空旧图避免裂图；
+ * - 若因网络抖动无法判定（unknown），保守保留旧图不误伤。
+ */
+export async function resolveFreshSoftwareSnapshotUrl(options: {
+  currentUrl?: string;
+  readme: string;
+  repositoryUrl: string;
+  ogImage?: string;
+  probeImage?: (url: string) => Promise<SnapshotProbeResult>;
+}): Promise<{ url: string; changed: boolean; replace: boolean }> {
+  const currentUrl = (options.currentUrl ?? "").trim();
+  const probe = options.probeImage ?? ((url: string) => probeSnapshotImageReachable(url));
+  const freshCandidates: string[] = [];
+  const seen = new Set<string>();
+  for (const url of [
+    ...extractReadmeSnapshotCandidates(options.readme, options.repositoryUrl).slice(0, 5),
+    ...(options.ogImage?.trim() ? [options.ogImage.trim()] : []),
+  ]) {
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    freshCandidates.push(url);
+  }
+
+  const probeCache = new Map<string, SnapshotProbeResult>();
+  const probeOnce = async (url: string): Promise<SnapshotProbeResult> => {
+    const cached = probeCache.get(url);
+    if (cached !== undefined) return cached;
+    const verdict = await probe(url);
+    probeCache.set(url, verdict);
+    return verdict;
+  };
+
+  for (const candidate of freshCandidates) {
+    const verdict = await probeOnce(candidate);
+    if (verdict === "ok") {
+      return {
+        url: candidate,
+        changed: candidate !== currentUrl,
+        replace: candidate !== currentUrl,
+      };
+    }
+  }
+
+  if (currentUrl) {
+    const currentVerdict = await probeOnce(currentUrl);
+    if (currentVerdict === "broken") {
+      return { url: "", changed: true, replace: true };
+    }
+    return { url: currentUrl, changed: false, replace: false };
+  }
+
+  return { url: "", changed: false, replace: false };
 }
 
 export interface DiscoveredGithubSoftware {
