@@ -22,7 +22,7 @@ import { db, software, softwarePackages } from "@openpick/server-core/db";
 import {
   queryCatalogStats,
   queryCategoryCounts,
-  queryPublishedSoftware,
+  queryPublishedSoftwarePage,
   querySoftwareDetail,
   queryTagCounts,
 } from "./catalog-queries.ts";
@@ -67,8 +67,11 @@ export const catalog = new Hono()
   })
   .get("/software", zValidator("query", catalogQuery), async (c) => {
     const query = c.req.valid("query");
-    const items = await queryPublishedSoftware(query);
-    return c.json({ items }, 200);
+    const pageData = await queryPublishedSoftwarePage({
+      ...query,
+      limit: query.limit ?? (query.page ? undefined : 500),
+    });
+    return c.json(pageData, 200);
   })
   .get("/software/:slug", zValidator("param", slugParam), async (c) => {
     const { slug } = c.req.valid("param");

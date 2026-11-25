@@ -1,15 +1,38 @@
 import type { Software, SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
+import { getAvailableMirrors } from "./download.ts";
 
 export const SITE_BRAND_NAME = "OpenPick";
 export const SITE_SUBTITLE = "开源软件精选";
-export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — 发现真正好用的 GitHub 开源桌面与跨端软件`;
+export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — GitHub 开源软件中文介绍与国内网盘高速下载`;
 export const SITE_DEFAULT_DESC =
-  "OpenPick 开源软件精选：收录 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多系统架构安装包直链、SHA-256 校验与国内网盘镜像。";
+  "OpenPick 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度/123云盘国内高速下载。";
+
+const PUBLISHER_SAME_AS = ["https://ljhboard.cn", "https://github.com/ljh12138164"];
+
+const CATEGORY_SCHEMA_MAP: Record<string, string> = {
+  开发工具: "DeveloperApplication",
+  终端命令行: "DeveloperApplication",
+  文本编辑器: "DeveloperApplication",
+  "AI 工具": "DeveloperApplication",
+  办公效率: "BusinessApplication",
+  笔记与知识库: "BusinessApplication",
+  影音媒体: "MultimediaApplication",
+  截图与录屏: "MultimediaApplication",
+  安全与密码: "SecurityApplication",
+  文件传输: "UtilitiesApplication",
+  快捷启动: "UtilitiesApplication",
+  文件搜索: "UtilitiesApplication",
+  远程控制: "UtilitiesApplication",
+  系统工具: "UtilitiesApplication",
+  网络工具: "UtilitiesApplication",
+};
 
 export interface SeoMetadata {
   title: string;
   description: string;
   canonicalUrl: string;
+  prevUrl?: string;
+  nextUrl?: string;
   image?: string;
   robots?: string;
   jsonLd: Array<Record<string, unknown>>;
@@ -19,6 +42,52 @@ export interface CatalogSeoOptions {
   pathname?: string;
   query?: string;
   platform?: string;
+  page?: number;
+  totalPages?: number;
+}
+
+function isRasterOgImage(url: string | undefined): url is string {
+  if (!url || !url.startsWith("https://")) return false;
+  try {
+    const pathname = new URL(url).pathname.toLowerCase();
+    return !pathname.endsWith(".svg") && !pathname.endsWith(".svgz");
+  } catch {
+    return false;
+  }
+}
+
+function formatShortPlatforms(raw: string): string {
+  const lower = raw.toLowerCase();
+  const labels: string[] = [];
+  if (lower.includes("windows")) labels.push("Win");
+  if (lower.includes("macos") || lower.includes("mac")) labels.push("Mac");
+  if (lower.includes("linux")) labels.push("Linux");
+  if (lower.includes("android")) labels.push("Android");
+  if (lower.includes("ios")) labels.push("iOS");
+  if (!labels.length) return "开源版";
+  return labels.slice(0, 3).join("/");
+}
+
+function buildPublisherSchema(origin: string): Record<string, unknown> {
+  return {
+    "@type": "Organization",
+    name: `${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
+    url: `${origin}/`,
+    sameAs: PUBLISHER_SAME_AS,
+  };
+}
+
+function buildCatalogUrl(
+  origin: string,
+  paramsInput: { category?: string; tag?: string; platform?: string; page?: number },
+): string {
+  const params = new URLSearchParams();
+  if (paramsInput.category) params.set("category", paramsInput.category);
+  if (paramsInput.tag) params.set("tag", paramsInput.tag);
+  if (paramsInput.platform) params.set("platform", paramsInput.platform);
+  if (paramsInput.page && paramsInput.page > 1) params.set("page", String(paramsInput.page));
+  const qs = params.toString();
+  return qs ? `${origin}/catalog?${qs}` : `${origin}/catalog`;
 }
 
 export function buildCatalogSeo(
@@ -29,41 +98,69 @@ export function buildCatalogSeo(
   currentUrl = "",
   options: CatalogSeoOptions = {},
 ): SeoMetadata {
-  const pathname = options.pathname ?? (currentUrl ? new URL(currentUrl, origin || "https://example.invalid").pathname : "/");
+  const pathname =
+    options.pathname ?? (currentUrl ? new URL(currentUrl, origin || "https://example.invalid").pathname : "/");
   const isCatalog = pathname === "/catalog";
   const query = options.query?.trim() ?? "";
   const platform = options.platform?.trim() ?? "";
+  const page = Math.max(1, options.page ?? 1);
+  const totalPages = Math.max(1, options.totalPages ?? 1);
   const filterParts = [activeCategory, activeTag, platform].filter(Boolean);
   const filterLabel = filterParts.join(" · ");
+  const pageSuffix = page > 1 ? ` - 第 ${page} 页` : "";
 
   let title = SITE_DEFAULT_TITLE;
   let description = SITE_DEFAULT_DESC;
   let canonicalUrl = isCatalog ? `${origin}/catalog` : `${origin}/`;
+  let prevUrl: string | undefined;
+  let nextUrl: string | undefined;
   let robots = "index, follow";
 
   if (query) {
     title = `搜索「${query}」开源软件 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-    description = `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件。`;
+    description = `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件及国内网盘下载地址。`;
     canonicalUrl = `${origin}/catalog`;
     robots = "noindex, follow";
   } else if (filterLabel) {
-    title = `${filterLabel}开源软件精选 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-    description = `浏览 ${SITE_BRAND_NAME} 精选的「${filterLabel}」GitHub 开源软件，获取多平台官方安装包、SHA-256 校验与中文概要。`;
-    const params = new URLSearchParams();
-    if (activeCategory) params.set("category", activeCategory);
-    if (activeTag) params.set("tag", activeTag);
-    if (platform) params.set("platform", platform);
-    canonicalUrl = `${origin}/catalog?${params.toString()}`;
+    title = `${filterLabel}开源软件下载与推荐${pageSuffix} — ${SITE_BRAND_NAME}`;
+    description = `精选「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度/123云盘国内高速下载，附中文功能介绍与多平台安装包。`;
+    canonicalUrl = buildCatalogUrl(origin, {
+      category: activeCategory,
+      tag: activeTag,
+      platform,
+      page,
+    });
   } else if (isCatalog) {
-    title = `开源软件目录与筛选 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-    description = `按分类、标签、适用系统（Windows / macOS / Linux / Android / iOS）与 GitHub Star 筛选 ${SITE_BRAND_NAME} 收录的全部高质量开源软件。`;
-    canonicalUrl = `${origin}/catalog`;
+    title = `开源软件目录与下载${pageSuffix} — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
+    description = `按分类、标签、适用系统（Windows / macOS / Linux / Android / iOS）浏览 ${SITE_BRAND_NAME} 全部 GitHub 开源软件，支持国内网盘高速下载与中文功能导读。`;
+    canonicalUrl = buildCatalogUrl(origin, { page });
+  }
+
+  if (isCatalog && !query && totalPages > 1) {
+    if (page > 1) {
+      prevUrl = buildCatalogUrl(origin, {
+        category: activeCategory,
+        tag: activeTag,
+        platform,
+        page: page - 1,
+      });
+    }
+    if (page < totalPages) {
+      nextUrl = buildCatalogUrl(origin, {
+        category: activeCategory,
+        tag: activeTag,
+        platform,
+        page: page + 1,
+      });
+    }
   }
 
   return {
     title,
     description,
     canonicalUrl,
+    prevUrl,
+    nextUrl,
     robots,
     jsonLd: [
       {
@@ -74,6 +171,7 @@ export function buildCatalogSeo(
         url: `${origin}/`,
         description: SITE_DEFAULT_DESC,
         inLanguage: "zh-CN",
+        publisher: buildPublisherSchema(origin),
         potentialAction: {
           "@type": "SearchAction",
           target: `${origin}/catalog?q={search_term_string}`,
@@ -85,7 +183,7 @@ export function buildCatalogSeo(
         "@type": "ItemList",
         name: filterLabel ? `${filterLabel} — ${SITE_BRAND_NAME} 开源软件目录` : `${SITE_BRAND_NAME} 开源软件目录`,
         numberOfItems: items.length,
-        itemListElement: items.slice(0, 30).map((item, idx) => ({
+        itemListElement: items.slice(0, 48).map((item, idx) => ({
           "@type": "ListItem",
           position: idx + 1,
           name: item.name,
@@ -98,29 +196,55 @@ export function buildCatalogSeo(
 
 export function buildDetailSeo(item: Software, packages: SoftwarePackage[], origin = ""): SeoMetadata {
   const canonicalUrl = `${origin}/software/${encodeURIComponent(item.slug)}`;
-  const tagsSuffix = item.tags?.length ? `（${item.tags.slice(0, 2).join(" / ")}）` : "";
-  const title = `${item.name} ${item.version} 下载与中文介绍${tagsSuffix} — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-  const description = `${item.summary} 支持 ${item.platform}，${item.license} 开源协议，当前版本 ${item.version}，提供 GitHub 官方安装包直链、SHA-256 校验与中文 AI 概要。`.slice(
+  const mirrors = getAvailableMirrors(
+    item.xunleiUrl || item.baiduUrl || item.pan123Url
+      ? item
+      : {
+          xunleiUrl: packages.find((p) => p.xunleiUrl)?.xunleiUrl,
+          baiduUrl: packages.find((p) => p.baiduUrl)?.baiduUrl,
+          pan123Url: packages.find((p) => p.pan123Url)?.pan123Url,
+        },
+  );
+  const shortOs = formatShortPlatforms(item.platform);
+  const mirrorBadge =
+    mirrors.length > 0
+      ? `${mirrors
+          .slice(0, 2)
+          .map((m) => m.shortLabel)
+          .join("/")}网盘`
+      : "开源最新版";
+  const title = `${item.name} 下载与中文介绍（${shortOs} · ${mirrorBadge}） - ${SITE_BRAND_NAME}`;
+  const mirrorDesc =
+    mirrors.length > 0
+      ? `提供${mirrors.map((m) => m.label).join("、")}国内高速下载与官方源，`
+      : "提供 GitHub 官方安装包直链，";
+  const description = `${item.name}（${item.version}）是什么？${item.summary} 支持 ${item.platform}，${item.license} 开源免费。${mirrorDesc}原版纯净无捆绑，附中文功能介绍与使用说明。`.slice(
     0,
     160,
   );
-  const image = item.previewImageUrl?.startsWith("https://") ? item.previewImageUrl : undefined;
-  const dateModified = item.updatedAt && !Number.isNaN(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toISOString() : undefined;
+  const image = isRasterOgImage(item.previewImageUrl) ? item.previewImageUrl : undefined;
+  const dateModified =
+    item.updatedAt && !Number.isNaN(Date.parse(item.updatedAt))
+      ? new Date(item.updatedAt).toISOString()
+      : undefined;
 
   const softwareAppSchema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: item.name,
     description: item.summary,
-    applicationCategory: item.category,
+    applicationCategory: CATEGORY_SCHEMA_MAP[item.category] ?? "UtilitiesApplication",
+    applicationSubCategory: item.category,
     keywords: (item.tags ?? []).join(", "),
     operatingSystem: item.platform,
     softwareVersion: item.version,
     license: item.license,
+    isAccessibleForFree: true,
     inLanguage: "zh-CN",
     url: canonicalUrl,
-    downloadUrl: item.officialUrl || packages[0]?.officialUrl,
+    downloadUrl: `${canonicalUrl}#downloads`,
     sameAs: [item.repositoryUrl],
+    publisher: buildPublisherSchema(origin),
     offers: {
       "@type": "Offer",
       price: "0",
@@ -133,6 +257,10 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
   }
   if (dateModified) {
     softwareAppSchema.dateModified = dateModified;
+  }
+  const primarySize = packages.find((p) => p.sizeLabel)?.sizeLabel;
+  if (primarySize) {
+    softwareAppSchema.fileSize = primarySize;
   }
 
   return {
@@ -192,12 +320,16 @@ function setMetaTag(attrName: "name" | "property", attrValue: string, content: s
   el.setAttribute("content", content);
 }
 
-function setCanonicalLink(href: string) {
+function setLinkTag(rel: "canonical" | "prev" | "next", href: string | undefined) {
   if (typeof document === "undefined") return;
-  let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (!link) {
-    link = document.createElement("link");
-    link.setAttribute("rel", "canonical");
+  const existing = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+  if (!href) {
+    existing?.remove();
+    return;
+  }
+  const link = existing ?? document.createElement("link");
+  if (!existing) {
+    link.setAttribute("rel", rel);
     document.head.appendChild(link);
   }
   link.setAttribute("href", href);
@@ -239,7 +371,9 @@ function applySeoMetadata(meta: SeoMetadata) {
     removeMetaTag("property", "og:image");
     removeMetaTag("name", "twitter:image");
   }
-  setCanonicalLink(meta.canonicalUrl);
+  setLinkTag("canonical", meta.canonicalUrl);
+  setLinkTag("prev", meta.prevUrl);
+  setLinkTag("next", meta.nextUrl);
   setJsonLd(meta.jsonLd);
 }
 

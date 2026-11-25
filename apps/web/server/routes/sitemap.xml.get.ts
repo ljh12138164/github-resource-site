@@ -3,6 +3,8 @@ import { defineHandler } from "nitro";
 import { db, software } from "@openpick/server-core/db";
 import { resolvePublicOrigin } from "../public-origin.ts";
 
+const SITEMAP_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
+
 function escapeXml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -12,12 +14,21 @@ function escapeXml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
+function urlNode(loc: string, lastmod: string, changefreq: string, priority: string): string {
+  return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${priority}</priority>\n  </url>`;
+}
+
 export default defineHandler(async (event) => {
   const origin = resolvePublicOrigin(event.req, event.url);
-  let rows: Array<{ slug: string; updatedAt: string }> = [];
+  let rows: Array<{ slug: string; category: string; platform: string; updatedAt: string }> = [];
   try {
     rows = await db()
-      .select({ slug: software.slug, updatedAt: software.updatedAt })
+      .select({
+        slug: software.slug,
+        category: software.category,
+        platform: software.platform,
+        updatedAt: software.updatedAt,
+      })
       .from(software)
       .where(eq(software.published, true))
       .orderBy(asc(software.id));
@@ -26,17 +37,41 @@ export default defineHandler(async (event) => {
   }
 
   const nowIso = new Date().toISOString();
-  const latestMod = rows.reduce((max, r) => {
-    const iso = r.updatedAt ? new Date(r.updatedAt).toISOString() : "";
-    return iso > max ? iso : max;
-  }, "") || nowIso;
+  const latestMod =
+    rows.reduce((max, r) => {
+      const iso = r.updatedAt ? new Date(r.updatedAt).toISOString() : "";
+      return iso > max ? iso : max;
+    }, "") || nowIso;
+
+  const categoryLatest = new Map<string, string>();
+  const platformLatest = new Map<string, string>();
+  for (const row of rows) {
+    const mod = row.updatedAt ? new Date(row.updatedAt).toISOString() : nowIso;
+    if (row.category) {
+      const prev = categoryLatest.get(row.category) ?? "";
+      if (mod > prev) categoryLatest.set(row.category, mod);
+    }
+    const lowerPlat = (row.platform ?? "").toLowerCase();
+    for (const plat of SITEMAP_PLATFORMS) {
+      if (lowerPlat.includes(plat.toLowerCase())) {
+        const prev = platformLatest.get(plat) ?? "";
+        if (mod > prev) platformLatest.set(plat, mod);
+      }
+    }
+  }
 
   const urls = [
-    `  <url>\n    <loc>${escapeXml(origin)}/</loc>\n    <lastmod>${latestMod}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
-    `  <url>\n    <loc>${escapeXml(origin)}/catalog</loc>\n    <lastmod>${latestMod}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.9</priority>\n  </url>`,
+    urlNode(`${origin}/`, latestMod, "daily", "1.0"),
+    urlNode(`${origin}/catalog`, latestMod, "daily", "0.9"),
+    ...Array.from(categoryLatest.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([cat, mod]) => urlNode(`${origin}/catalog?category=${encodeURIComponent(cat)}`, mod, "weekly", "0.7")),
+    ...SITEMAP_PLATFORMS.filter((plat) => platformLatest.has(plat)).map((plat) =>
+      urlNode(`${origin}/catalog?platform=${encodeURIComponent(plat)}`, platformLatest.get(plat)!, "weekly", "0.7"),
+    ),
     ...rows.map((row) => {
       const mod = row.updatedAt ? new Date(row.updatedAt).toISOString() : nowIso;
-      return `  <url>\n    <loc>${escapeXml(`${origin}/software/${encodeURIComponent(row.slug)}`)}</loc>\n    <lastmod>${mod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`;
+      return urlNode(`${origin}/software/${encodeURIComponent(row.slug)}`, mod, "weekly", "0.8");
     }),
   ];
 

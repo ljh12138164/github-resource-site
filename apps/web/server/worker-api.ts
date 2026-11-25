@@ -23,6 +23,8 @@ import {
 import { isBaiduSensitiveSoftware } from "@openpick/server-core/baidu";
 import { db, software, softwarePackages } from "@openpick/server-core/db";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "@openpick/server-core/github";
+import { resolvePublicOrigin } from "./public-origin.ts";
+import { notifySearchEnginesAsync } from "./search-push.ts";
 
 // 远程 Worker API 必须显式配置独立的 WORKER_TOKEN，禁止回退接受仅限本地的 ADMIN_TOKEN
 const workerAuth = bearerAuth({
@@ -275,6 +277,9 @@ export const workerApi = new Hono()
         if (inserted && payload.packages.length > 0) {
           await upsertPackagesList(inserted.id, payload.version, payload.packages);
         }
+        if (inserted) {
+          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [inserted.slug]);
+        }
         return c.json({ ok: true, created: Boolean(inserted) }, 200);
       }
 
@@ -323,6 +328,9 @@ export const workerApi = new Hono()
             .set({ sha256: payload.sha256, updatedAt: sql`now()` })
             .where(eq(software.id, existing.id));
         }
+        if (payload.isNewLatestRelease && existing.published) {
+          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
+        }
         return c.json({ ok: true, count: payload.packages.length }, 200);
       }
 
@@ -366,6 +374,9 @@ export const workerApi = new Hono()
           .returning({ id: software.id });
         if (!updated) {
           return c.json({ error: "README 已更新，旧概要已过期" }, 409);
+        }
+        if (existing.published) {
+          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
         }
         return c.json({ ok: true }, 200);
       }
@@ -518,6 +529,9 @@ export const workerApi = new Hono()
             ...(payload.aiSummary ? { aiSummaryUpdatedAt: sql`now()` } : {}),
           })
           .returning();
+        if (created?.published) {
+          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [created.slug]);
+        }
         return c.json({ item: created }, 201);
       } catch (error) {
         if (isPgUniqueViolation(error)) {
@@ -577,6 +591,9 @@ export const workerApi = new Hono()
             .where(and(eq(softwarePackages.softwareId, id), eq(softwarePackages.version, updated.version)));
         }
 
+        if (updated?.published) {
+          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [updated.slug]);
+        }
         return c.json({ item: updated }, 200);
       } catch (error) {
         if (isPgUniqueViolation(error)) {

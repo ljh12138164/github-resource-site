@@ -11,6 +11,7 @@ import {
   queryCatalogStats,
   queryCategoryCounts,
   queryPublishedSoftware,
+  queryPublishedSoftwarePage,
   queryRelatedSoftware,
   querySoftwareDetail,
   queryTagCounts,
@@ -92,6 +93,7 @@ function buildHeadHtml(
     : "";
   const googleVerify = process.env.GOOGLE_SITE_VERIFICATION?.trim();
   const bingVerify = process.env.BING_SITE_VERIFICATION?.trim() || "1D97E9469470F8C3242E298438BF37AD";
+  const baiduVerify = process.env.BAIDU_SITE_VERIFICATION?.trim();
   return [
     `<meta charset="utf-8" />`,
     `<meta name="viewport" content="width=device-width, initial-scale=1" />`,
@@ -99,6 +101,7 @@ function buildHeadHtml(
     `<meta name="theme-color" content="#eceae4" media="(prefers-color-scheme: light)" />`,
     googleVerify ? `<meta name="google-site-verification" content="${escapeHtml(googleVerify)}" />` : "",
     bingVerify ? `<meta name="msvalidate.01" content="${escapeHtml(bingVerify)}" />` : "",
+    baiduVerify ? `<meta name="baidu-site-verification" content="${escapeHtml(baiduVerify)}" />` : "",
     `<meta name="description" content="${escapeHtml(seo.description)}" />`,
     `<meta name="robots" content="${escapeHtml(seo.robots ?? "index, follow")}" />`,
     `<meta property="og:type" content="website" />`,
@@ -113,6 +116,8 @@ function buildHeadHtml(
     `<meta name="twitter:description" content="${escapeHtml(seo.description)}" />`,
     seo.image ? `<meta name="twitter:image" content="${escapeHtml(seo.image)}" />` : "",
     `<link rel="canonical" href="${escapeHtml(seo.canonicalUrl)}" />`,
+    seo.prevUrl ? `<link rel="prev" href="${escapeHtml(seo.prevUrl)}" />` : "",
+    seo.nextUrl ? `<link rel="next" href="${escapeHtml(seo.nextUrl)}" />` : "",
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
     `<link rel="preconnect" href="https://avatars.githubusercontent.com" crossorigin />`,
     `<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />`,
@@ -177,7 +182,7 @@ export default {
         return Response.redirect(`${origin}/catalog?${url.searchParams.toString()}`, 302);
       }
       const [items, categories, stats] = await Promise.all([
-        queryPublishedSoftware({ sort: "stars" }),
+        queryPublishedSoftware({ sort: "default", limit: 30 }),
         queryCategoryCounts(),
         queryCatalogStats(),
       ]);
@@ -201,9 +206,11 @@ export default {
       const rawSort = url.searchParams.get("sort");
       const sort: CatalogSort =
         rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
+      const parsedPage = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
+      const requestedPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
-      const [items, categories, tags, stats] = await Promise.all([
-        queryPublishedSoftware({ q, category, tag, platform, mirror, sort }),
+      const [pageResult, categories, tags, stats] = await Promise.all([
+        queryPublishedSoftwarePage({ q, category, tag, platform, mirror, sort, page: requestedPage }),
         queryCategoryCounts(),
         queryTagCounts(),
         queryCatalogStats(),
@@ -211,22 +218,28 @@ export default {
 
       initialData = {
         route: "catalog",
-        items,
+        items: pageResult.items,
+        total: pageResult.total,
+        page: pageResult.page,
+        pageSize: pageResult.pageSize,
+        totalPages: pageResult.totalPages,
         categories,
         tags,
         stats,
-        query: { q, category, tag, platform, mirror, sort },
+        query: { q, category, tag, platform, mirror, sort, page: pageResult.page },
       };
-      seo = buildCatalogSeo(items, tag, category, origin, publicHref, {
+      seo = buildCatalogSeo(pageResult.items, tag, category, origin, publicHref, {
         pathname: "/catalog",
         query: q,
         platform,
+        page: pageResult.page,
+        totalPages: pageResult.totalPages,
       });
     } else if (pathname.startsWith("/software/")) {
       const slug = decodeURIComponent(pathname.slice("/software/".length)).replace(/\/+$/, "");
       const detail = slug ? await querySoftwareDetail(slug) : null;
       if (detail) {
-        const related = await queryRelatedSoftware(detail.item, 3);
+        const related = await queryRelatedSoftware(detail.item, 6);
         initialData = {
           route: "detail",
           item: { ...detail.item, readme: "", aiSummary: "" },

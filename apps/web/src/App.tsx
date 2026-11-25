@@ -215,7 +215,7 @@ export function AppShell() {
                 </div>
               </Link>
               <p className="m-0 text-xs leading-[1.75] text-ink-muted">
-                精选持续维护的 GitHub 开源桌面与跨端软件，直连官方 Release、自动匹配系统架构，附带中文 AI 导读与 SHA-256 校验。
+                精选持续维护的 GitHub 开源桌面与跨端软件，自动匹配系统架构，提供中文功能导读与国内网盘高速下载。
               </p>
               <div className="pt-1">
                 <ThemeToggle mode={mode} setMode={setMode} />

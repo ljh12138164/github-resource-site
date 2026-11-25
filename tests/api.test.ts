@@ -966,6 +966,102 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.equal(appSchema.dateModified, "2026-11-22T04:48:16.224Z");
   const breadcrumb = detailSeo.jsonLd[1] as { itemListElement: Array<{ item: string }> };
   assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`);
+  assert.equal(appSchema.applicationCategory, "UtilitiesApplication");
+  assert.equal(appSchema.isAccessibleForFree, true);
+
+  // Pagination links + netdisk priority + SVG og:image filtering + Baidu/IndexNow push
+  const pagedSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?page=2`, {
+    pathname: "/catalog",
+    page: 2,
+    totalPages: 4,
+  });
+  assert.equal(pagedSeo.canonicalUrl, `${origin}/catalog?page=2`);
+  assert.equal(pagedSeo.prevUrl, `${origin}/catalog`);
+  assert.equal(pagedSeo.nextUrl, `${origin}/catalog?page=3`);
+
+  const { getAvailableMirrors } = await import("../apps/web/src/lib/download.ts");
+  assert.deepEqual(
+    getAvailableMirrors({
+      pan123Url: "https://www.123pan.cn/s/abc",
+      baiduUrl: "https://pan.baidu.com/s/def",
+      xunleiUrl: "https://pan.xunlei.com/s/ghi",
+    }).map((m) => m.kind),
+    ["xunlei", "baidu", "pan123"],
+  );
+
+  const mirroredDetailSeo = buildDetailSeo(
+    {
+      id: 2,
+      slug: "localsend",
+      name: "LocalSend",
+      summary: "局域网跨平台加密传文件工具。",
+      description: "desc",
+      category: "开发工具",
+      tags: ["文件传输"],
+      repositoryUrl: "https://github.com/localsend/localsend",
+      license: "Apache-2.0",
+      platform: "Windows / macOS",
+      version: "v1.19.0",
+      officialUrl: "https://github.com/localsend/localsend/releases",
+      baiduUrl: "https://pan.baidu.com/s/def",
+      baiduBlocked: false,
+      pan123Url: "https://www.123pan.cn/s/abc",
+      xunleiUrl: "https://pan.xunlei.com/s/ghi",
+      sha256: "",
+      readme: "",
+      aiSummary: "",
+      stars: 50000,
+      previewImageUrl: "https://raw.githubusercontent.com/localsend/localsend/HEAD/banner.svg",
+      published: true,
+      clickCount: 10,
+      updatedAt: "2026-11-24T04:48:16.224Z",
+    },
+    [],
+    origin,
+  );
+  assert.match(mirroredDetailSeo.title, /迅雷\/百度网盘/);
+  assert.match(mirroredDetailSeo.description, /迅雷网盘、百度网盘、123云盘/);
+  assert.equal(mirroredDetailSeo.image, undefined);
+  assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).applicationCategory, "DeveloperApplication");
+
+  const { buildSoftwarePushUrls, pushUrlsToSearchEngines } = await import("../apps/web/server/search-push.ts");
+  assert.deepEqual(buildSoftwarePushUrls("http://127.0.0.1:3000", ["localsend"]), []);
+  assert.deepEqual(buildSoftwarePushUrls(origin, ["localsend", "localsend"]), [`${origin}/software/localsend`]);
+
+  const prevBaiduToken = process.env.BAIDU_PUSH_TOKEN;
+  const prevBaiduSite = process.env.BAIDU_PUSH_SITE;
+  const prevIndexKey = process.env.INDEXNOW_KEY;
+  process.env.BAIDU_PUSH_TOKEN = "baidu-test-token";
+  process.env.BAIDU_PUSH_SITE = origin;
+  process.env.INDEXNOW_KEY = "openpick-indexnow-key-1234";
+  try {
+    const calls: Array<{ url: string; body: string }> = [];
+    const mockFetch = (async (input, init) => {
+      calls.push({ url: String(input), body: String(init?.body ?? "") });
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    const res = await pushUrlsToSearchEngines([`${origin}/software/localsend`], origin, mockFetch);
+    assert.equal(res.baidu?.ok, true);
+    assert.equal(res.indexNow?.ok, true);
+    const baiduCall = calls.find((c) => c.url.startsWith("http://data.zz.baidu.com/urls?"));
+    assert.ok(baiduCall);
+    assert.equal(baiduCall.body, `${origin}/software/localsend`);
+    const indexCall = calls.find((c) => c.url === "https://api.indexnow.org/indexnow");
+    assert.ok(indexCall);
+    assert.deepEqual(JSON.parse(indexCall.body), {
+      host: "software.ljhboard.cn",
+      key: "openpick-indexnow-key-1234",
+      keyLocation: `${origin}/indexnow-key.txt`,
+      urlList: [`${origin}/software/localsend`],
+    });
+  } finally {
+    if (prevBaiduToken === undefined) delete process.env.BAIDU_PUSH_TOKEN;
+    else process.env.BAIDU_PUSH_TOKEN = prevBaiduToken;
+    if (prevBaiduSite === undefined) delete process.env.BAIDU_PUSH_SITE;
+    else process.env.BAIDU_PUSH_SITE = prevBaiduSite;
+    if (prevIndexKey === undefined) delete process.env.INDEXNOW_KEY;
+    else process.env.INDEXNOW_KEY = prevIndexKey;
+  }
 });
 
 test("xunlei browser sync parses CDP share responses, pasted share text, and batch targets", async () => {

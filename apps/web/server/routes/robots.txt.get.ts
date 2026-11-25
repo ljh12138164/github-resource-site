@@ -1,11 +1,29 @@
 import { defineHandler } from "nitro";
 import { resolvePublicOrigin } from "../public-origin.ts";
 
+const SEARCH_CRAWLERS = [
+  "Googlebot",
+  "Bingbot",
+  "Baiduspider",
+  "OAI-SearchBot",
+  "PerplexityBot",
+  "Claude-SearchBot",
+  "Applebot",
+] as const;
+
 export default defineHandler((event) => {
   const origin = resolvePublicOrigin(event.req, event.url);
+  const crawlerBlocks = SEARCH_CRAWLERS.flatMap((ua) => [
+    `User-agent: ${ua}`,
+    "Allow: /",
+    "Disallow: /api/",
+    "",
+  ]);
   const body = [
+    ...crawlerBlocks,
     "User-agent: *",
     "Allow: /",
+    "Disallow: /api/",
     "Disallow: /api/mcp",
     "",
     `Sitemap: ${origin}/sitemap.xml`,

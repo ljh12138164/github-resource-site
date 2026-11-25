@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
-import { Filter, Loader2, Search, X } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { ChevronLeft, ChevronRight, Filter, Loader2, Search, X } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { PRESET_TAGS, type CatalogStats, type SoftwareListItem } from "@openpick/shared/software";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -11,7 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { api } from "../lib/api.ts";
 import { responseError } from "../lib/errors.ts";
 import { applyCatalogSeo } from "../lib/seo.ts";
-import { type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
+import { type CatalogMirror, type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
+
+const CATALOG_PAGE_SIZE = 48;
 
 const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
   { value: "default", label: "综合推荐" },
@@ -22,15 +24,43 @@ const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
 
 const PLATFORM_OPTIONS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
+function buildCatalogPageHref(params: {
+  q: string;
+  category: string;
+  tag: string;
+  platform: string;
+  mirror: CatalogMirror;
+  sort: CatalogSort;
+  page: number;
+}): string {
+  const next = new URLSearchParams();
+  if (params.q.trim()) next.set("q", params.q.trim());
+  if (params.category) next.set("category", params.category);
+  if (params.tag) next.set("tag", params.tag);
+  if (params.platform) next.set("platform", params.platform);
+  if (params.mirror) next.set("mirror", params.mirror);
+  if (params.sort !== "default") next.set("sort", params.sort);
+  if (params.page > 1) next.set("page", String(params.page));
+  const qs = next.toString();
+  return qs ? `/catalog?${qs}` : "/catalog";
+}
+
 export default function Catalog() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeQuery = searchParams.get("q") ?? "";
   const category = searchParams.get("category") ?? "";
   const activeTag = searchParams.get("tag") ?? "";
   const platform = searchParams.get("platform") ?? "";
+  const rawMirror = searchParams.get("mirror");
+  const mirror: CatalogMirror =
+    rawMirror === "any" || rawMirror === "pan123" || rawMirror === "baidu" || rawMirror === "xunlei"
+      ? rawMirror
+      : "";
   const rawSort = searchParams.get("sort");
   const sort: CatalogSort =
     rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
+  const parsedPage = Number.parseInt(searchParams.get("page") ?? "1", 10);
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
   const initialData = useInitialData();
   const matchedInitial =
@@ -39,8 +69,9 @@ export default function Catalog() {
     initialData.query.category === category &&
     initialData.query.tag === activeTag &&
     initialData.query.platform === platform &&
-    initialData.query.mirror === "" &&
-    initialData.query.sort === sort
+    initialData.query.mirror === mirror &&
+    initialData.query.sort === sort &&
+    initialData.query.page === page
       ? initialData
       : null;
 
@@ -57,6 +88,8 @@ export default function Catalog() {
     : null;
 
   const [items, setItems] = useState<SoftwareListItem[]>(() => matchedInitial?.items ?? []);
+  const [matchedTotal, setMatchedTotal] = useState<number>(() => matchedInitial?.total ?? 0);
+  const [totalPages, setTotalPages] = useState<number>(() => matchedInitial?.totalPages ?? 1);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number> | null>(
     () => initialCategoryState?.counts ?? null,
   );
@@ -89,23 +122,29 @@ export default function Catalog() {
       category?: string;
       tag?: string;
       platform?: string;
+      mirror?: CatalogMirror;
       sort?: CatalogSort;
+      page?: number;
     }) => {
       const next = new URLSearchParams();
       const qVal = (patch.q !== undefined ? patch.q : activeQuery).trim();
       const catVal = patch.category !== undefined ? patch.category : category;
       const tagVal = patch.tag !== undefined ? patch.tag : activeTag;
       const platVal = patch.platform !== undefined ? patch.platform : platform;
+      const mirrorVal = patch.mirror !== undefined ? patch.mirror : mirror;
       const sortVal = patch.sort !== undefined ? patch.sort : sort;
+      const pageVal = patch.page !== undefined ? patch.page : 1;
 
       if (qVal) next.set("q", qVal);
       if (catVal) next.set("category", catVal);
       if (tagVal) next.set("tag", tagVal);
       if (platVal) next.set("platform", platVal);
+      if (mirrorVal) next.set("mirror", mirrorVal);
       if (sortVal !== "default") next.set("sort", sortVal);
+      if (pageVal > 1) next.set("page", String(pageVal));
       setSearchParams(next, { replace: true });
     },
-    [activeQuery, category, activeTag, platform, sort, setSearchParams],
+    [activeQuery, category, activeTag, platform, mirror, sort, setSearchParams],
   );
 
   useEffect(() => {
@@ -167,7 +206,9 @@ export default function Catalog() {
       cat: string,
       tag: string,
       plat: string,
+      mir: CatalogMirror,
       srt: CatalogSort,
+      pg: number,
       signal?: AbortSignal,
     ) => {
       setLoading(true);
@@ -180,7 +221,10 @@ export default function Catalog() {
               ...(cat ? { category: cat } : {}),
               ...(tag ? { tag } : {}),
               ...(plat ? { platform: plat } : {}),
+              ...(mir ? { mirror: mir } : {}),
               ...(srt !== "default" ? { sort: srt } : {}),
+              page: String(pg),
+              limit: String(CATALOG_PAGE_SIZE),
             },
           },
           { init: { signal } },
@@ -189,7 +233,10 @@ export default function Catalog() {
           throw new Error(await responseError(response));
         }
         const data = await response.json();
-        setItems(Array.isArray(data.items) ? data.items : []);
+        const nextItems = Array.isArray(data.items) ? data.items : [];
+        setItems(nextItems);
+        setMatchedTotal(typeof data.total === "number" ? data.total : nextItems.length);
+        setTotalPages(typeof data.totalPages === "number" ? Math.max(1, data.totalPages) : 1);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
         setError(err instanceof Error ? err.message : "目录加载失败");
@@ -206,13 +253,13 @@ export default function Catalog() {
       return;
     }
     const controller = new AbortController();
-    void loadCatalog(activeQuery, category, activeTag, platform, sort, controller.signal);
+    void loadCatalog(activeQuery, category, activeTag, platform, mirror, sort, page, controller.signal);
     return () => controller.abort();
-  }, [activeQuery, category, activeTag, platform, sort, loadCatalog]);
+  }, [activeQuery, category, activeTag, platform, mirror, sort, page, loadCatalog]);
 
   useEffect(() => {
-    applyCatalogSeo(items, activeTag, category, { query: activeQuery, platform });
-  }, [items, activeTag, category, activeQuery, platform]);
+    applyCatalogSeo(items, activeTag, category, { query: activeQuery, platform, page, totalPages });
+  }, [items, activeTag, category, activeQuery, platform, page, totalPages]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -298,7 +345,8 @@ export default function Catalog() {
     return withCount.length > 0 ? withCount : tagEntries;
   }, [tagEntries]);
 
-  const effectiveTotal = stats?.totalCount ?? (categoryCounts ? totalCount : items.length);
+  const effectiveTotal = stats?.totalCount ?? (categoryCounts ? totalCount : matchedTotal);
+  const displayMatchedCount = matchedTotal || items.length;
   const activeFacetCount = (category ? 1 : 0) + (activeTag ? 1 : 0) + (platform ? 1 : 0);
   const fromSearch = searchParams.toString() ? `?${searchParams.toString()}` : "";
 
@@ -323,18 +371,30 @@ export default function Catalog() {
     (platform ? `${platform} 开源软件` : "") ||
     (sort === "stars" ? "高星开源排行" : sort === "updated" ? "最近活跃更新" : "全部开源软件");
 
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 1) return [];
+    const list: number[] = [];
+    for (let i = 1; i <= totalPages; i++) {
+      if (i === 1 || i === totalPages || Math.abs(i - page) <= 2) {
+        list.push(i);
+      }
+    }
+    return list;
+  }, [page, totalPages]);
+
   return (
     <div className="bg-paper">
       <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 lg:py-10">
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="m-0 text-2xl sm:text-3xl font-bold tracking-tight text-ink">{pageTitle}</h1>
           <span className="font-mono tabular-nums text-xs text-ink-muted">
-            共 {items.length}
-            {effectiveTotal > items.length ? ` / ${effectiveTotal}` : ""} 款开源软件
+            共 {displayMatchedCount}
+            {effectiveTotal > displayMatchedCount ? ` / ${effectiveTotal}` : ""} 款开源软件
+            {totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ""}
           </span>
         </div>
 
-        {/* Search + embedded Filter button + Sort */}
+        {/* Search + embedded Filter button + Mirror toggle + Sort */}
         <form
           className="flex flex-wrap sm:flex-nowrap items-center gap-2.5"
           onSubmit={handleSubmit}
@@ -564,7 +624,7 @@ export default function Catalog() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void loadCatalog(activeQuery, category, activeTag, platform, sort)}
+                onClick={() => void loadCatalog(activeQuery, category, activeTag, platform, mirror, sort, page)}
               >
                 重试
               </Button>
@@ -609,18 +669,85 @@ export default function Catalog() {
               )}
             </Card>
           ) : (
-            <div
-              ref={gridRef}
-              className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 transition-opacity duration-150 ${
-                loading ? "opacity-60" : "opacity-100"
-              }`}
-            >
-              {items.map((item) => (
-                <div key={item.slug} className="catalog-card-item">
-                  <SoftwareCard item={item} fromSearch={fromSearch} />
-                </div>
-              ))}
-            </div>
+            <>
+              <div
+                ref={gridRef}
+                className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 transition-opacity duration-150 ${
+                  loading ? "opacity-60" : "opacity-100"
+                }`}
+              >
+                {items.map((item) => (
+                  <div key={item.slug} className="catalog-card-item">
+                    <SoftwareCard item={item} fromSearch={fromSearch} />
+                  </div>
+                ))}
+              </div>
+
+              {/* Crawlable Pagination Bar (eliminates >100 orphan pages) */}
+              {totalPages > 1 && (
+                <nav
+                  className="mt-10 pt-6 border-t border-ink-faint flex flex-wrap items-center justify-center gap-2"
+                  aria-label="目录分页导航"
+                >
+                  {page > 1 ? (
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        to={buildCatalogPageHref({ q: activeQuery, category, tag: activeTag, platform, mirror, sort, page: page - 1 })}
+                        rel="prev"
+                      >
+                        <ChevronLeft size={14} />
+                        <span>上一页</span>
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" disabled>
+                      <ChevronLeft size={14} />
+                      <span>上一页</span>
+                    </Button>
+                  )}
+
+                  {pageNumbers.map((num, idx) => {
+                    const prevNum = pageNumbers[idx - 1];
+                    const showEllipsis = prevNum !== undefined && num - prevNum > 1;
+                    return (
+                      <span key={num} className="inline-flex items-center gap-2">
+                        {showEllipsis && <span className="px-1 text-xs text-ink-muted">…</span>}
+                        <Button
+                          asChild
+                          variant={num === page ? "default" : "outline"}
+                          size="sm"
+                          className="min-w-9 font-mono"
+                        >
+                          <Link
+                            to={buildCatalogPageHref({ q: activeQuery, category, tag: activeTag, platform, mirror, sort, page: num })}
+                            aria-current={num === page ? "page" : undefined}
+                          >
+                            {num}
+                          </Link>
+                        </Button>
+                      </span>
+                    );
+                  })}
+
+                  {page < totalPages ? (
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        to={buildCatalogPageHref({ q: activeQuery, category, tag: activeTag, platform, mirror, sort, page: page + 1 })}
+                        rel="next"
+                      >
+                        <span>下一页</span>
+                        <ChevronRight size={14} />
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" disabled>
+                      <span>下一页</span>
+                      <ChevronRight size={14} />
+                    </Button>
+                  )}
+                </nav>
+              )}
+            </>
           )}
         </div>
       </div>

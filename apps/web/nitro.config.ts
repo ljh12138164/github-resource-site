@@ -40,7 +40,7 @@ export default defineConfig({
       cache: false,
       headers: {
         ...SECURITY_HEADERS,
-        "cache-control": "no-store",
+        "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
       },
     },
     "/api/**": {

@@ -8,13 +8,10 @@ React + Vite + Nitro + Hono，使用 Hono RPC 共享类型、Zod 校验请求。
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm setup
-pnpm db:up
-pnpm db:init
-docker compose --profile app up -d --build --wait
+pnpm dev
 ```
 
-打开 `http://127.0.0.1:3100`。开发时可运行 `pnpm dev`，默认地址为 `http://localhost:3000`，与 Docker 预览共用本项目的 PostgreSQL。`pnpm setup` 生成本地数据库凭据和管理令牌，保留已有 `.env`。`pnpm db:init` 初始化表结构并加入三条示例记录，保留已有条目。
+`pnpm dev` 会一次性自动完成：生成 `.env`（若不存在，保留已有配置）→ `docker compose up -d --wait postgres` 拉起本地 PostgreSQL（`127.0.0.1:55432`）→ 执行 `pnpm db:init` 迁移并补齐示例数据 → 启动 Vite SSR 开发服务器，直接打开 `http://localhost:3000/` 即可访问。如需仅启动 Web（数据库已运行），可运行 `pnpm dev:web`；如需 Docker 完整镜像预览，可运行 `docker compose --profile app up -d --build --wait`（端口 `3100`）。
 
 首页可按名称、用途和分类实时筛选，点击条目即可查看使用说明、官方发布页与可选网盘备用入口。后台管理入口不在前台导航公开展示；仅支持通过本机回环地址（如 `http://localhost:5173/admin` 或本机/SSH 隧道转发至 `127.0.0.1:3100/admin`）访问并输入 `.env` 中的 `ADMIN_TOKEN` 进行录入、编辑、发布与下架（经代理转发或公网域名访问时 `/admin`、`/api/admin/*` 与 `/api/mcp` 均返回 404）。口令仅留在当前页面内存中，未填入网盘地址的条目不显示网盘按钮。
 

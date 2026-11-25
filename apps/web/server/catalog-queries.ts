@@ -10,6 +10,8 @@ import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "@openpick/server-core/db";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
 
+export const CATALOG_PAGE_SIZE = 48;
+
 export function escapeLike(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
@@ -88,9 +90,19 @@ export interface PublishedSoftwareFilters {
   platform?: string;
   mirror?: string;
   sort?: "default" | "stars" | "updated" | "clicks";
+  page?: number;
+  limit?: number;
 }
 
-const hasMirror = sql<boolean>`(${software.pan123Url} <> '' OR ${software.baiduUrl} <> '' OR ${software.xunleiUrl} <> '')`;
+export interface PublishedSoftwarePage {
+  items: SoftwareListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+const hasMirror = sql<boolean>`(${software.xunleiUrl} <> '' OR ${software.baiduUrl} <> '' OR ${software.pan123Url} <> '')`;
 
 const softwareListFields = {
   slug: software.slug,
@@ -106,13 +118,14 @@ const softwareListFields = {
   pushedAt: software.pushedAt,
   previewImageUrl: software.previewImageUrl,
   clickCount: software.clickCount,
-  hasPan123: sql<boolean>`(${software.pan123Url} <> '')`,
+  hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
   hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
+  hasPan123: sql<boolean>`(${software.pan123Url} <> '')`,
   hasMirror,
 };
 
-export async function queryPublishedSoftware(filters: PublishedSoftwareFilters = {}): Promise<SoftwareListItem[]> {
-  const { q = "", category = "", tag = "", platform = "", mirror = "", sort = "default" } = filters;
+function buildCatalogConditions(filters: PublishedSoftwareFilters) {
+  const { q = "", category = "", tag = "", platform = "", mirror = "" } = filters;
   const conditions = [eq(software.published, true)];
   if (q) {
     const pattern = `%${escapeLike(q)}%`;
@@ -133,22 +146,55 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
   if (mirror === "pan123") conditions.push(sql`${software.pan123Url} <> ''`);
   if (mirror === "xunlei") conditions.push(sql`${software.xunleiUrl} <> ''`);
   if (mirror === "any") conditions.push(hasMirror);
+  return conditions;
+}
 
-  const orderBy =
-    sort === "stars"
-      ? [desc(software.stars), desc(software.clickCount), asc(software.id)]
-      : sort === "clicks"
-        ? [desc(software.clickCount), desc(software.stars), asc(software.id)]
-        : sort === "updated"
-          ? [desc(sql`coalesce(${software.pushedAt}, ${software.updatedAt})`), asc(software.id)]
-          : [desc(software.stars), desc(software.clickCount), asc(software.id)];
+function buildCatalogOrder(sort: PublishedSoftwareFilters["sort"] = "default") {
+  return sort === "stars"
+    ? [desc(software.stars), desc(software.clickCount), asc(software.id)]
+    : sort === "clicks"
+      ? [desc(software.clickCount), desc(software.stars), asc(software.id)]
+      : sort === "updated"
+        ? [desc(sql`coalesce(${software.pushedAt}, ${software.updatedAt})`), asc(software.id)]
+        : // 综合推荐默认优先展示带国内网盘镜像的高星软件，提升访客首次访问转化
+          [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)];
+}
 
-  return db()
+export async function queryPublishedSoftwarePage(
+  filters: PublishedSoftwareFilters = {},
+): Promise<PublishedSoftwarePage> {
+  const conditions = buildCatalogConditions(filters);
+  const orderBy = buildCatalogOrder(filters.sort);
+  const pageSize = Math.min(500, Math.max(1, filters.limit ?? CATALOG_PAGE_SIZE));
+  const requestedPage = Math.max(1, filters.page ?? 1);
+
+  const [countRow] = await db()
+    .select({ total: sql<number>`count(*)::int` })
+    .from(software)
+    .where(and(...conditions));
+  const total = countRow?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const offset = (page - 1) * pageSize;
+
+  const items = await db()
     .select(softwareListFields)
     .from(software)
     .where(and(...conditions))
     .orderBy(...orderBy)
-    .limit(100);
+    .limit(pageSize)
+    .offset(offset);
+
+  return { items, total, page, pageSize, totalPages };
+}
+
+export async function queryPublishedSoftware(filters: PublishedSoftwareFilters = {}): Promise<SoftwareListItem[]> {
+  const { items } = await queryPublishedSoftwarePage({
+    ...filters,
+    limit: filters.limit ?? 500,
+    page: filters.page ?? 1,
+  });
+  return items;
 }
 
 export async function querySoftwareDetail(slug: string): Promise<{
@@ -175,14 +221,22 @@ export async function querySoftwareDetail(slug: string): Promise<{
   };
 }
 
-export async function queryRelatedSoftware(item: Software, limit = 3): Promise<SoftwareListItem[]> {
+export async function queryRelatedSoftware(item: Software, limit = 6): Promise<SoftwareListItem[]> {
   const rows = await db()
     .select(softwareListFields)
     .from(software)
     .where(and(eq(software.published, true), ne(software.slug, item.slug)))
-    .orderBy(desc(software.stars), asc(software.id))
-    .limit(100);
-  const sameCat = rows.filter((entry) => entry.category === item.category);
-  const others = rows.filter((entry) => entry.category !== item.category);
-  return [...sameCat, ...others].slice(0, limit);
+    .orderBy(desc(hasMirror), desc(software.stars), asc(software.id))
+    .limit(200);
+  const tagSet = new Set(item.tags ?? []);
+  return rows
+    .map((entry) => {
+      const sharedTags = (entry.tags ?? []).filter((t) => tagSet.has(t)).length;
+      const sameCategory = entry.category === item.category ? 2 : 0;
+      const mirrorBoost = entry.hasMirror ? 1 : 0;
+      return { entry, score: sharedTags * 3 + sameCategory + mirrorBoost };
+    })
+    .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
+    .slice(0, limit)
+    .map((r) => r.entry);
 }

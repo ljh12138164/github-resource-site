@@ -14,10 +14,14 @@ export type InitialPageData =
   | {
       route: "catalog";
       items: SoftwareListItem[];
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
       categories: Array<{ name: string; count: number }>;
       tags: Array<{ name: string; count: number }>;
       stats: CatalogStats;
-      query: { q: string; category: string; tag: string; platform: string; mirror: CatalogMirror; sort: CatalogSort };
+      query: { q: string; category: string; tag: string; platform: string; mirror: CatalogMirror; sort: CatalogSort; page: number };
     }
   | {
       route: "detail";

@@ -32,8 +32,8 @@ const VALUE_PILLARS = [
   {
     code: "03",
     icon: FileCheck2,
-    title: "官方 Release 直链与 SHA-256",
-    desc: "所有安装包源自 GitHub 官方发布页并附带 SHA-256 校验值，无二次捆绑封装，下载前可核验。",
+    title: "国内网盘高速下载",
+    desc: "优先提供迅雷、百度、123云盘国内免代理高速下载，安装包均源自 GitHub 官方发布页，纯净无捆绑。",
   },
 ] as const;
 
@@ -75,7 +75,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
     }
     const controller = new AbortController();
     api.api.software
-      .$get({ query: { sort: "stars" } }, { init: { signal: controller.signal } })
+      .$get({ query: { sort: "default", limit: "30" } }, { init: { signal: controller.signal } })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.items)) setItems(data.items);
@@ -107,9 +107,14 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
 
   const showcaseItems = useMemo(() => {
     if (!items.length) return [];
-    const withSnap = items.filter((item) => Boolean(item.previewImageUrl) && !failedSnapshots[item.slug]);
-    const rest = items.filter((item) => !withSnap.includes(item));
-    return [...withSnap, ...rest].slice(0, 5);
+    const withMirrorAndSnap = items.filter(
+      (item) => item.hasMirror && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug],
+    );
+    const withSnap = items.filter(
+      (item) => !item.hasMirror && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug],
+    );
+    const rest = items.filter((item) => !withMirrorAndSnap.includes(item) && !withSnap.includes(item));
+    return [...withMirrorAndSnap, ...withSnap, ...rest].slice(0, 5);
   }, [items, failedSnapshots]);
 
   const activeShowcase = showcaseItems[showcaseIndex % Math.max(1, showcaseItems.length)] ?? null;
@@ -235,7 +240,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
             </h1>
 
             <p className="hero-reveal m-0 max-w-[46ch] text-[15.5px] leading-[1.72] text-ink-muted">
-              精选持续维护的 GitHub 开源应用，自动识别你的操作系统与芯片架构，提供中文 AI 概要、原版 README、SHA-256 校验与官方 Release 直链下载。
+              精选持续维护的 GitHub 开源应用，自动识别你的操作系统与芯片架构，提供中文功能导读、原版 README 与国内网盘高速下载。
             </p>
 
             <div className="hero-reveal flex flex-wrap items-center gap-3 pt-1">

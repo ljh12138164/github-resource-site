@@ -8,8 +8,9 @@
   },
   "scripts": {
     "setup": "node scripts/setup.mjs",
-    "dev": "turbo run dev --filter=@openpick/web",
-    "dev:all": "turbo run dev",
+    "dev": "pnpm setup && pnpm db:up && pnpm db:init && turbo run dev --filter=@openpick/web",
+    "dev:web": "turbo run dev --filter=@openpick/web",
+    "dev:all": "pnpm setup && pnpm db:up && pnpm db:init && turbo run dev",
     "dev:worker": "pnpm --filter @openpick/worker-desktop start",
     "desktop:dev": "pnpm --filter @openpick/worker-desktop start",
     "desktop:package": "pnpm --filter @openpick/worker-desktop package",

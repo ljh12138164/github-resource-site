@@ -126,6 +126,7 @@ export type SoftwareListItem = Pick<
   hasMirror: boolean;
   hasPan123: boolean;
   hasBaidu: boolean;
+  hasXunlei: boolean;
 };
 
 export interface CatalogStats {
@@ -142,6 +143,8 @@ export const catalogQuery = z.object({
   platform: z.string().trim().max(40).optional(),
   mirror: z.enum(["baidu", "pan123", "xunlei", "any", ""]).optional(),
   sort: z.enum(["default", "stars", "updated", "clicks"]).optional(),
+  page: z.coerce.number().int().min(1).max(1000).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 
 export const slugParam = z.object({ slug: slugSchema });
