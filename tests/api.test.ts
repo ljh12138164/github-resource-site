@@ -1180,9 +1180,14 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
   const { buildWideDiscoveryBuckets } = await import("@openpick/server-core/github");
 
   const wideBuckets = buildWideDiscoveryBuckets(new Date("2026-11-24T00:00:00Z"));
+  assert.equal(
+    wideBuckets.filter((b) => !b.query.includes("topic:")).length,
+    4,
+  );
   assert.ok(wideBuckets.some((b) => b.id === "wide_popular" && !b.query.includes("topic:")));
+  assert.ok(wideBuckets.some((b) => b.id === "wide_mid" && !b.query.includes("topic:")));
+  assert.ok(wideBuckets.some((b) => b.id === "wide_rising" && !b.query.includes("topic:")));
   assert.ok(wideBuckets.some((b) => b.id === "desktop_app"));
-  assert.ok(wideBuckets.some((b) => b.id === "tauri"));
   assert.ok(wideBuckets.every((b) => b.id !== "confusing_controls" && b.id !== "self_hosted" && b.id !== "browser_ext"));
 
   assert.equal(checkMirrorableReleasePackages([], "").ok, false);

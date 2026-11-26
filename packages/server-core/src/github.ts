@@ -884,50 +884,45 @@ function buildGithubApiHeaders(extra?: Record<string, string>): Record<string, s
   return headers;
 }
 
-/** 生成用于常驻 AI 发现的客户端软件搜索桶（优先桌面/成品安装包生态，兼顾高星与近期活跃项目，不含对照垃圾桶） */
+/** 生成用于常驻 AI 宽搜的搜索桶（不限 Topic 全站宽搜为主力，覆盖全星标区间与近期活跃项目，辅以桌面客户端生态补充） */
 export function buildWideDiscoveryBuckets(now = new Date()): SearchBucketDef[] {
   const oneYearAgo = new Date(now.getTime() - 365 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   return [
-    {
-      id: "desktop_app",
-      label: "桌面应用成品软件（desktop-app）",
-      query: `topic:desktop-app stars:>=80 pushed:>=${oneYearAgo} archived:false fork:false`,
-    },
-    {
-      id: "tauri",
-      label: "Tauri 跨平台桌面软件",
-      query: `topic:tauri stars:>=80 pushed:>=${oneYearAgo} archived:false fork:false`,
-    },
-    {
-      id: "electron",
-      label: "Electron 跨平台桌面软件",
-      query: `topic:electron stars:>=150 pushed:>=${oneYearAgo} archived:false fork:false`,
-    },
-    {
-      id: "windows",
-      label: "Windows 成品客户端软件",
-      query: `topic:windows stars:>=150 pushed:>=${oneYearAgo} archived:false fork:false`,
-    },
-    {
-      id: "macos",
-      label: "macOS 成品客户端软件",
-      query: `topic:macos stars:>=150 pushed:>=${oneYearAgo} archived:false fork:false`,
-    },
-    {
-      id: "gui",
-      label: "GUI 图形界面工具软件",
-      query: `topic:gui stars:>=150 pushed:>=${oneYearAgo} archived:false fork:false`,
-    },
     {
       id: "wide_popular",
       label: "不限 Topic 宽搜（高 Star >=2500）",
       query: `stars:>=2500 pushed:>=${oneYearAgo} archived:false fork:false`,
     },
     {
+      id: "wide_mid",
+      label: "不限 Topic 宽搜（中高 Star 300~2499）",
+      query: `stars:300..2499 pushed:>=${oneYearAgo} archived:false fork:false`,
+    },
+    {
       id: "wide_recent",
-      label: "不限 Topic 宽搜（近 30 天活跃 Star >=150）",
-      query: `stars:>=150 pushed:>=${thirtyDaysAgo} archived:false fork:false`,
+      label: "不限 Topic 宽搜（近 30 天活跃 Star >=100）",
+      query: `stars:>=100 pushed:>=${thirtyDaysAgo} archived:false fork:false`,
+    },
+    {
+      id: "wide_rising",
+      label: "不限 Topic 宽搜（小众潜力 Star 80~299）",
+      query: `stars:80..299 pushed:>=${oneYearAgo} archived:false fork:false`,
+    },
+    {
+      id: "desktop_app",
+      label: "桌面应用成品软件补充",
+      query: `topic:desktop-app stars:>=80 pushed:>=${oneYearAgo} archived:false fork:false`,
+    },
+    {
+      id: "tauri",
+      label: "Tauri 跨平台桌面软件补充",
+      query: `topic:tauri stars:>=80 pushed:>=${oneYearAgo} archived:false fork:false`,
+    },
+    {
+      id: "electron",
+      label: "Electron 跨平台桌面软件补充",
+      query: `topic:electron stars:>=150 pushed:>=${oneYearAgo} archived:false fork:false`,
     },
   ];
 }
