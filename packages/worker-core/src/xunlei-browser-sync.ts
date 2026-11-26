@@ -9,6 +9,11 @@ import { slugSchema, xunleiShareUrlSchema, type Software, type SoftwarePackage }
 import { SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { downloadAndHashPackage } from "./baidu.ts";
 import {
+  acquireCachedPackage,
+  materializeCachedFileToPath,
+  type CachedPackageLease,
+} from "./package-cache.ts";
+import {
   bringXunleiChromeToFrontOnMac,
   recoverXunleiLoginOnSameBrowser,
 } from "./xunlei-auto-login.ts";
@@ -1453,16 +1458,17 @@ export async function runXunleiBrowserSweep(
   if (opts.all && token) {
     try {
       const workerListRes = await fetch(
-        new URL("/api/worker/software?published=published&mirror=missing_xunlei&limit=200", site),
+        new URL("/api/worker/software?published=true&mirror=missing_xunlei&hasMirrorPackages=true&limit=200", site),
         {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(30_000),
         },
       );
       if (workerListRes.ok) {
-        const data = (await workerListRes.json()) as { items?: Array<{ slug?: string }> };
+        const data = (await workerListRes.json()) as { items?: Array<{ slug?: string; packageCount?: number }> };
         if (Array.isArray(data.items)) {
           slugs = data.items
+            .filter((entry) => entry.packageCount === undefined || entry.packageCount > 0)
             .map((entry) => entry.slug?.trim() ?? "")
             .filter(Boolean)
             .map((raw) => slugSchema.parse(raw));
@@ -1662,9 +1668,10 @@ export async function runXunleiBrowserSweep(
       const packageHashes: Array<{ version: string; fileName: string; sha256: string }> = [];
       const localFilePathsByName = new Map<string, string>();
       const fileSizesByName = new Map<string, number>();
+      const cacheLeases: CachedPackageLease[] = [];
 
       try {
-        log("info", `(${index + 1}/${slugs.length}) 下载并校验 ${slug} ${item.version} (${selected.length} 个包)...`);
+        log("info", `(${index + 1}/${slugs.length}) 获取并校验 ${slug} ${item.version} (${selected.length} 个包)...`);
         try {
           for (let pkgIdx = 0; pkgIdx < selected.length; pkgIdx++) {
             const pkg = selected[pkgIdx]!;
@@ -1672,14 +1679,22 @@ export async function runXunleiBrowserSweep(
             hooks?.onItemStatus?.(
               slug,
               "running",
-              `下载校验 (${pkgIdx + 1}/${selected.length}) ${pkg.fileName}`,
+              `获取校验 (${pkgIdx + 1}/${selected.length}) ${pkg.fileName}`,
             );
+            const lease = await acquireCachedPackage(pkg.officialUrl, pkg.sha256, {
+              fileName: pkg.fileName,
+              downloader: downloadAndHashPackage,
+            });
+            cacheLeases.push(lease);
             const localPath = path.join(versionDir, pkg.fileName);
-            const { sha256, size } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localPath);
-            packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
+            materializeCachedFileToPath(lease.filePath, localPath);
+            packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256: lease.sha256 });
             localFilePathsByName.set(pkg.fileName, localPath);
-            fileSizesByName.set(pkg.fileName, size);
-            log("info", `  ✓ ${pkg.fileName} (${(size / (1024 * 1024)).toFixed(1)} MB)`);
+            fileSizesByName.set(pkg.fileName, lease.size);
+            log(
+              "info",
+              `  ✓ ${pkg.fileName} (${(lease.size / (1024 * 1024)).toFixed(1)} MB${lease.fromCache ? ", 命中本地缓存" : ""})`,
+            );
           }
         } catch (error) {
           if (!opts.daemon) throw error;
@@ -1838,6 +1853,9 @@ export async function runXunleiBrowserSweep(
           await sleepAbortable(BETWEEN_ITEMS_DELAY_MS, isStopping);
         }
       } finally {
+        for (const lease of cacheLeases) {
+          lease.release();
+        }
         if (!opts.keepFiles) {
           await rm(stageRoot, { recursive: true, force: true });
         } else {

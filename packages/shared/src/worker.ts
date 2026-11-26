@@ -154,6 +154,7 @@ export const workerSoftwareListQuery = z.object({
     .enum(["all", "missing_baidu", "missing_pan123", "missing_xunlei", "has_any"])
     .optional()
     .default("all"),
+  hasMirrorPackages: z.enum(["all", "true", "false"]).optional().default("all"),
   limit: z.coerce.number().int().min(1).max(500).optional().default(200),
 });
 
@@ -161,6 +162,7 @@ export interface WorkerSoftwareListQuery {
   q?: string;
   published?: "all" | "true" | "false";
   mirror?: "all" | "missing_baidu" | "missing_pan123" | "missing_xunlei" | "has_any";
+  hasMirrorPackages?: "all" | "true" | "false";
   limit?: number;
 }
 

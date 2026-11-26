@@ -11,6 +11,7 @@
     "./discover": "./src/discover.ts",
     "./index": "./src/index.ts",
     "./logger": "./src/logger.ts",
+    "./package-cache": "./src/package-cache.ts",
     "./pan123": "./src/pan123.ts",
     "./review": "./src/review.ts",
     "./runner": "./src/runner.ts",

@@ -1,15 +1,17 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { downloadAndHashPackage, ShareLinkError, type BaiduSyncPackage } from "./baidu.ts";
 import { workerLogger } from "./logger.ts";
+import { acquireCachedPackage } from "./package-cache.ts";
 
 const OPEN_API_BASE = "https://open-api.123pan.com";
 const WEB_LOGIN_BASE = "https://login.123pan.com";
 const WEB_API_BASE = "https://yun.123pan.cn/b";
 const DEFAULT_SHARE_DOMAIN = "https://www.123pan.cn/s/";
+const PAN123_UPLOAD_CONCURRENCY = 4;
+const PAN123_PRESIGN_BATCH_SIZE = 10;
+const PAN123_SLICE_RETRIES = 3;
 
 const WEB_COMMON_HEADERS = {
   "app-version": "3",
@@ -245,27 +247,76 @@ async function uploadLocalFileWeb(
     await putS3Chunk(putUrl, new Uint8Array(bytes), fileName);
   } else {
     const totalSlices = Math.max(1, Math.ceil(size / sliceSize));
-    const fd = fs.openSync(localPath, "r");
-    try {
-      for (let sliceNo = 1; sliceNo <= totalSlices; sliceNo++) {
-        if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
-        const offset = (sliceNo - 1) * sliceSize;
-        const chunkLen = Math.min(sliceSize, size - offset);
-        const buf = Buffer.allocUnsafe(chunkLen);
-        const bytesRead = fs.readSync(fd, buf, 0, chunkLen, offset);
-        const sliceBuf = bytesRead === chunkLen ? buf : buf.subarray(0, bytesRead);
-
-        onSliceProgress?.(sliceNo, totalSlices);
-        const prep = await pan123WebRequest<{ presignedUrls?: Record<string, string> }>(
-          "file/s3_repare_upload_parts_batch",
-          { ...s3Meta, partNumberStart: sliceNo, partNumberEnd: sliceNo + 1 },
-        );
-        const putUrl = prep.presignedUrls?.[String(sliceNo)];
-        if (!putUrl) throw new Error(`123云盘未返回分片 ${sliceNo} 上传地址: ${fileName}`);
-        await putS3Chunk(putUrl, new Uint8Array(sliceBuf), `${fileName}#${sliceNo}/${totalSlices}`);
+    const presignedUrlMap = new Map<number, string>();
+    for (let batchStart = 1; batchStart <= totalSlices; batchStart += PAN123_PRESIGN_BATCH_SIZE) {
+      if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
+      const batchEnd = Math.min(totalSlices, batchStart + PAN123_PRESIGN_BATCH_SIZE - 1);
+      const prep = await pan123WebRequest<{ presignedUrls?: Record<string, string> }>(
+        "file/s3_repare_upload_parts_batch",
+        { ...s3Meta, partNumberStart: batchStart, partNumberEnd: batchEnd + 1 },
+      );
+      for (const [k, v] of Object.entries(prep.presignedUrls ?? {})) {
+        const num = Number(k);
+        if (Number.isFinite(num) && v) presignedUrlMap.set(num, v);
       }
+    }
+
+    const handle = await fs.promises.open(localPath, "r");
+    let nextSlice = 1;
+    let completedSlices = 0;
+    const workerCount = Math.min(PAN123_UPLOAD_CONCURRENCY, totalSlices);
+
+    const fetchSinglePresignedUrl = async (sliceNo: number): Promise<string> => {
+      const prep = await pan123WebRequest<{ presignedUrls?: Record<string, string> }>(
+        "file/s3_repare_upload_parts_batch",
+        { ...s3Meta, partNumberStart: sliceNo, partNumberEnd: sliceNo + 1 },
+      );
+      const url = prep.presignedUrls?.[String(sliceNo)];
+      if (!url) throw new Error(`123云盘未返回分片 ${sliceNo} 上传地址: ${fileName}`);
+      return url;
+    };
+
+    try {
+      const uploadWorker = async () => {
+        while (true) {
+          if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
+          const sliceNo = nextSlice++;
+          if (sliceNo > totalSlices) return;
+
+          const offset = (sliceNo - 1) * sliceSize;
+          const chunkLen = Math.min(sliceSize, size - offset);
+          const buf = Buffer.allocUnsafe(chunkLen);
+          const { bytesRead } = await handle.read(buf, 0, chunkLen, offset);
+          const sliceBuf = bytesRead === chunkLen ? buf : buf.subarray(0, bytesRead);
+          const chunkView = new Uint8Array(sliceBuf);
+
+          let lastErr: unknown;
+          let putUrl = presignedUrlMap.get(sliceNo) ?? "";
+          for (let attempt = 1; attempt <= PAN123_SLICE_RETRIES; attempt++) {
+            if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
+            try {
+              if (!putUrl || attempt > 1) {
+                putUrl = await fetchSinglePresignedUrl(sliceNo);
+              }
+              await putS3Chunk(putUrl, chunkView, `${fileName}#${sliceNo}/${totalSlices}`);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (attempt < PAN123_SLICE_RETRIES && !isStopping()) {
+                await new Promise((r) => setTimeout(r, 800 * attempt));
+              }
+            }
+          }
+          if (lastErr) throw lastErr;
+          completedSlices++;
+          onSliceProgress?.(completedSlices, totalSlices);
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => uploadWorker()));
     } finally {
-      fs.closeSync(fd);
+      await handle.close().catch(() => {});
     }
   }
 
@@ -481,20 +532,44 @@ async function uploadLocalFileOpen(
   const uploadServer = created.servers?.[0] || OPEN_API_BASE;
   const totalSlices = Math.max(1, Math.ceil(size / sliceSize));
 
-  const fd = fs.openSync(localPath, "r");
+  const handle = await fs.promises.open(localPath, "r");
+  let nextSlice = 1;
+  let completedSlices = 0;
+  const workerCount = Math.min(PAN123_UPLOAD_CONCURRENCY, totalSlices);
   try {
-    for (let sliceNo = 1; sliceNo <= totalSlices; sliceNo++) {
-      if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
-      const offset = (sliceNo - 1) * sliceSize;
-      const chunkLen = Math.min(sliceSize, size - offset);
-      const buf = Buffer.allocUnsafe(chunkLen);
-      const bytesRead = fs.readSync(fd, buf, 0, chunkLen, offset);
-      const sliceBuf = bytesRead === chunkLen ? buf : buf.subarray(0, bytesRead);
-      onSliceProgress?.(sliceNo, totalSlices);
-      await uploadOpenSliceToPan123(uploadServer, created.preuploadID, sliceNo, sliceBuf);
-    }
+    const uploadWorker = async () => {
+      while (true) {
+        if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
+        const sliceNo = nextSlice++;
+        if (sliceNo > totalSlices) return;
+        const offset = (sliceNo - 1) * sliceSize;
+        const chunkLen = Math.min(sliceSize, size - offset);
+        const buf = Buffer.allocUnsafe(chunkLen);
+        const { bytesRead } = await handle.read(buf, 0, chunkLen, offset);
+        const sliceBuf = bytesRead === chunkLen ? buf : buf.subarray(0, bytesRead);
+
+        let lastErr: unknown;
+        for (let attempt = 1; attempt <= PAN123_SLICE_RETRIES; attempt++) {
+          if (isStopping()) throw new Error("收到退出信号，中止 123云盘分片上传");
+          try {
+            await uploadOpenSliceToPan123(uploadServer, created.preuploadID!, sliceNo, sliceBuf);
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (attempt < PAN123_SLICE_RETRIES && !isStopping()) {
+              await new Promise((r) => setTimeout(r, 800 * attempt));
+            }
+          }
+        }
+        if (lastErr) throw lastErr;
+        completedSlices++;
+        onSliceProgress?.(completedSlices, totalSlices);
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => uploadWorker()));
   } finally {
-    fs.closeSync(fd);
+    await handle.close().catch(() => {});
   }
 
   for (let attempt = 0; attempt < 30; attempt++) {
@@ -559,67 +634,70 @@ export async function uploadAndSharePackagesToPan123(
   const slugDirId = await ensureDir(rootDirId, slug);
 
   const versionDirCache = new Map<string, number>();
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `oss-123-${slug}-`));
   const packageHashes: Array<{ version: string; fileName: string; sha256: string }> = [];
 
-  try {
-    for (let i = 0; i < packages.length; i++) {
-      const pkg = packages[i];
-      if (isStopping()) throw new Error("123云盘同步已停止");
-      if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
-        throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
-      }
-      if (!isAllowedPackageDownloadUrl(pkg.officialUrl)) {
-        throw new Error(`拒绝不安全的安装包下载来源: ${pkg.officialUrl}`);
-      }
-
-      let versionDirId = versionDirCache.get(pkg.version);
-      if (versionDirId === undefined) {
-        versionDirId = await ensureDir(slugDirId, pkg.version);
-        versionDirCache.set(pkg.version, versionDirId);
-      }
-
-      const localFile = path.join(tempDir, `${randomUUID()}.pkg`);
-      const stepPrefix = `(${i + 1}/${packages.length})`;
-      onProgress?.(`${stepPrefix} 下载校验 ${pkg.fileName}${pkg.sizeLabel ? ` (${pkg.sizeLabel})` : ""}`);
-      workerLogger.info("pan123", `downloading ${pkg.fileName} for ${slug}`, {
-        size: pkg.sizeLabel || "unknown",
-        mode: useWebMode ? "web" : "openapi",
-      });
-
-      const { sha256, md5, size } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localFile);
-      packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
-
-      workerLogger.info("pan123", `uploading ${pkg.fileName} to /${rootDirName}/${slug}/${pkg.version}/${pkg.fileName}`, {
-        bytes: size,
-        mode: useWebMode ? "web" : "openapi",
-      });
-      try {
-        await uploadFile(
-          versionDirId,
-          pkg.fileName,
-          localFile,
-          md5,
-          size,
-          isStopping,
-          (sliceNo, totalSlices) => {
-            onProgress?.(`${stepPrefix} 上传 123云盘 ${pkg.fileName}（分片 ${sliceNo}/${totalSlices}）`);
-          },
-        );
-      } finally {
-        fs.rmSync(localFile, { force: true });
-      }
+  for (let i = 0; i < packages.length; i++) {
+    const pkg = packages[i];
+    if (isStopping()) throw new Error("123云盘同步已停止");
+    if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
+      throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
+    }
+    if (!isAllowedPackageDownloadUrl(pkg.officialUrl)) {
+      throw new Error(`拒绝不安全的安装包下载来源: ${pkg.officialUrl}`);
     }
 
-    if (isStopping()) throw new Error("123云盘同步已停止");
-    const onlyVersion = versionDirCache.size === 1 ? [...versionDirCache.entries()][0] : undefined;
-    const shareDirId = onlyVersion ? onlyVersion[1] : slugDirId;
-    const shareLabel = onlyVersion ? `${slug}-${onlyVersion[0]}` : slug;
-    const sharePath = onlyVersion ? `/${rootDirName}/${slug}/${onlyVersion[0]}` : `/${rootDirName}/${slug}`;
-    onProgress?.(`正在生成 123云盘永久分享链接 ${sharePath}`);
-    const pan123Url = await createShare(shareLabel, shareDirId);
-    return { pan123Url, packageHashes };
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    let versionDirId = versionDirCache.get(pkg.version);
+    if (versionDirId === undefined) {
+      versionDirId = await ensureDir(slugDirId, pkg.version);
+      versionDirCache.set(pkg.version, versionDirId);
+    }
+
+    const stepPrefix = `(${i + 1}/${packages.length})`;
+    onProgress?.(`${stepPrefix} 下载校验 ${pkg.fileName}${pkg.sizeLabel ? ` (${pkg.sizeLabel})` : ""}`);
+    workerLogger.info("pan123", `acquiring ${pkg.fileName} for ${slug}`, {
+      size: pkg.sizeLabel || "unknown",
+      mode: useWebMode ? "web" : "openapi",
+    });
+
+    const lease = await acquireCachedPackage(pkg.officialUrl, pkg.sha256, {
+      fileName: pkg.fileName,
+      downloader: downloadAndHashPackage,
+    });
+    const { filePath: localFile, sha256, md5, size, fromCache } = lease;
+    packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
+
+    onProgress?.(`${stepPrefix} ${fromCache ? "命中缓存，" : ""}上传 123云盘 ${pkg.fileName}`);
+    workerLogger.info("pan123", `uploading ${pkg.fileName} to /${rootDirName}/${slug}/${pkg.version}/${pkg.fileName}`, {
+      bytes: size,
+      mode: useWebMode ? "web" : "openapi",
+      fromCache,
+    });
+    try {
+      const startedAt = Date.now();
+      await uploadFile(
+        versionDirId,
+        pkg.fileName,
+        localFile,
+        md5,
+        size,
+        isStopping,
+        (sliceNo, totalSlices) => {
+          onProgress?.(`${stepPrefix} 上传 123云盘 ${pkg.fileName}（已完成 ${sliceNo}/${totalSlices} 片）`);
+        },
+      );
+      const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1);
+      workerLogger.info("pan123", `uploaded ${pkg.fileName} (${elapsedSec}s, fromCache=${fromCache})`);
+    } finally {
+      lease.release();
+    }
   }
+
+  if (isStopping()) throw new Error("123云盘同步已停止");
+  const onlyVersion = versionDirCache.size === 1 ? [...versionDirCache.entries()][0] : undefined;
+  const shareDirId = onlyVersion ? onlyVersion[1] : slugDirId;
+  const shareLabel = onlyVersion ? `${slug}-${onlyVersion[0]}` : slug;
+  const sharePath = onlyVersion ? `/${rootDirName}/${slug}/${onlyVersion[0]}` : `/${rootDirName}/${slug}`;
+  onProgress?.(`正在生成 123云盘永久分享链接 ${sharePath}`);
+  const pan123Url = await createShare(shareLabel, shareDirId);
+  return { pan123Url, packageHashes };
 }

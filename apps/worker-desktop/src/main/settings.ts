@@ -34,7 +34,7 @@ export function getDefaultDesktopSettings(
     ),
     versionCheckIntervalMs: num(
       env.AI_VERSION_CHECK_INTERVAL_MS,
-      30 * 60_000,
+      6 * 3600_000,
       0,
       7 * 24 * 3600_000,
     ),

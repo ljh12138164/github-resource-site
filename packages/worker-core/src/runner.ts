@@ -6,7 +6,47 @@ import { workerLogger } from "./logger.ts";
 import { runDryRunReview } from "./review.ts";
 import { WorkerStateDb } from "./state-db.ts";
 import { startWorkerStatusServer, workerStatus, type WorkerStatusSnapshot } from "./status.ts";
-import { RetryableWorkerStateError, runWorkerSweep } from "./tasks.ts";
+import {
+  RetryableWorkerStateError,
+  runAiPipelineSweep,
+  runBackgroundMaintenanceOnce,
+  runMirrorPipelineOnce,
+  runWorkerSweep,
+} from "./tasks.ts";
+
+function createWakeableGate(signal: AbortSignal) {
+  let pendingWake = false;
+  let wakeResolver: (() => void) | null = null;
+  return {
+    wake() {
+      if (wakeResolver) {
+        const fn = wakeResolver;
+        wakeResolver = null;
+        fn();
+      } else {
+        pendingWake = true;
+      }
+    },
+    wait(ms: number): Promise<void> {
+      if (signal.aborted) return Promise.resolve();
+      if (pendingWake) {
+        pendingWake = false;
+        return Promise.resolve();
+      }
+      return new Promise((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", finish);
+          wakeResolver = null;
+          resolve();
+        };
+        wakeResolver = finish;
+        const timer = setTimeout(finish, ms);
+        signal.addEventListener("abort", finish, { once: true });
+      });
+    },
+  };
+}
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -129,8 +169,81 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
         );
   }
 
+  const isDaemonConcurrent = !config.once && !config.targetSlug;
+  const mirrorGate = createWakeableGate(loopController.signal);
+  let fatalStopFromBackground: string | undefined;
+  let bgBaiduSynced = 0;
+  let bgPan123Synced = 0;
+  let bgPackagesSynced = 0;
+
+  let mirrorLoopPromise: Promise<void> | null = null;
+  let maintenanceLoopPromise: Promise<void> | null = null;
+
+  const isLoopStopping = () => signal.aborted || loopController.signal.aborted;
+
+  if (isDaemonConcurrent && (config.baidu || config.pan123)) {
+    mirrorLoopPromise = (async () => {
+      workerLogger.info("lifecycle", "independent netdisk mirror loop started (Baidu + 123Pan parallel)");
+      while (!isLoopStopping()) {
+        try {
+          const res = await runMirrorPipelineOnce(config, isLoopStopping);
+          bgBaiduSynced += res.baiduSynced;
+          bgPan123Synced += res.pan123Synced;
+          if (res.fatalStopReason) {
+            fatalStopFromBackground = res.fatalStopReason;
+            workerLogger.error("lifecycle", "网盘分享链接创建/转存失败，停止所有任务（退出码 78）", {
+              reason: res.fatalStopReason,
+            });
+            loopController.abort();
+            return;
+          }
+          if (isLoopStopping()) break;
+          // 有待同步积压时短休 5 秒立即续传，空闲时等待主循环新入库唤醒或定时轮询
+          const waitMs = res.baiduSynced + res.pan123Synced > 0 ? 5_000 : config.intervalMs;
+          await mirrorGate.wait(waitMs);
+        } catch (error) {
+          if (isLoopStopping()) break;
+          const msg = error instanceof Error ? error.message : String(error);
+          workerLogger.warn("mirror-loop", `网盘同步循环暂时失败，稍后重试: ${msg}`);
+          await mirrorGate.wait(Math.max(15_000, config.intervalMs));
+        }
+      }
+    })();
+  }
+
+  if (isDaemonConcurrent) {
+    maintenanceLoopPromise = (async () => {
+      // 启动后先错峰 5 秒，让 AI 发现与网盘镜像优先抢跑
+      await abortableSleep(5_000, loopController.signal);
+      workerLogger.info("lifecycle", "independent background release & meta checker started (non-blocking)");
+      const intervalMs = Math.max(60_000, config.versionCheckIntervalMs || 6 * 3600_000);
+      while (!isLoopStopping()) {
+        try {
+          const started = Date.now();
+          const res = await runBackgroundMaintenanceOnce(config, isLoopStopping);
+          bgPackagesSynced += res.packagesSynced;
+          workerLogger.info("maintenance", "background release & meta check finished", {
+            durationMs: Date.now() - started,
+            packagesSynced: res.packagesSynced,
+            metaSynced: res.metaSynced,
+            nextCheckHours: Number((intervalMs / 3600_000).toFixed(1)),
+          });
+          if (res.packagesSynced > 0) {
+            mirrorGate.wake();
+          }
+        } catch (error) {
+          if (isLoopStopping()) break;
+          const msg = error instanceof Error ? error.message : String(error);
+          workerLogger.warn("maintenance", `后台版本与元数据巡检暂时失败，下周期重试: ${msg}`);
+        }
+        if (isLoopStopping()) break;
+        await abortableSleep(intervalMs, loopController.signal);
+      }
+    })();
+  }
+
   try {
-    if (config.once && config.checkBaidu && config.baidu && !isStopping()) {
+    if (config.once && config.checkBaidu && config.baidu && !isLoopStopping()) {
       if (inProcessBaiduCheck) {
         await runBaiduCheckInProcess(baiduCheckOpts, loopController.signal);
       } else {
@@ -139,11 +252,37 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
     }
 
     do {
-      if (isStopping()) break;
+      if (isLoopStopping()) break;
       const startedAt = Date.now();
-      workerStatus.beginSweep();
+      workerStatus.beginSweep(
+        isDaemonConcurrent ? { preserveQueues: ["baidu", "pan123", "packages"] } : undefined,
+      );
       try {
-        const metrics = await runWorkerSweep(config, isStopping);
+        let metrics;
+        if (isDaemonConcurrent) {
+          const ai = await runAiPipelineSweep(config, isLoopStopping, {
+            onNewMirrorTargets: () => mirrorGate.wake(),
+          });
+          const baiduDelta = bgBaiduSynced;
+          const pan123Delta = bgPan123Synced;
+          const packagesDelta = bgPackagesSynced;
+          bgBaiduSynced = 0;
+          bgPan123Synced = 0;
+          bgPackagesSynced = 0;
+          metrics = {
+            discovered: ai.discovered,
+            packagesSynced: packagesDelta,
+            readmesSynced: ai.readmesSynced,
+            summarized: ai.summarized,
+            baiduSynced: baiduDelta,
+            pan123Synced: pan123Delta,
+            llmFailed: ai.llmFailed,
+            ...(fatalStopFromBackground ? { fatalStopReason: fatalStopFromBackground } : {}),
+          };
+        } else {
+          metrics = await runWorkerSweep(config, isLoopStopping);
+        }
+
         const durationMs = Date.now() - startedAt;
         consecutiveFailures = metrics.llmFailed > 0 ? consecutiveFailures + 1 : 0;
         workerStatus.finishSweep({ durationMs, ...metrics }, consecutiveFailures, metrics.fatalStopReason);
@@ -159,16 +298,17 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
           consecutiveFailures,
         });
 
-        if (metrics.fatalStopReason) {
+        if (metrics.fatalStopReason || fatalStopFromBackground) {
+          const reason = metrics.fatalStopReason ?? fatalStopFromBackground!;
           workerLogger.error("lifecycle", "网盘分享链接创建/转存失败，停止任务（退出码 78）", {
-            reason: metrics.fatalStopReason,
+            reason,
           });
-          onFatalStop?.(metrics.fatalStopReason);
+          onFatalStop?.(reason);
           return 78;
         }
       } catch (error) {
         if (!(error instanceof RetryableWorkerStateError)) throw error;
-        if (isStopping()) break;
+        if (isLoopStopping()) break;
 
         consecutiveFailures++;
         workerStatus.finishSweep(
@@ -193,18 +333,25 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
         });
       }
 
-      if (config.once || isStopping()) break;
+      if (config.once || isLoopStopping()) break;
       const backoffFactor = Math.min(8, 2 ** consecutiveFailures);
       const waitMs = config.intervalMs * backoffFactor;
       workerStatus.setSleeping(waitMs);
       await abortableSleep(waitMs, loopController.signal);
-    } while (!isStopping());
+    } while (!isLoopStopping());
+
+    if (fatalStopFromBackground) {
+      onFatalStop?.(fatalStopFromBackground);
+      return 78;
+    }
   } finally {
     signal.removeEventListener("abort", forwardAbort);
     loopController.abort();
-    if (baiduCheckScheduler) {
-      await baiduCheckScheduler.stop();
-    }
+    await Promise.allSettled([
+      mirrorLoopPromise ?? Promise.resolve(),
+      maintenanceLoopPromise ?? Promise.resolve(),
+      baiduCheckScheduler ? baiduCheckScheduler.stop() : Promise.resolve(),
+    ]);
     workerStatus.setPhase("stopped");
     if (ownsStateDb) {
       workerStatus.closeStateDb();

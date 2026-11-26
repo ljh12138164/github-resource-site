@@ -339,7 +339,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     baiduLimit: 2,
     checkBaidu: false,
     baiduCheckIntervalMs: 6 * 3600_000,
-    versionCheckIntervalMs: 30 * 60_000,
+    versionCheckIntervalMs: 6 * 3600_000,
     pan123: true,
     pan123Limit: 2,
     intervalMs: 30_000,

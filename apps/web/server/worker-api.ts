@@ -400,7 +400,7 @@ export const workerApi = new Hono()
       return undefined;
     }),
     async (c) => {
-      const { q, published, mirror, limit } = c.req.valid("query");
+      const { q, published, mirror, hasMirrorPackages, limit } = c.req.valid("query");
       const conds = [];
 
       if (published === "true") conds.push(eq(software.published, true));
@@ -411,6 +411,16 @@ export const workerApi = new Hono()
       else if (mirror === "missing_xunlei") conds.push(eq(software.xunleiUrl, ""));
       else if (mirror === "has_any") {
         conds.push(or(ne(software.baiduUrl, ""), ne(software.pan123Url, ""), ne(software.xunleiUrl, "")));
+      }
+
+      if (hasMirrorPackages !== "all") {
+        const hasCurrentVersionMirrorPkg = sql`EXISTS (
+          SELECT 1 FROM ${softwarePackages}
+          WHERE ${softwarePackages.softwareId} = ${software.id}
+            AND ${softwarePackages.version} = ${software.version}
+            AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
+        )`;
+        conds.push(hasMirrorPackages === "true" ? hasCurrentVersionMirrorPkg : sql`NOT (${hasCurrentVersionMirrorPkg})`);
       }
 
       if (q) {

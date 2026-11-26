@@ -12,6 +12,7 @@ import {
 import { MAX_MIRROR_PACKAGE_BYTES } from "@openpick/shared/mirror-packages";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
+import { acquireCachedPackage } from "./package-cache.ts";
 
 const MAX_REDIRECT_HOPS = 5;
 const MAX_PACKAGE_BYTES = MAX_MIRROR_PACKAGE_BYTES; // 500 MiB safety & netdisk upload cap
@@ -626,87 +627,85 @@ export async function uploadAndSharePackagesToBaidu(
     throw new Error("未配置百度网盘 Cookie (~/.bypy/cookie.txt) 且未授权 bypy，无法执行上传");
   }
 
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `oss-pkg-${slug}-`));
   const packageHashes: Array<{ version: string; fileName: string; sha256: string }> = [];
 
-  try {
-    for (let i = 0; i < packages.length; i++) {
-      const pkg = packages[i];
-      if (isStopping()) throw new Error("百度网盘同步已停止");
-      if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
-        throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
-      }
-      if (!isAllowedPackageDownloadUrl(pkg.officialUrl)) {
-        throw new Error(`拒绝不安全的安装包下载来源: ${pkg.officialUrl}`);
-      }
-      const localFile = path.join(tempDir, `${randomUUID()}.pkg`);
-      const stepPrefix = `(${i + 1}/${packages.length})`;
-      onProgress?.(`${stepPrefix} 下载校验 ${pkg.fileName}${pkg.sizeLabel ? ` (${pkg.sizeLabel})` : ""}`);
-      workerLogger.info("baidu", `downloading ${pkg.fileName} for ${slug}`, {
-        size: pkg.sizeLabel || "unknown",
-      });
-      const { sha256, size } = await downloadAndHashPackage(pkg.officialUrl, pkg.sha256, localFile);
-      packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
+  for (let i = 0; i < packages.length; i++) {
+    const pkg = packages[i];
+    if (isStopping()) throw new Error("百度网盘同步已停止");
+    if (!SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)) {
+      throw new Error(`拒绝不安全的安装包文件名: ${pkg.fileName}`);
+    }
+    if (!isAllowedPackageDownloadUrl(pkg.officialUrl)) {
+      throw new Error(`拒绝不安全的安装包下载来源: ${pkg.officialUrl}`);
+    }
+    const stepPrefix = `(${i + 1}/${packages.length})`;
+    onProgress?.(`${stepPrefix} 下载校验 ${pkg.fileName}${pkg.sizeLabel ? ` (${pkg.sizeLabel})` : ""}`);
+    workerLogger.info("baidu", `acquiring ${pkg.fileName} for ${slug}`, {
+      size: pkg.sizeLabel || "unknown",
+    });
+    const lease = await acquireCachedPackage(pkg.officialUrl, pkg.sha256, {
+      fileName: pkg.fileName,
+      downloader: downloadAndHashPackage,
+    });
+    const { filePath: localFile, sha256, size, fromCache } = lease;
+    packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
 
-      const remotePath = `oss-index/${slug}/${pkg.version}/${pkg.fileName}`;
-      const fullRemotePath = `/apps/bypy/${remotePath}`;
-      onProgress?.(`${stepPrefix} 上传至网盘 ${pkg.fileName}`);
-      workerLogger.info("baidu", `uploading ${pkg.fileName} to ${fullRemotePath}`);
-      try {
-        if (hasWebCookie) {
-          try {
-            const startedAt = Date.now();
-            const res = await uploadFileToBaiduWeb(localFile, fullRemotePath, {
-              isStopping,
-              onProgress: (sub) => onProgress?.(`${stepPrefix} ${pkg.fileName} · ${sub}`),
-            });
-            const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1);
-            workerLogger.info("baidu", `web uploaded ${pkg.fileName} (${res.rapidUpload ? "秒传" : `${res.chunks} 分片`}, ${elapsedSec}s)`);
-          } catch (webErr) {
-            if (webErr instanceof ShareLinkError || isStopping() || !canFallbackBypy) {
-              throw webErr;
-            }
-            const msg = webErr instanceof Error ? webErr.message : String(webErr);
-            workerLogger.warn("baidu", `百度网页分片直传失败，回退 bypy 上传 ${pkg.fileName}: ${msg}`);
-            onProgress?.(`${stepPrefix} 回退 bypy 上传 ${pkg.fileName}`);
-            await runBypyUploadAsync(runner!, localFile, remotePath, size, isStopping);
+    const remotePath = `oss-index/${slug}/${pkg.version}/${pkg.fileName}`;
+    const fullRemotePath = `/apps/bypy/${remotePath}`;
+    onProgress?.(`${stepPrefix} ${fromCache ? "命中缓存，" : ""}上传至网盘 ${pkg.fileName}`);
+    workerLogger.info("baidu", `uploading ${pkg.fileName} to ${fullRemotePath}`, { fromCache });
+    try {
+      if (hasWebCookie) {
+        try {
+          const startedAt = Date.now();
+          const res = await uploadFileToBaiduWeb(localFile, fullRemotePath, {
+            isStopping,
+            onProgress: (sub) => onProgress?.(`${stepPrefix} ${pkg.fileName} · ${sub}`),
+          });
+          const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1);
+          workerLogger.info("baidu", `web uploaded ${pkg.fileName} (${res.rapidUpload ? "秒传" : `${res.chunks} 分片`}, ${elapsedSec}s)`);
+        } catch (webErr) {
+          if (webErr instanceof ShareLinkError || isStopping() || !canFallbackBypy) {
+            throw webErr;
           }
-        } else {
+          const msg = webErr instanceof Error ? webErr.message : String(webErr);
+          workerLogger.warn("baidu", `百度网页分片直传失败，回退 bypy 上传 ${pkg.fileName}: ${msg}`);
+          onProgress?.(`${stepPrefix} 回退 bypy 上传 ${pkg.fileName}`);
           await runBypyUploadAsync(runner!, localFile, remotePath, size, isStopping);
         }
-      } finally {
-        fs.rmSync(localFile, { force: true });
+      } else {
+        await runBypyUploadAsync(runner!, localFile, remotePath, size, isStopping);
       }
+    } finally {
+      lease.release();
     }
-
-    if (isStopping()) throw new Error("百度网盘同步已停止");
-    const versions = new Set(packages.map((p) => p.version).filter(Boolean));
-    const shareRemotePath =
-      versions.size === 1 ? `/apps/bypy/oss-index/${slug}/${packages[0]!.version}` : `/apps/bypy/oss-index/${slug}`;
-    onProgress?.(`正在生成网盘公开分享链接 ${shareRemotePath}`);
-    const share = await createBaiduShareLinkDetailed(shareRemotePath);
-    if (!share.ok) {
-      if (share.reason === "auth") {
-        throw new ShareLinkError(
-          `百度网盘分享链接创建失败 (${slug}): ${share.message}，请检查 ~/.bypy/cookie.txt 或 BAIDU_COOKIE`,
-        );
-      }
-      if (share.reason === "violation") {
-        throw new BaiduResourceViolationError(
-          `百度网盘判定资源违规/禁止分享 (${slug}): ${share.message}`,
-          share.errno,
-        );
-      }
-      throw new Error(`百度网盘分享链接创建失败 (${slug}): ${share.message}`);
-    }
-
-    return {
-      baiduUrl: share.shareUrl,
-      packageHashes,
-    };
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
   }
+
+  if (isStopping()) throw new Error("百度网盘同步已停止");
+  const versions = new Set(packages.map((p) => p.version).filter(Boolean));
+  const shareRemotePath =
+    versions.size === 1 ? `/apps/bypy/oss-index/${slug}/${packages[0]!.version}` : `/apps/bypy/oss-index/${slug}`;
+  onProgress?.(`正在生成网盘公开分享链接 ${shareRemotePath}`);
+  const share = await createBaiduShareLinkDetailed(shareRemotePath);
+  if (!share.ok) {
+    if (share.reason === "auth") {
+      throw new ShareLinkError(
+        `百度网盘分享链接创建失败 (${slug}): ${share.message}，请检查 ~/.bypy/cookie.txt 或 BAIDU_COOKIE`,
+      );
+    }
+    if (share.reason === "violation") {
+      throw new BaiduResourceViolationError(
+        `百度网盘判定资源违规/禁止分享 (${slug}): ${share.message}`,
+        share.errno,
+      );
+    }
+    throw new Error(`百度网盘分享链接创建失败 (${slug}): ${share.message}`);
+  }
+
+  return {
+    baiduUrl: share.shareUrl,
+    packageHashes,
+  };
 }
 
 export interface BaiduCheckChildOptions {

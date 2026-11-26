@@ -81,6 +81,7 @@ class WorkerStatusTracker {
   private nextSweepAt: string | null = null;
   private currentTask: CurrentTaskInfo | null = null;
   private currentTaskStartedMs = 0;
+  private activeTasks = new Map<string, { info: CurrentTaskInfo; startedMs: number }>();
   private queues: Record<QueueName, QueueItem[]> = emptyQueues();
   private lastMetrics: WorkerStatusSnapshot["lastMetrics"] = null;
   private recentLogs: LogEntry[] = [];
@@ -165,12 +166,25 @@ class WorkerStatusTracker {
     }
   }
 
-  beginSweep() {
+  beginSweep(opts?: { preserveQueues?: QueueName[] }) {
     this.sweepCount++;
     this.nextSweepAt = null;
-    this.queues = emptyQueues();
-    this.currentTask = null;
-    this.taskStartMs.clear();
+    const preserved = new Set(opts?.preserveQueues ?? []);
+    const nextQueues = emptyQueues();
+    for (const q of preserved) {
+      nextQueues[q] = this.queues[q];
+    }
+    this.queues = nextQueues;
+    if (preserved.size === 0) {
+      this.currentTask = null;
+      this.activeTasks.clear();
+      this.taskStartMs.clear();
+    } else {
+      for (const key of [...this.taskStartMs.keys()]) {
+        const stage = key.split(":")[0] as QueueName;
+        if (!preserved.has(stage)) this.taskStartMs.delete(key);
+      }
+    }
     if (this.stateDb) {
       try {
         this.currentSweepId = this.stateDb.startSweep({
@@ -186,7 +200,10 @@ class WorkerStatusTracker {
 
   setPhase(phase: WorkerPhase) {
     this.phase = phase;
-    if (phase === "sleeping" || phase === "stopped") {
+    if (phase === "stopped") {
+      this.currentTask = null;
+      this.activeTasks.clear();
+    } else if (phase === "sleeping" && this.activeTasks.size === 0) {
       this.currentTask = null;
     }
     this.notify();
@@ -236,20 +253,61 @@ class WorkerStatusTracker {
   }
 
   setCurrentTask(stage: string, slug: string, detail: string) {
-    this.currentTaskStartedMs = Date.now();
-    this.currentTask = { stage, slug, detail, startedAt: new Date(this.currentTaskStartedMs).toISOString() };
+    const startedMs = Date.now();
+    const info: CurrentTaskInfo = { stage, slug, detail, startedAt: new Date(startedMs).toISOString() };
+    this.activeTasks.set(stage, { info, startedMs });
+    this.currentTaskStartedMs = startedMs;
+    this.currentTask = info;
     this.notify();
   }
 
-  updateCurrentDetail(detail: string) {
+  updateCurrentDetail(detail: string, stage?: string) {
+    if (stage) {
+      const entry = this.activeTasks.get(stage);
+      if (entry) {
+        entry.info.detail = detail;
+        if (this.currentTask?.stage === stage) {
+          this.currentTask = entry.info;
+        }
+        this.notify();
+      }
+      return;
+    }
     if (this.currentTask) {
       this.currentTask.detail = detail;
+      const entry = this.activeTasks.get(this.currentTask.stage);
+      if (entry) entry.info.detail = detail;
       this.notify();
     }
   }
 
-  clearCurrentTask() {
-    this.currentTask = null;
+  clearCurrentTask(stage?: string) {
+    if (stage) {
+      this.activeTasks.delete(stage);
+      if (this.currentTask?.stage === stage) {
+        const remaining = [...this.activeTasks.values()];
+        const fallback = remaining[remaining.length - 1];
+        if (fallback) {
+          this.currentTask = fallback.info;
+          this.currentTaskStartedMs = fallback.startedMs;
+        } else {
+          this.currentTask = null;
+        }
+      }
+      this.notify();
+      return;
+    }
+    if (this.currentTask) {
+      this.activeTasks.delete(this.currentTask.stage);
+    }
+    const remaining = [...this.activeTasks.values()];
+    const fallback = remaining[remaining.length - 1];
+    if (fallback) {
+      this.currentTask = fallback.info;
+      this.currentTaskStartedMs = fallback.startedMs;
+    } else {
+      this.currentTask = null;
+    }
     this.notify();
   }
 
@@ -260,7 +318,9 @@ class WorkerStatusTracker {
   ) {
     this.lastMetrics = metrics;
     this.consecutiveFailures = consecutiveFailures;
-    this.currentTask = null;
+    if (this.activeTasks.size === 0) {
+      this.currentTask = null;
+    }
     if (this.stateDb && this.currentSweepId > 0) {
       try {
         this.stateDb.finishSweep(this.currentSweepId, {

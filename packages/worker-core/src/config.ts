@@ -59,7 +59,7 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     readFlagValue(argv, "--baidu-check-interval") ?? process.env.AI_BAIDU_CHECK_INTERVAL_MS ?? 6 * 3600_000,
   );
   const versionCheckIntervalMs = Number(
-    readFlagValue(argv, "--version-check-interval") ?? process.env.AI_VERSION_CHECK_INTERVAL_MS ?? 30 * 60_000,
+    readFlagValue(argv, "--version-check-interval") ?? process.env.AI_VERSION_CHECK_INTERVAL_MS ?? 6 * 3600_000,
   );
   const pan123Limit = Number(readFlagValue(argv, "--pan123-limit") ?? process.env.AI_PAN123_LIMIT ?? 2);
   const intervalMs = Number(readFlagValue(argv, "--interval") ?? process.env.AI_WORKER_INTERVAL_MS ?? 30_000);

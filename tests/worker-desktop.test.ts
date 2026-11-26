@@ -917,6 +917,7 @@ test("worker software CRUD schemas validate partial updates cleanly and enforce 
     q: "local",
     published: "all",
     mirror: "missing_xunlei",
+    hasMirrorPackages: "all",
     limit: 200,
   });
 
@@ -1639,4 +1640,98 @@ test("uploadFileToBaiduWeb supports instant rapidUpload and 4-way concurrent mul
   assert.deepEqual(multi, { rapidUpload: false, chunks: 3 });
   assert.deepEqual(uploadedParts.sort((a, b) => a - b), [0, 1, 2]);
   assert.equal(createBlockList.length, 3);
+});
+
+test("shared package cache deduplicates concurrent downloads, serves hits, protects leases, and hardlinks files", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const {
+    acquireCachedPackage,
+    materializeCachedFileToPath,
+    prunePackageCache,
+  } = await import("@openpick/worker-core/package-cache");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-pkg-cache-test-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const bytes = Buffer.from("openpick-shared-cache-payload-1234567890");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const md5 = createHash("md5").update(bytes).digest("hex");
+  const url = "https://github.com/demo/app/releases/download/v1.0.0/app-win-x64.exe";
+
+  let downloadCalls = 0;
+  const downloader = async (_u: string, _expected: string, destPath: string) => {
+    downloadCalls++;
+    await new Promise((r) => setTimeout(r, 40));
+    fs.writeFileSync(destPath, bytes);
+    return { sha256, md5, size: bytes.length };
+  };
+
+  // Concurrent single-flight: Baidu + 123Pan + Xunlei request same URL simultaneously -> only 1 download
+  const [leaseA, leaseB, leaseC] = await Promise.all([
+    acquireCachedPackage(url, sha256, { fileName: "app-win-x64.exe", cacheDir: tmpDir, downloader }),
+    acquireCachedPackage(url, sha256, { fileName: "app-win-x64.exe", cacheDir: tmpDir, downloader }),
+    acquireCachedPackage(url, sha256, { fileName: "app-win-x64.exe", cacheDir: tmpDir, downloader }),
+  ]);
+
+  assert.equal(downloadCalls, 1);
+  assert.equal(leaseA.filePath, leaseB.filePath);
+  assert.equal(leaseB.filePath, leaseC.filePath);
+  assert.equal(leaseA.sha256, sha256);
+  assert.equal(leaseA.md5, md5);
+
+  // Materialize via hardlink for Xunlei with real filename; deleting materialized dir preserves cache file
+  const stageFile = path.join(tmpDir, "xunlei-stage", "app-win-x64.exe");
+  materializeCachedFileToPath(leaseC.filePath, stageFile);
+  assert.deepEqual(fs.readFileSync(stageFile), bytes);
+  fs.rmSync(path.dirname(stageFile), { recursive: true, force: true });
+  assert.equal(fs.existsSync(leaseA.filePath), true);
+
+  // While leased, aggressive LRU prune (maxBytes = 1) must NOT delete the in-use cached file
+  const prunedWhileLeased = prunePackageCache({ cacheDir: tmpDir, maxBytes: 1 });
+  assert.equal(prunedWhileLeased.removedFiles, 0);
+  assert.equal(fs.existsSync(leaseA.filePath), true);
+
+  leaseA.release();
+  leaseB.release();
+  leaseC.release();
+
+  // Subsequent request hits disk cache directly without invoking downloader
+  const hit = await acquireCachedPackage(url, sha256, { fileName: "app-win-x64.exe", cacheDir: tmpDir, downloader });
+  assert.equal(downloadCalls, 1);
+  assert.equal(hit.fromCache, true);
+  hit.release();
+
+  // Once all leases are released, LRU prune reclaims space
+  const prunedAfterRelease = prunePackageCache({ cacheDir: tmpDir, maxBytes: 1 });
+  assert.equal(prunedAfterRelease.removedFiles, 1);
+  assert.equal(prunedAfterRelease.remainingBytes, 0);
+});
+
+test("runWithConcurrency bounds parallelism and workerSoftwareListQuery accepts hasMirrorPackages", async () => {
+  const { runWithConcurrency } = await import("@openpick/worker-core/tasks");
+  const { workerSoftwareListQuery } = await import("@openpick/shared/worker");
+
+  let active = 0;
+  let peak = 0;
+  const done: number[] = [];
+  await runWithConcurrency([1, 2, 3, 4, 5, 6, 7, 8], 3, () => false, async (n) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 15));
+    done.push(n);
+    active--;
+  });
+  assert.equal(done.length, 8);
+  assert.ok(peak >= 2 && peak <= 3, `expected peak concurrency 2..3, got ${peak}`);
+
+  const parsed = workerSoftwareListQuery.parse({
+    published: "true",
+    mirror: "missing_xunlei",
+    hasMirrorPackages: "true",
+    limit: "200",
+  });
+  assert.equal(parsed.published, "true");
+  assert.equal(parsed.mirror, "missing_xunlei");
+  assert.equal(parsed.hasMirrorPackages, "true");
+  assert.equal(parsed.limit, 200);
 });
