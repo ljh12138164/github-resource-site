@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   findOversizedPackage,
   MAX_MIRROR_PACKAGE_BYTES,
+  selectMirrorPackages,
   selectPreferredPackages,
 } from "@openpick/shared/mirror-packages";
 import {
@@ -56,6 +57,39 @@ export function isApprovedSoftwareReview(
   if (ai.verdict !== "approve" || !ai.canRunStandalone) return false;
   if (ai.confidence === "low") return false;
   return ai.softwareType !== "library" && ai.softwareType !== "non_software";
+}
+
+/**
+ * 校验候选仓库最新 Release 是否包含可网盘镜像的成品安装包（Windows / macOS 且单包 ≤500 MB）：
+ * 无可镜像安装包的项目在调用本地大模型之前直接过滤，避免入库无法挂网盘变现的纯 Docker/Web/CLI/扩展项目。
+ */
+export function checkMirrorableReleasePackages(
+  releasePackages: ReadonlyArray<Pick<ParsedReleaseAsset, "os" | "arch" | "fileName" | "sizeLabel">>,
+  releaseTag: string,
+): { ok: true; count: number } | { ok: false; reason: string; oversizedFileName?: string; oversizedSizeLabel?: string } {
+  const versioned = releasePackages.map((pkg) => ({ ...pkg, version: releaseTag || "latest" }));
+  const preferred = selectPreferredPackages(versioned);
+  const oversizedPkg = findOversizedPackage(preferred, MAX_MIRROR_PACKAGE_BYTES);
+  if (oversizedPkg) {
+    const sizeDesc = oversizedPkg.sizeLabel || ">500 MB";
+    return {
+      ok: false,
+      reason: `安装包体积超过 500 MB 上限（${oversizedPkg.fileName}: ${sizeDesc}）`,
+      oversizedFileName: oversizedPkg.fileName,
+      oversizedSizeLabel: sizeDesc,
+    };
+  }
+  const mirrorable = selectMirrorPackages(versioned);
+  if (mirrorable.length === 0) {
+    return {
+      ok: false,
+      reason:
+        releasePackages.length === 0
+          ? "最新 Release 无可网盘镜像的 Windows/macOS 客户端安装包"
+          : "最新 Release 仅包含非 Windows/macOS 资产，无可网盘镜像安装包",
+    };
+  }
+  return { ok: true, count: mirrorable.length };
 }
 
 export function resolveDiscoveredPlatform(
@@ -363,13 +397,8 @@ export async function discoverGithubSoftwareWithAi(options: {
             workerLogger.info("discover", `prefilter rejected ${repo.fullName} via README`, { reason: readmeDisqualified });
             continue;
           }
-          const preferredReleasePkgs = selectPreferredPackages(
-            clues.releasePackages.map((pkg) => ({ ...pkg, version: clues.releaseTag || "latest" })),
-          );
-          const oversizedPkg = findOversizedPackage(preferredReleasePkgs, MAX_MIRROR_PACKAGE_BYTES);
-          if (oversizedPkg) {
-            const sizeDesc = oversizedPkg.sizeLabel || ">500 MB";
-            const reason = `安装包体积超过 500 MB 上限（${oversizedPkg.fileName}: ${sizeDesc}）`;
+          const mirrorCheck = checkMirrorableReleasePackages(clues.releasePackages, clues.releaseTag);
+          if (!mirrorCheck.ok) {
             reviewCache.set(repo.id, {
               githubRepoId: repo.id,
               fullName: repo.fullName,
@@ -378,13 +407,14 @@ export async function discoverGithubSoftwareWithAi(options: {
               softwareType: "non_software",
               confidence: "high",
               canIndex: false,
-              reason,
+              reason: mirrorCheck.reason,
               reviewedAt: new Date().toISOString(),
             });
             cacheDirty = true;
-            workerLogger.info("discover", `prefilter rejected oversized software ${repo.fullName}`, {
-              fileName: oversizedPkg.fileName,
-              sizeLabel: sizeDesc,
+            workerLogger.info("discover", `prefilter rejected non-mirrorable/oversized software ${repo.fullName}`, {
+              reason: mirrorCheck.reason,
+              ...(mirrorCheck.oversizedFileName ? { fileName: mirrorCheck.oversizedFileName } : {}),
+              ...(mirrorCheck.oversizedSizeLabel ? { sizeLabel: mirrorCheck.oversizedSizeLabel } : {}),
             });
             continue;
           }

@@ -1171,6 +1171,7 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
   assert.deepEqual(collectActiveCooldownKeys(map, 11_000), []);
 
   const {
+    checkMirrorableReleasePackages,
     isApprovedSoftwareReview,
     normalizeRepoSlug,
     resolveDiscoveredOfficialUrl,
@@ -1180,7 +1181,29 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
 
   const wideBuckets = buildWideDiscoveryBuckets(new Date("2026-11-24T00:00:00Z"));
   assert.ok(wideBuckets.some((b) => b.id === "wide_popular" && !b.query.includes("topic:")));
-  assert.ok(wideBuckets.every((b) => b.id !== "confusing_controls"));
+  assert.ok(wideBuckets.some((b) => b.id === "desktop_app"));
+  assert.ok(wideBuckets.some((b) => b.id === "tauri"));
+  assert.ok(wideBuckets.every((b) => b.id !== "confusing_controls" && b.id !== "self_hosted" && b.id !== "browser_ext"));
+
+  assert.equal(checkMirrorableReleasePackages([], "").ok, false);
+  assert.equal(
+    checkMirrorableReleasePackages([{ os: "Linux", arch: "x64", fileName: "app.AppImage", sizeLabel: "30 MB" }], "v1.0.0").ok,
+    false,
+  );
+  assert.equal(
+    checkMirrorableReleasePackages([{ os: "Windows", arch: "x64", fileName: "app.exe", sizeLabel: "750 MB" }], "v1.0.0").ok,
+    false,
+  );
+  assert.deepEqual(
+    checkMirrorableReleasePackages(
+      [
+        { os: "Windows", arch: "x64", fileName: "app-setup.exe", sizeLabel: "45 MB" },
+        { os: "macOS", arch: "arm64", fileName: "app-arm64.dmg", sizeLabel: "52 MB" },
+      ],
+      "v1.0.0",
+    ),
+    { ok: true, count: 2 },
+  );
 
   assert.equal(
     isApprovedSoftwareReview(
