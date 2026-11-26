@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { isBaiduSensitiveSoftware } from "@openpick/server-core/baidu";
+import { isBaiduSensitiveSoftware, loadBaiduWebCookie } from "@openpick/server-core/baidu";
 import {
   clearBaiduMirror,
   ensureTagsInDictionary,
@@ -535,12 +535,9 @@ export async function baiduSyncStage(
 ): Promise<number> {
   if (!config.baidu) return 0;
   const runner = resolveBypyRunner();
-  if (!runner) {
-    workerLogger.warn("baidu", "bypy not found; skipping Baidu Netdisk upload stage");
-    return 0;
-  }
-  if (!hasBypyAuth()) {
-    workerLogger.warn("baidu", "bypy is not authorized (~/.bypy/bypy.json missing); run `pnpm baidu:auth`");
+  const hasWebCookie = Boolean(loadBaiduWebCookie());
+  if (!hasWebCookie && (!runner || !hasBypyAuth())) {
+    workerLogger.warn("baidu", "neither Baidu web cookie (~/.bypy/cookie.txt) nor authorized bypy found; skipping Baidu stage");
     return 0;
   }
   if (!config.dryRun) {
@@ -1216,10 +1213,9 @@ async function runRemoteWorkerSweep(
   if (!fatalStopReason && config.baidu && queuedBaidu.length > 0) {
     workerStatus.setPhase("baidu");
     const runner = resolveBypyRunner();
-    if (!runner) {
-      workerLogger.warn("baidu", "bypy not found; skipping Baidu Netdisk upload stage");
-    } else if (!hasBypyAuth()) {
-      workerLogger.warn("baidu", "bypy is not authorized (~/.bypy/bypy.json missing); run `pnpm baidu:auth`");
+    const hasWebCookie = Boolean(loadBaiduWebCookie());
+    if (!hasWebCookie && (!runner || !hasBypyAuth())) {
+      workerLogger.warn("baidu", "neither Baidu web cookie (~/.bypy/cookie.txt) nor authorized bypy found; skipping Baidu stage");
     } else {
       for (const item of queuedBaidu.slice(0, config.baiduLimit)) {
         if (isStopping() || !item.packages.length) continue;

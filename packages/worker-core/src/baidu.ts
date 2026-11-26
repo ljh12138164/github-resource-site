@@ -3,14 +3,57 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createBaiduShareLinkDetailed, keepAliveBaiduCookie, loadBaiduWebCookie } from "@openpick/server-core/baidu";
+import {
+  createBaiduShareLinkDetailed,
+  keepAliveBaiduCookie,
+  loadBaiduWebCookie,
+  mergeBaiduSetCookies,
+} from "@openpick/server-core/baidu";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
 
 const MAX_REDIRECT_HOPS = 5;
 const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB safety cap
 const BAIDU_KEEPALIVE_INTERVAL_MS = 3 * 3600_000; // 每 3 小时轻量心跳一次，刷新 PANPSC/STOKEN
+const BAIDU_WEB_CHUNK_SIZE = 4 * 1024 * 1024; // 百度网盘网页端标准 4 MiB 分片
+const BAIDU_WEB_SLICE_MD5_BYTES = 256 * 1024; // 秒传校验前 256 KiB slice-md5
+const BAIDU_WEB_UPLOAD_CONCURRENCY = 4;
+const BAIDU_WEB_CHUNK_RETRIES = 3;
+const BAIDU_WEB_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+export const DEFAULT_GITHUB_DOWNLOAD_PROXY = "https://gh-proxy.com/";
 let lastBaiduKeepAliveMs = 0;
+
+/** 解析 GitHub Release 安装包下载代理前缀（默认 https://gh-proxy.com/；设 GITHUB_DOWNLOAD_PROXY=0/off 可禁用） */
+export function resolveGithubDownloadProxy(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.GITHUB_DOWNLOAD_PROXY;
+  if (raw === undefined) return DEFAULT_GITHUB_DOWNLOAD_PROXY;
+  const trimmed = raw.trim();
+  if (!trimmed || /^(?:0|false|off|none|direct)$/i.test(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}/`;
+  } catch {
+    return "";
+  }
+}
+
+/** 仅为已通过白名单校验的 GitHub Release 地址构造代理下载 URL（绝不代理 API 或非白名单域名） */
+export function buildProxiedReleaseUrl(
+  releaseUrl: string,
+  proxyBase = resolveGithubDownloadProxy(),
+): string | null {
+  if (!proxyBase || !isAllowedPackageDownloadUrl(releaseUrl)) return null;
+  try {
+    const parsed = new URL(releaseUrl);
+    if (parsed.hostname.toLowerCase() !== "github.com") return null;
+    return `${proxyBase}${releaseUrl}`;
+  } catch {
+    return null;
+  }
+}
 
 /** 定期对 `~/.bypy/cookie.txt` 执行轻量保活（刷新滚动 Set-Cookie），若发现登录态彻底失效则抛出 ShareLinkError 停止任务 */
 export async function maybeKeepAliveBaiduSession(force = false): Promise<void> {
@@ -98,10 +141,24 @@ export function resolveBypyRunner(): BypyRunner | null {
   return null;
 }
 
-async function fetchAllowedReleaseResponse(initialUrl: string): Promise<Response> {
+async function fetchReleaseResponse(
+  initialUrl: string,
+  allowedProxyOrigin: string | null = null,
+): Promise<Response> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    if (!isAllowedPackageDownloadUrl(currentUrl)) {
+    const allowedDirect = isAllowedPackageDownloadUrl(currentUrl);
+    const allowedProxy =
+      Boolean(allowedProxyOrigin) &&
+      (() => {
+        try {
+          const parsed = new URL(currentUrl);
+          return parsed.protocol === "https:" && !parsed.username && !parsed.password && parsed.origin === allowedProxyOrigin;
+        } catch {
+          return false;
+        }
+      })();
+    if (!allowedDirect && !allowedProxy) {
       throw new Error(`拒绝访问非允许的安装包下载地址: ${currentUrl}`);
     }
     const res = await fetch(currentUrl, {
@@ -120,21 +177,22 @@ async function fetchAllowedReleaseResponse(initialUrl: string): Promise<Response
   throw new Error(`安装包下载重定向次数超过上限 (${MAX_REDIRECT_HOPS}): ${initialUrl}`);
 }
 
-export async function downloadAndHashPackage(
-  url: string,
+async function streamDownloadAndVerify(
+  downloadUrl: string,
   expectedSha256: string,
   destPath: string,
+  allowedProxyOrigin: string | null = null,
 ): Promise<{ sha256: string; md5: string; size: number }> {
-  const res = await fetchAllowedReleaseResponse(url);
+  const res = await fetchReleaseResponse(downloadUrl, allowedProxyOrigin);
   if (!res.ok) {
-    throw new Error(`下载失败 (${res.status}): ${url}`);
+    throw new Error(`下载失败 (${res.status}): ${downloadUrl}`);
   }
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("text/html")) {
-    throw new Error(`拒绝保存 HTML 错误页 (${contentType}): ${url}`);
+    throw new Error(`拒绝保存 HTML 错误页 (${contentType}): ${downloadUrl}`);
   }
   if (!res.body) {
-    throw new Error(`下载响应无正文流: ${url}`);
+    throw new Error(`下载响应无正文流: ${downloadUrl}`);
   }
 
   const sha256Hash = createHash("sha256");
@@ -151,7 +209,7 @@ export async function downloadAndHashPackage(
       if (!value || value.byteLength === 0) continue;
       totalBytes += value.byteLength;
       if (totalBytes > MAX_PACKAGE_BYTES) {
-        throw new Error(`安装包体积超过安全上限 (${MAX_PACKAGE_BYTES} bytes): ${url}`);
+        throw new Error(`安装包体积超过安全上限 (${MAX_PACKAGE_BYTES} bytes): ${downloadUrl}`);
       }
       sha256Hash.update(value);
       md5Hash.update(value);
@@ -185,6 +243,306 @@ export async function downloadAndHashPackage(
     md5: md5Hash.digest("hex").toLowerCase(),
     size: totalBytes,
   };
+}
+
+export async function downloadAndHashPackage(
+  url: string,
+  expectedSha256: string,
+  destPath: string,
+): Promise<{ sha256: string; md5: string; size: number }> {
+  if (!isAllowedPackageDownloadUrl(url)) {
+    throw new Error(`拒绝访问非允许的安装包下载地址: ${url}`);
+  }
+  const proxyBase = resolveGithubDownloadProxy();
+  const proxiedUrl = buildProxiedReleaseUrl(url, proxyBase);
+  if (proxiedUrl) {
+    const proxyOrigin = new URL(proxyBase).origin;
+    try {
+      return await streamDownloadAndVerify(proxiedUrl, expectedSha256, destPath, proxyOrigin);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      workerLogger.warn("download", `gh-proxy 下载失败，自动回退直连 GitHub: ${msg}`);
+    }
+  }
+  return streamDownloadAndVerify(url, expectedSha256, destPath, null);
+}
+
+/** 扫描本地文件，流式计算百度网页分片上传所需的整包 MD5、前 256KiB slice-md5 及每个 4MiB 分片 MD5 */
+async function computeBaiduFileBlocks(
+  localFile: string,
+  chunkSize = BAIDU_WEB_CHUNK_SIZE,
+): Promise<{ size: number; contentMd5: string; sliceMd5: string; blockList: string[] }> {
+  const stat = await fs.promises.stat(localFile);
+  const size = stat.size;
+  const contentHash = createHash("md5");
+  const sliceHash = createHash("md5");
+  const blockList: string[] = [];
+
+  const handle = await fs.promises.open(localFile, "r");
+  try {
+    if (size === 0) {
+      const emptyMd5 = createHash("md5").update(Buffer.alloc(0)).digest("hex");
+      return { size: 0, contentMd5: emptyMd5, sliceMd5: emptyMd5, blockList: [emptyMd5] };
+    }
+    const readBuf = Buffer.allocUnsafe(Math.min(chunkSize, size));
+    let fileOffset = 0;
+    while (fileOffset < size) {
+      const toRead = Math.min(chunkSize, size - fileOffset);
+      let chunkLoaded = 0;
+      while (chunkLoaded < toRead) {
+        const { bytesRead } = await handle.read(readBuf, chunkLoaded, toRead - chunkLoaded, fileOffset + chunkLoaded);
+        if (bytesRead <= 0) break;
+        chunkLoaded += bytesRead;
+      }
+      const chunk = readBuf.subarray(0, chunkLoaded);
+      contentHash.update(chunk);
+      if (fileOffset < BAIDU_WEB_SLICE_MD5_BYTES) {
+        const sliceLen = Math.min(chunkLoaded, BAIDU_WEB_SLICE_MD5_BYTES - fileOffset);
+        sliceHash.update(chunk.subarray(0, sliceLen));
+      }
+      blockList.push(createHash("md5").update(chunk).digest("hex"));
+      fileOffset += chunkLoaded;
+    }
+  } finally {
+    await handle.close().catch(() => {});
+  }
+
+  return {
+    size,
+    contentMd5: contentHash.digest("hex"),
+    sliceMd5: sliceHash.digest("hex"),
+    blockList,
+  };
+}
+
+/**
+ * 百度网盘网页端官方分片并发直传 + 秒传 API（precreate -> locateupload -> superfile2 4路并发 -> create）：
+ * - 直接复用 `~/.bypy/cookie.txt`，4MiB 分片 4 并发上传，速度远高于 `bypy -s 512M` 单连接上传；
+ * - 若服务端命中同哈希文件（`return_type === 2`）直接秒传完成；
+ * - 登录态失效（`errno === -6`）抛出 `ShareLinkError`，其余异常由上层优雅回退 `bypy`。
+ */
+export async function uploadFileToBaiduWeb(
+  localFile: string,
+  fullRemotePath: string,
+  options: {
+    isStopping: () => boolean;
+    onProgress?: (detail: string) => void;
+    cookieOverride?: string;
+    fetchImpl?: typeof fetch;
+    chunkSizeBytes?: number;
+    concurrency?: number;
+  },
+): Promise<{ rapidUpload: boolean; chunks: number }> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const chunkSize = options.chunkSizeBytes ?? BAIDU_WEB_CHUNK_SIZE;
+  const concurrency = Math.max(1, Math.min(6, options.concurrency ?? BAIDU_WEB_UPLOAD_CONCURRENCY));
+  const persist = !options.cookieOverride && !process.env.BAIDU_COOKIE?.trim() && fetchImpl === fetch;
+
+  const session = await keepAliveBaiduCookie(options.cookieOverride, fetchImpl);
+  if (!session.valid || !session.cookie) {
+    throw new ShareLinkError(`百度网盘登录态失效 (errno=${session.errno})，请更新 ~/.bypy/cookie.txt`);
+  }
+  let cookie = session.cookie;
+  const bdstokenParam = session.bdstoken ? `&bdstoken=${encodeURIComponent(session.bdstoken)}` : "";
+
+  const baseHeaders = () => ({
+    Cookie: cookie,
+    Referer: "https://pan.baidu.com/disk/main",
+    "User-Agent": BAIDU_WEB_UA,
+  });
+
+  const syncCookies = (res: Response) => {
+    const setCookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+    if (setCookies.length > 0) {
+      cookie = mergeBaiduSetCookies(cookie, setCookies, persist).cookie;
+    }
+  };
+
+  if (options.isStopping()) throw new Error("百度网盘同步已停止");
+  const { size, contentMd5, sliceMd5, blockList } = await computeBaiduFileBlocks(localFile, chunkSize);
+
+  // 1. precreate（支持直接秒传 return_type === 2）
+  const preBody = new URLSearchParams({
+    path: fullRemotePath,
+    size: String(size),
+    isdir: "0",
+    autoinit: "1",
+    rtype: "3",
+    block_list: JSON.stringify(blockList),
+    "content-md5": contentMd5,
+    "slice-md5": sliceMd5,
+  });
+  const preRes = await fetchImpl(
+    `https://pan.baidu.com/api/precreate?clienttype=0&app_id=250528&web=1${bdstokenParam}`,
+    {
+      method: "POST",
+      headers: { ...baseHeaders(), "Content-Type": "application/x-www-form-urlencoded" },
+      body: preBody,
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  syncCookies(preRes);
+  if (!preRes.ok) {
+    throw new Error(`百度网页 precreate 失败: HTTP ${preRes.status}`);
+  }
+  const preJson = (await preRes.json()) as {
+    errno?: number;
+    return_type?: number;
+    uploadid?: string;
+    block_list?: number[];
+  };
+  const preErrno = Number(preJson.errno ?? -1);
+  if (preErrno === -6) {
+    throw new ShareLinkError("百度网盘登录态已过期 (precreate errno=-6)");
+  }
+  if (preErrno !== 0) {
+    throw new Error(`百度网页 precreate 返回异常 (errno=${preErrno})`);
+  }
+  if (preJson.return_type === 2) {
+    return { rapidUpload: true, chunks: 0 };
+  }
+  const uploadId = preJson.uploadid?.trim();
+  if (!uploadId) {
+    throw new Error("百度网页 precreate 未返回 uploadid");
+  }
+
+  // 2. locateupload 获取最优就近上传节点列表
+  let uploadServers: string[] = [];
+  try {
+    const locRes = await fetchImpl(
+      `https://d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload&appid=250528&path=${encodeURIComponent(fullRemotePath)}&uploadid=${encodeURIComponent(uploadId)}&upload_version=2.0`,
+      {
+        headers: baseHeaders(),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (locRes.ok) {
+      const locJson = (await locRes.json()) as { host?: string; servers?: Array<{ server?: string }> };
+      const list = (locJson.servers ?? [])
+        .map((s) => s.server?.trim() ?? "")
+        .filter((s) => s.startsWith("https://"));
+      if (list.length > 0) uploadServers = list;
+      else if (locJson.host) uploadServers = [`https://${locJson.host}`];
+    }
+  } catch {
+    // 忽略节点探测失败，回退默认上传域名
+  }
+  if (!uploadServers.length) {
+    uploadServers = ["https://c3.pcs.baidu.com", "https://c7.pcs.baidu.com"];
+  }
+
+  // 3. superfile2 并发分片上传（4 路并发，每片自动跨节点重试）
+  const neededIndices =
+    Array.isArray(preJson.block_list) && preJson.block_list.length > 0
+      ? preJson.block_list
+      : blockList.map((_, idx) => idx);
+  const finalBlockMd5s = [...blockList];
+  const fileName = path.posix.basename(fullRemotePath);
+  let nextCursor = 0;
+  let uploadedCount = 0;
+
+  const handle = await fs.promises.open(localFile, "r");
+  try {
+    const uploadSinglePart = async (partSeq: number) => {
+      const startOffset = partSeq * chunkSize;
+      const partLen = Math.min(chunkSize, Math.max(0, size - startOffset));
+      const buf = Buffer.allocUnsafe(partLen);
+      let loaded = 0;
+      while (loaded < partLen) {
+        const { bytesRead } = await handle.read(buf, loaded, partLen - loaded, startOffset + loaded);
+        if (bytesRead <= 0) break;
+        loaded += bytesRead;
+      }
+      const chunkBytes = buf.subarray(0, loaded);
+
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < BAIDU_WEB_CHUNK_RETRIES; attempt++) {
+        if (options.isStopping()) throw new Error("百度网盘同步已停止");
+        const server = uploadServers[(partSeq + attempt) % uploadServers.length]!.replace(/\/+$/, "");
+        const upUrl =
+          `${server}/rest/2.0/pcs/superfile2?method=upload&app_id=250528&channel=chunlei&clienttype=0&web=1` +
+          `&path=${encodeURIComponent(fullRemotePath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
+        try {
+          const form = new FormData();
+          form.append("file", new Blob([chunkBytes]), fileName);
+          const upRes = await fetchImpl(upUrl, {
+            method: "POST",
+            headers: baseHeaders(),
+            body: form,
+            signal: AbortSignal.timeout(120_000),
+          });
+          if (!upRes.ok) {
+            throw new Error(`分片 ${partSeq} 上传失败: HTTP ${upRes.status}`);
+          }
+          const upJson = (await upRes.json()) as { md5?: string; error_code?: number; error_msg?: string };
+          if (upJson.error_code) {
+            throw new Error(`分片 ${partSeq} 接口报错 (${upJson.error_code}): ${upJson.error_msg ?? ""}`);
+          }
+          if (!upJson.md5) {
+            throw new Error(`分片 ${partSeq} 未返回 md5`);
+          }
+          finalBlockMd5s[partSeq] = upJson.md5;
+          uploadedCount++;
+          if (neededIndices.length > 1) {
+            const pct = Math.min(100, Math.round((uploadedCount / neededIndices.length) * 100));
+            options.onProgress?.(`分片直传 ${uploadedCount}/${neededIndices.length} (${pct}%)`);
+          }
+          return;
+        } catch (error) {
+          lastErr = error;
+          if (attempt + 1 < BAIDU_WEB_CHUNK_RETRIES && !options.isStopping()) {
+            await new Promise((r) => setTimeout(r, 1_000 * (attempt + 1)));
+          }
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error(`分片 ${partSeq} 上传失败`);
+    };
+
+    const workers = Array.from({ length: Math.min(concurrency, neededIndices.length) }, async () => {
+      while (true) {
+        if (options.isStopping()) throw new Error("百度网盘同步已停止");
+        const idx = nextCursor++;
+        if (idx >= neededIndices.length) return;
+        await uploadSinglePart(neededIndices[idx]!);
+      }
+    });
+    await Promise.all(workers);
+  } finally {
+    await handle.close().catch(() => {});
+  }
+
+  // 4. create 合并分片落盘
+  const createBody = new URLSearchParams({
+    path: fullRemotePath,
+    size: String(size),
+    isdir: "0",
+    rtype: "3",
+    uploadid: uploadId,
+    block_list: JSON.stringify(finalBlockMd5s),
+  });
+  const createRes = await fetchImpl(
+    `https://pan.baidu.com/api/create?isdir=0&rtype=3&clienttype=0&app_id=250528&web=1${bdstokenParam}`,
+    {
+      method: "POST",
+      headers: { ...baseHeaders(), "Content-Type": "application/x-www-form-urlencoded" },
+      body: createBody,
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  syncCookies(createRes);
+  if (!createRes.ok) {
+    throw new Error(`百度网页 create 合并失败: HTTP ${createRes.status}`);
+  }
+  const createJson = (await createRes.json()) as { errno?: number };
+  const createErrno = Number(createJson.errno ?? -1);
+  if (createErrno === -6) {
+    throw new ShareLinkError("百度网盘登录态已过期 (create errno=-6)");
+  }
+  if (createErrno !== 0) {
+    throw new Error(`百度网页 create 合并返回异常 (errno=${createErrno})`);
+  }
+
+  return { rapidUpload: false, chunks: neededIndices.length };
 }
 
 /** 异步执行 bypy 上传，使用 `-q -s 512M` 绕过百度 PCS 禁用分片接口（Error 31064），同时保持状态页和退出信号实时响应 */
@@ -240,7 +598,7 @@ async function runBypyUploadAsync(
 export async function uploadAndSharePackagesToBaidu(
   slug: string,
   packages: BaiduSyncPackage[],
-  runner: BypyRunner,
+  runner: BypyRunner | null,
   isStopping: () => boolean,
   onProgress?: (detail: string) => void,
 ): Promise<{
@@ -250,6 +608,12 @@ export async function uploadAndSharePackagesToBaidu(
   // 上传大体积安装包前先做服务端登录态校验与滚动 Cookie 刷新，杜绝传完几百 MB 后才发现 Cookie 失效
   onProgress?.("前置校验百度网盘 Cookie 登录态与保活");
   await maybeKeepAliveBaiduSession(true);
+
+  const hasWebCookie = Boolean(loadBaiduWebCookie());
+  const canFallbackBypy = Boolean(runner && hasBypyAuth());
+  if (!hasWebCookie && !canFallbackBypy) {
+    throw new Error("未配置百度网盘 Cookie (~/.bypy/cookie.txt) 且未授权 bypy，无法执行上传");
+  }
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `oss-pkg-${slug}-`));
   const packageHashes: Array<{ version: string; fileName: string; sha256: string }> = [];
@@ -274,10 +638,31 @@ export async function uploadAndSharePackagesToBaidu(
       packageHashes.push({ version: pkg.version, fileName: pkg.fileName, sha256 });
 
       const remotePath = `oss-index/${slug}/${pkg.version}/${pkg.fileName}`;
+      const fullRemotePath = `/apps/bypy/${remotePath}`;
       onProgress?.(`${stepPrefix} 上传至网盘 ${pkg.fileName}`);
-      workerLogger.info("baidu", `uploading ${pkg.fileName} to /apps/bypy/${remotePath}`);
+      workerLogger.info("baidu", `uploading ${pkg.fileName} to ${fullRemotePath}`);
       try {
-        await runBypyUploadAsync(runner, localFile, remotePath, size, isStopping);
+        if (hasWebCookie) {
+          try {
+            const startedAt = Date.now();
+            const res = await uploadFileToBaiduWeb(localFile, fullRemotePath, {
+              isStopping,
+              onProgress: (sub) => onProgress?.(`${stepPrefix} ${pkg.fileName} · ${sub}`),
+            });
+            const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1);
+            workerLogger.info("baidu", `web uploaded ${pkg.fileName} (${res.rapidUpload ? "秒传" : `${res.chunks} 分片`}, ${elapsedSec}s)`);
+          } catch (webErr) {
+            if (webErr instanceof ShareLinkError || isStopping() || !canFallbackBypy) {
+              throw webErr;
+            }
+            const msg = webErr instanceof Error ? webErr.message : String(webErr);
+            workerLogger.warn("baidu", `百度网页分片直传失败，回退 bypy 上传 ${pkg.fileName}: ${msg}`);
+            onProgress?.(`${stepPrefix} 回退 bypy 上传 ${pkg.fileName}`);
+            await runBypyUploadAsync(runner!, localFile, remotePath, size, isStopping);
+          }
+        } else {
+          await runBypyUploadAsync(runner!, localFile, remotePath, size, isStopping);
+        }
       } finally {
         fs.rmSync(localFile, { force: true });
       }

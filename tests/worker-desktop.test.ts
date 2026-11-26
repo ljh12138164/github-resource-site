@@ -1505,3 +1505,138 @@ test("downloadAndHashPackage cleans up partial file on mid-stream abort without 
   assert.equal(fs.existsSync(dest), false);
   assert.deepEqual(uncaught, []);
 });
+
+test("downloadAndHashPackage uses gh-proxy.com by default and falls back to direct GitHub on proxy error or SHA mismatch", async (t) => {
+  const {
+    buildProxiedReleaseUrl,
+    downloadAndHashPackage,
+    resolveGithubDownloadProxy,
+  } = await import("@openpick/worker-core/baidu");
+  const { createHash } = await import("node:crypto");
+
+  assert.equal(resolveGithubDownloadProxy({}), "https://gh-proxy.com/");
+  assert.equal(resolveGithubDownloadProxy({ GITHUB_DOWNLOAD_PROXY: "0" }), "");
+  assert.equal(
+    resolveGithubDownloadProxy({ GITHUB_DOWNLOAD_PROXY: "https://mirror.example.com" }),
+    "https://mirror.example.com/",
+  );
+  const releaseUrl = "https://github.com/openpick/demo/releases/download/v1.0.0/app.dmg";
+  assert.equal(
+    buildProxiedReleaseUrl(releaseUrl, "https://gh-proxy.com/"),
+    `https://gh-proxy.com/${releaseUrl}`,
+  );
+  assert.equal(buildProxiedReleaseUrl("https://evil.example.com/a.dmg", "https://gh-proxy.com/"), null);
+
+  const origFetch = globalThis.fetch;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-gh-proxy-test-"));
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const realPayload = Buffer.from("real-github-release-binary-payload");
+  const realSha = createHash("sha256").update(realPayload).digest("hex");
+
+  // 1. Proxy succeeds -> direct GitHub is NEVER touched
+  const seenUrls1: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    seenUrls1.push(href);
+    return new Response(realPayload, { status: 200, headers: { "content-type": "application/octet-stream" } });
+  }) as typeof fetch;
+
+  const dest1 = path.join(tmpDir, "via-proxy.dmg");
+  const res1 = await downloadAndHashPackage(releaseUrl, realSha, dest1);
+  assert.equal(res1.sha256, realSha);
+  assert.deepEqual(seenUrls1, [`https://gh-proxy.com/${releaseUrl}`]);
+
+  // 2. Proxy returns corrupted bytes (SHA mismatch) -> automatically falls back to direct GitHub and passes!
+  const seenUrls2: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    seenUrls2.push(href);
+    if (href.startsWith("https://gh-proxy.com/")) {
+      return new Response(Buffer.from("corrupted-proxy-bytes"), {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      });
+    }
+    return new Response(realPayload, { status: 200, headers: { "content-type": "application/octet-stream" } });
+  }) as typeof fetch;
+
+  const dest2 = path.join(tmpDir, "fallback.dmg");
+  const res2 = await downloadAndHashPackage(releaseUrl, realSha, dest2);
+  assert.equal(res2.sha256, realSha);
+  assert.deepEqual(seenUrls2, [`https://gh-proxy.com/${releaseUrl}`, releaseUrl]);
+});
+
+test("uploadFileToBaiduWeb supports instant rapidUpload and 4-way concurrent multipart superfile2 upload", async (t) => {
+  const { uploadFileToBaiduWeb } = await import("@openpick/worker-core/baidu");
+  const { createHash } = await import("node:crypto");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-baidu-web-test-"));
+  t.after(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // Create a 2.5 KiB file split into 3 chunks (chunkSizeBytes = 1024)
+  const localFile = path.join(tmpDir, "demo.bin");
+  const payload = Buffer.alloc(2560, 0x61);
+  payload.fill(0x62, 1024, 2048);
+  payload.fill(0x63, 2048, 2560);
+  fs.writeFileSync(localFile, payload);
+
+  const uploadedParts: number[] = [];
+  let createBlockList: string[] = [];
+
+  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.pathname === "/api/gettemplatevariable") {
+      return Response.json({ errno: 0, result: { bdstoken: "tok-test", loginstate: 1 } });
+    }
+    if (url.pathname === "/api/precreate") {
+      const body = new URLSearchParams(String(init?.body ?? ""));
+      if (body.get("path")?.includes("rapid")) {
+        return Response.json({ errno: 0, return_type: 2 });
+      }
+      return Response.json({ errno: 0, return_type: 1, uploadid: "up-123", block_list: [0, 1, 2] });
+    }
+    if (url.pathname === "/rest/2.0/pcs/file") {
+      return Response.json({ servers: [{ server: "https://c7.pcs.baidu.com" }] });
+    }
+    if (url.pathname === "/rest/2.0/pcs/superfile2") {
+      const seq = Number(url.searchParams.get("partseq"));
+      uploadedParts.push(seq);
+      const start = seq * 1024;
+      const md5 = createHash("md5").update(payload.subarray(start, Math.min(payload.length, start + 1024))).digest("hex");
+      return Response.json({ md5, partseq: String(seq) });
+    }
+    if (url.pathname === "/api/create") {
+      const body = new URLSearchParams(String(init?.body ?? ""));
+      createBlockList = JSON.parse(body.get("block_list") ?? "[]") as string[];
+      return Response.json({ errno: 0, fs_id: 999 });
+    }
+    return new Response("Not Found", { status: 404 });
+  }) as typeof fetch;
+
+  // 1. Instant rapid-upload path (0 chunks uploaded)
+  const rapid = await uploadFileToBaiduWeb(localFile, "/apps/bypy/oss-index/demo/1.0/rapid.bin", {
+    isStopping: () => false,
+    cookieOverride: "BDUSS=test; STOKEN=test",
+    fetchImpl: mockFetch,
+    chunkSizeBytes: 1024,
+  });
+  assert.deepEqual(rapid, { rapidUpload: true, chunks: 0 });
+  assert.equal(uploadedParts.length, 0);
+
+  // 2. Concurrent multipart upload path (3 chunks uploaded & merged via create)
+  const multi = await uploadFileToBaiduWeb(localFile, "/apps/bypy/oss-index/demo/1.0/demo.bin", {
+    isStopping: () => false,
+    cookieOverride: "BDUSS=test; STOKEN=test",
+    fetchImpl: mockFetch,
+    chunkSizeBytes: 1024,
+    concurrency: 3,
+  });
+  assert.deepEqual(multi, { rapidUpload: false, chunks: 3 });
+  assert.deepEqual(uploadedParts.sort((a, b) => a - b), [0, 1, 2]);
+  assert.equal(createBlockList.length, 3);
+});
