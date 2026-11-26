@@ -16,6 +16,11 @@ import { acquireCachedPackage } from "./package-cache.ts";
 
 const MAX_REDIRECT_HOPS = 5;
 const MAX_PACKAGE_BYTES = MAX_MIRROR_PACKAGE_BYTES; // 500 MiB safety & netdisk upload cap
+export const DOWNLOAD_HEADER_TIMEOUT_MS = 30_000;
+export const DOWNLOAD_TOTAL_TIMEOUT_MS = 180_000; // 单通道下载总上限 3 分钟
+export const DOWNLOAD_STALL_TIMEOUT_MS = 45_000; // 连续 45 秒无新字节判停滞
+export const PROXY_SLOW_CHECK_WINDOW_MS = 20_000; // gh-proxy 下载满 20 秒后评估均速
+export const PROXY_MIN_AVG_BYTES_PER_SEC = 150 * 1024; // 低于 150 KB/s 立即熔断回退直连 GitHub
 const BAIDU_KEEPALIVE_INTERVAL_MS = 3 * 3600_000; // 每 3 小时轻量心跳一次，刷新 PANPSC/STOKEN
 const BAIDU_WEB_CHUNK_SIZE = 4 * 1024 * 1024; // 百度网盘网页端标准 4 MiB 分片
 const BAIDU_WEB_SLICE_MD5_BYTES = 256 * 1024; // 秒传校验前 256 KiB slice-md5
@@ -143,9 +148,19 @@ export function resolveBypyRunner(): BypyRunner | null {
   return null;
 }
 
+export interface DownloadPackageOptions {
+  headerTimeoutMs?: number;
+  totalTimeoutMs?: number;
+  stallTimeoutMs?: number;
+  proxySlowWindowMs?: number;
+  proxyMinBytesPerSec?: number;
+}
+
 async function fetchReleaseResponse(
   initialUrl: string,
-  allowedProxyOrigin: string | null = null,
+  allowedProxyOrigin: string | null,
+  signal: AbortSignal,
+  headerTimeoutMs: number,
 ): Promise<Response> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -163,11 +178,24 @@ async function fetchReleaseResponse(
     if (!allowedDirect && !allowedProxy) {
       throw new Error(`拒绝访问非允许的安装包下载地址: ${currentUrl}`);
     }
-    const res = await fetch(currentUrl, {
-      headers: { "User-Agent": "oss-index" },
-      redirect: "manual",
-      signal: AbortSignal.timeout(300_000),
-    });
+    const hopCtrl = new AbortController();
+    const onParentAbort = () => hopCtrl.abort(signal.reason);
+    if (signal.aborted) hopCtrl.abort(signal.reason);
+    else signal.addEventListener("abort", onParentAbort, { once: true });
+    const headerTimer = setTimeout(() => {
+      hopCtrl.abort(new Error(`连接/响应头超时 (${Math.round(headerTimeoutMs / 1000)}s): ${currentUrl}`));
+    }, headerTimeoutMs);
+    let res: Response;
+    try {
+      res = await fetch(currentUrl, {
+        headers: { "User-Agent": "oss-index" },
+        redirect: "manual",
+        signal: hopCtrl.signal,
+      });
+    } finally {
+      clearTimeout(headerTimer);
+      signal.removeEventListener("abort", onParentAbort);
+    }
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       if (!location) throw new Error(`重定向响应缺少 Location 头: ${currentUrl}`);
@@ -184,38 +212,66 @@ async function streamDownloadAndVerify(
   expectedSha256: string,
   destPath: string,
   allowedProxyOrigin: string | null = null,
+  opts: DownloadPackageOptions = {},
 ): Promise<{ sha256: string; md5: string; size: number }> {
-  const res = await fetchReleaseResponse(downloadUrl, allowedProxyOrigin);
-  if (!res.ok) {
-    throw new Error(`下载失败 (${res.status}): ${downloadUrl}`);
-  }
-  const contentType = res.headers.get("content-type") ?? "";
-  if (contentType.includes("text/html")) {
-    throw new Error(`拒绝保存 HTML 错误页 (${contentType}): ${downloadUrl}`);
-  }
-  if (!res.body) {
-    throw new Error(`下载响应无正文流: ${downloadUrl}`);
-  }
-  const declaredLen = Number(res.headers.get("content-length") ?? "");
-  if (Number.isFinite(declaredLen) && declaredLen > MAX_PACKAGE_BYTES) {
-    await res.body.cancel().catch(() => {});
-    throw new Error(
-      `安装包体积超过 500 MB 上限 (${(declaredLen / (1024 * 1024)).toFixed(1)} MB): ${downloadUrl}`,
-    );
-  }
+  const headerTimeoutMs = opts.headerTimeoutMs ?? DOWNLOAD_HEADER_TIMEOUT_MS;
+  const totalTimeoutMs = opts.totalTimeoutMs ?? DOWNLOAD_TOTAL_TIMEOUT_MS;
+  const stallTimeoutMs = opts.stallTimeoutMs ?? DOWNLOAD_STALL_TIMEOUT_MS;
+  const enforceSlowGuard = Boolean(allowedProxyOrigin);
+  const slowWindowMs = opts.proxySlowWindowMs ?? PROXY_SLOW_CHECK_WINDOW_MS;
+  const minBytesPerSec = opts.proxyMinBytesPerSec ?? PROXY_MIN_AVG_BYTES_PER_SEC;
 
-  const sha256Hash = createHash("sha256");
-  const md5Hash = createHash("md5");
-  const reader = res.body.getReader();
-  const handle = await fs.promises.open(destPath, "w");
+  const ctrl = new AbortController();
+  const totalTimer = setTimeout(() => {
+    ctrl.abort(new Error(`下载超时（已超过 ${Math.round(totalTimeoutMs / 1000)}s 上限）: ${downloadUrl}`));
+  }, totalTimeoutMs);
+
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetStallTimer = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      ctrl.abort(new Error(`下载停滞（连续 ${Math.round(stallTimeoutMs / 1000)}s 无新数据）: ${downloadUrl}`));
+    }, stallTimeoutMs);
+  };
+
+  let handle: fs.promises.FileHandle | null = null;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let totalBytes = 0;
   let succeeded = false;
+  const sha256Hash = createHash("sha256");
+  const md5Hash = createHash("md5");
 
   try {
+    const res = await fetchReleaseResponse(downloadUrl, allowedProxyOrigin, ctrl.signal, headerTimeoutMs);
+    if (!res.ok) {
+      throw new Error(`下载失败 (${res.status}): ${downloadUrl}`);
+    }
+    const contentType = res.headers.get("content-type") ?? "";
+    if (contentType.includes("text/html")) {
+      throw new Error(`拒绝保存 HTML 错误页 (${contentType}): ${downloadUrl}`);
+    }
+    if (!res.body) {
+      throw new Error(`下载响应无正文流: ${downloadUrl}`);
+    }
+    const declaredLen = Number(res.headers.get("content-length") ?? "");
+    const hasDeclaredLen = Number.isFinite(declaredLen) && declaredLen > 0;
+    if (hasDeclaredLen && declaredLen > MAX_PACKAGE_BYTES) {
+      await res.body.cancel().catch(() => {});
+      throw new Error(
+        `安装包体积超过 500 MB 上限 (${(declaredLen / (1024 * 1024)).toFixed(1)} MB): ${downloadUrl}`,
+      );
+    }
+
+    reader = res.body.getReader();
+    handle = await fs.promises.open(destPath, "w");
+    const streamStartedAt = Date.now();
+    resetStallTimer();
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
+      resetStallTimer();
       totalBytes += value.byteLength;
       if (totalBytes > MAX_PACKAGE_BYTES) {
         throw new Error(`安装包体积超过安全上限 (${MAX_PACKAGE_BYTES} bytes): ${downloadUrl}`);
@@ -230,13 +286,30 @@ async function streamDownloadAndVerify(
         }
         offset += bytesWritten;
       }
+
+      if (enforceSlowGuard && slowWindowMs > 0 && minBytesPerSec > 0) {
+        const elapsedMs = Date.now() - streamStartedAt;
+        if (elapsedMs >= slowWindowMs) {
+          const remainingBytes = hasDeclaredLen ? declaredLen - totalBytes : Infinity;
+          const avgBytesPerSec = totalBytes / (elapsedMs / 1000);
+          if (remainingBytes > 512 * 1024 && avgBytesPerSec < minBytesPerSec) {
+            const avgKbs = (avgBytesPerSec / 1024).toFixed(1);
+            const minKbs = (minBytesPerSec / 1024).toFixed(0);
+            throw new Error(`代理下载过慢 (${avgKbs} KB/s < ${minKbs} KB/s)，触发快速切换: ${downloadUrl}`);
+          }
+        }
+      }
     }
     succeeded = true;
   } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
+    const abortReason = ctrl.signal.aborted && ctrl.signal.reason instanceof Error ? ctrl.signal.reason : null;
+    if (!ctrl.signal.aborted) ctrl.abort();
+    await reader?.cancel().catch(() => {});
+    throw abortReason ?? error;
   } finally {
-    await handle.close().catch(() => {});
+    clearTimeout(totalTimer);
+    if (stallTimer) clearTimeout(stallTimer);
+    await handle?.close().catch(() => {});
     if (!succeeded) {
       fs.rmSync(destPath, { force: true });
     }
@@ -258,6 +331,7 @@ export async function downloadAndHashPackage(
   url: string,
   expectedSha256: string,
   destPath: string,
+  opts: DownloadPackageOptions = {},
 ): Promise<{ sha256: string; md5: string; size: number }> {
   if (!isAllowedPackageDownloadUrl(url)) {
     throw new Error(`拒绝访问非允许的安装包下载地址: ${url}`);
@@ -267,7 +341,7 @@ export async function downloadAndHashPackage(
   if (proxiedUrl) {
     const proxyOrigin = new URL(proxyBase).origin;
     try {
-      return await streamDownloadAndVerify(proxiedUrl, expectedSha256, destPath, proxyOrigin);
+      return await streamDownloadAndVerify(proxiedUrl, expectedSha256, destPath, proxyOrigin, opts);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.includes("安装包体积超过")) {
@@ -276,7 +350,7 @@ export async function downloadAndHashPackage(
       workerLogger.warn("download", `gh-proxy 下载失败，自动回退直连 GitHub: ${msg}`);
     }
   }
-  return streamDownloadAndVerify(url, expectedSha256, destPath, null);
+  return streamDownloadAndVerify(url, expectedSha256, destPath, null, opts);
 }
 
 /** 扫描本地文件，流式计算百度网页分片上传所需的整包 MD5、前 256KiB slice-md5 及每个 4MiB 分片 MD5 */

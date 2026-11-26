@@ -1735,3 +1735,69 @@ test("runWithConcurrency bounds parallelism and workerSoftwareListQuery accepts 
   assert.equal(parsed.hasMirrorPackages, "true");
   assert.equal(parsed.limit, 200);
 });
+
+test("downloadAndHashPackage aborts slow gh-proxy streams quickly and falls back to direct GitHub", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const {
+    downloadAndHashPackage,
+    DOWNLOAD_TOTAL_TIMEOUT_MS,
+    PROXY_SLOW_CHECK_WINDOW_MS,
+  } = await import("@openpick/worker-core/baidu");
+
+  assert.equal(DOWNLOAD_TOTAL_TIMEOUT_MS, 180_000);
+  assert.equal(PROXY_SLOW_CHECK_WINDOW_MS, 20_000);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-slow-proxy-test-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const payload = Buffer.from("fast-direct-github-release-payload-ok");
+  const expectedSha = createHash("sha256").update(payload).digest("hex");
+  const releaseUrl = "https://github.com/demo/app/releases/download/v2.0.0/app.zip";
+  const seenUrls: string[] = [];
+
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    seenUrls.push(u);
+    if (u.startsWith("https://gh-proxy.com/")) {
+      // Simulate slow gh-proxy dribbling tiny chunks for a large declared file
+      let sent = 0;
+      const slowStream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((r) => setTimeout(r, 30));
+          sent++;
+          if (sent <= 10) controller.enqueue(new Uint8Array(64));
+          else controller.close();
+        },
+      });
+      return new Response(slowStream, {
+        status: 200,
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-length": String(10 * 1024 * 1024),
+        },
+      });
+    }
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(payload.length),
+      },
+    });
+  }) as typeof fetch;
+
+  const dest = path.join(tmpDir, "app.zip");
+  const res = await downloadAndHashPackage(releaseUrl, expectedSha, dest, {
+    proxySlowWindowMs: 50,
+    proxyMinBytesPerSec: 150 * 1024,
+  });
+
+  assert.equal(res.sha256, expectedSha);
+  assert.equal(res.size, payload.length);
+  assert.deepEqual(seenUrls, [`https://gh-proxy.com/${releaseUrl}`, releaseUrl]);
+});
