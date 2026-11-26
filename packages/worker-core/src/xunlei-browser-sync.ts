@@ -873,7 +873,7 @@ async function readVisibleXunleiToastError(cdp: XunleiCdpClient): Promise<string
       for (const el of els) {
         if (el.offsetParent === null) continue;
         const text = (el.textContent || "").trim().replace(/\\s+/g, " ");
-        if (text && /(?:已存在|重名|名称重复|敏感|违规|违禁|非法|不能包含|创建失败|上传失败|空间不足|容量不足|文件过大|无法上传|操作失败)/.test(text)) {
+        if (text && /(?:已存在|重名|名称重复|敏感|违规|违禁|非法|不能包含|创建失败|上传失败|空间不足|容量不足|文件过大|无法上传|操作失败|不超过\s*1\s*GB|超过\s*1\s*GB|请使用迅雷客户端上传|单次上传数量不允许超过)/.test(text)) {
           return text.slice(0, 120);
         }
       }
@@ -1100,7 +1100,7 @@ async function uploadFilesIntoCurrentFolder(
 
         // Check visible error toasts or transfer-panel failure messages so blocked/failed uploads fail fast instead of stalling 20 min
         const toastErr = await readVisibleXunleiToastError(cdp);
-        if (toastErr && /(?:上传失败|违规|违禁|敏感|禁止上传|空间不足|容量不足|文件过大|无法上传)/.test(toastErr)) {
+        if (toastErr && /(?:上传失败|违规|违禁|敏感|禁止上传|空间不足|容量不足|文件过大|无法上传|不超过\s*1\s*GB|超过\s*1\s*GB|请使用迅雷客户端上传|单次上传数量不允许超过)/.test(toastErr)) {
           throw new XunleiUploadFailedError(`迅雷网页提示上传失败：${toastErr}`);
         }
 
@@ -1684,6 +1684,12 @@ export async function runXunleiBrowserSweep(
         } catch (error) {
           if (!opts.daemon) throw error;
           const msg = error instanceof Error ? error.message : String(error);
+          if (msg.includes("安装包体积超过")) {
+            markXunleiSlugCooldown(slug, 24 * 60 * 60_000, "安装包超过 500 MB 上限");
+            hooks?.onItemStatus?.(slug, "skipped", "安装包超过 500 MB 上限，已跳过");
+            log("info", `跳过 ${slug}（${msg}）`);
+            continue;
+          }
           hooks?.onItemStatus?.(slug, "skipped", `GitHub 下载失败，下轮重试: ${msg}`);
           log("warn", `跳过 ${slug}（GitHub 下载暂时失败，未触达迅雷，下轮重试）：${msg}`);
           continue;

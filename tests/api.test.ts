@@ -1446,3 +1446,65 @@ test("discovery safety prefilter rejects ad-relays/NSFW/benchmarks/scaffolds and
     LlmSafetyRefusalError,
   );
 });
+
+test("500MB package size filter parses size labels, excludes oversized mirror packages, and rejects >500MB Content-Length before streaming", async (t) => {
+  const {
+    findOversizedPackage,
+    isPackageOverSizeLimit,
+    MAX_MIRROR_PACKAGE_BYTES,
+    parsePackageSizeBytes,
+    selectMirrorPackages,
+  } = await import("@openpick/shared/mirror-packages");
+  const { downloadAndHashPackage } = await import("@openpick/worker-core/baidu");
+
+  assert.equal(MAX_MIRROR_PACKAGE_BYTES, 500 * 1024 * 1024);
+  assert.equal(parsePackageSizeBytes("500 MB"), 500 * 1024 * 1024);
+  assert.equal(parsePackageSizeBytes("1.25 GB"), Math.round(1.25 * 1024 ** 3));
+  assert.equal(parsePackageSizeBytes("64.5 KB"), Math.round(64.5 * 1024));
+  assert.equal(parsePackageSizeBytes(""), null);
+
+  assert.equal(isPackageOverSizeLimit({ sizeLabel: "500 MB" }), false);
+  assert.equal(isPackageOverSizeLimit({ sizeLabel: "501 MB" }), true);
+  assert.equal(isPackageOverSizeLimit({ sizeLabel: "1.1 GB" }), true);
+
+  const pkgs = [
+    { version: "v1.0", os: "Windows", arch: "x64", fileName: "BigSetup.exe", sizeLabel: "1.2 GB" },
+    { version: "v1.0", os: "macOS", arch: "arm64", fileName: "LightApp.dmg", sizeLabel: "120 MB" },
+  ];
+  assert.equal(findOversizedPackage(pkgs)?.fileName, "BigSetup.exe");
+  assert.deepEqual(
+    selectMirrorPackages(pkgs).map((p) => p.fileName),
+    ["LightApp.dmg"],
+  );
+
+  const origFetch = globalThis.fetch;
+  const dir = await mkdtemp(path.join(tmpdir(), "openpick-oversize-dl-"));
+  t.after(async () => {
+    globalThis.fetch = origFetch;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    return new Response(new Uint8Array(16), {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(600 * 1024 * 1024),
+      },
+    });
+  }) as typeof fetch;
+
+  await assert.rejects(
+    () =>
+      downloadAndHashPackage(
+        "https://github.com/ollama/ollama/releases/download/v0.9.0/OllamaSetup.exe",
+        "",
+        path.join(dir, "OllamaSetup.exe"),
+      ),
+    /安装包体积超过 500 MB 上限/,
+  );
+  // Must NOT fall back to direct GitHub when rejected for >500MB size limit
+  assert.equal(fetchCalls, 1);
+});

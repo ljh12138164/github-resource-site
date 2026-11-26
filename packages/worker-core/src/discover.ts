@@ -1,6 +1,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  findOversizedPackage,
+  MAX_MIRROR_PACKAGE_BYTES,
+  selectPreferredPackages,
+} from "@openpick/shared/mirror-packages";
+import {
   buildWideDiscoveryBuckets,
   detectDisqualifiedDiscoveryRepo,
   inspectGithubRepoClues,
@@ -356,6 +361,31 @@ export async function discoverGithubSoftwareWithAi(options: {
             });
             cacheDirty = true;
             workerLogger.info("discover", `prefilter rejected ${repo.fullName} via README`, { reason: readmeDisqualified });
+            continue;
+          }
+          const preferredReleasePkgs = selectPreferredPackages(
+            clues.releasePackages.map((pkg) => ({ ...pkg, version: clues.releaseTag || "latest" })),
+          );
+          const oversizedPkg = findOversizedPackage(preferredReleasePkgs, MAX_MIRROR_PACKAGE_BYTES);
+          if (oversizedPkg) {
+            const sizeDesc = oversizedPkg.sizeLabel || ">500 MB";
+            const reason = `安装包体积超过 500 MB 上限（${oversizedPkg.fileName}: ${sizeDesc}）`;
+            reviewCache.set(repo.id, {
+              githubRepoId: repo.id,
+              fullName: repo.fullName,
+              verdict: "prefilter_reject",
+              canRunStandalone: false,
+              softwareType: "non_software",
+              confidence: "high",
+              canIndex: false,
+              reason,
+              reviewedAt: new Date().toISOString(),
+            });
+            cacheDirty = true;
+            workerLogger.info("discover", `prefilter rejected oversized software ${repo.fullName}`, {
+              fileName: oversizedPkg.fileName,
+              sizeLabel: sizeDesc,
+            });
             continue;
           }
           const ingest = verifyRepoIngestEligibility({

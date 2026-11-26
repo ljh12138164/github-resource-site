@@ -9,11 +9,12 @@ import {
   loadBaiduWebCookie,
   mergeBaiduSetCookies,
 } from "@openpick/server-core/baidu";
+import { MAX_MIRROR_PACKAGE_BYTES } from "@openpick/shared/mirror-packages";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
 
 const MAX_REDIRECT_HOPS = 5;
-const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB safety cap
+const MAX_PACKAGE_BYTES = MAX_MIRROR_PACKAGE_BYTES; // 500 MiB safety & netdisk upload cap
 const BAIDU_KEEPALIVE_INTERVAL_MS = 3 * 3600_000; // 每 3 小时轻量心跳一次，刷新 PANPSC/STOKEN
 const BAIDU_WEB_CHUNK_SIZE = 4 * 1024 * 1024; // 百度网盘网页端标准 4 MiB 分片
 const BAIDU_WEB_SLICE_MD5_BYTES = 256 * 1024; // 秒传校验前 256 KiB slice-md5
@@ -194,6 +195,13 @@ async function streamDownloadAndVerify(
   if (!res.body) {
     throw new Error(`下载响应无正文流: ${downloadUrl}`);
   }
+  const declaredLen = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_PACKAGE_BYTES) {
+    await res.body.cancel().catch(() => {});
+    throw new Error(
+      `安装包体积超过 500 MB 上限 (${(declaredLen / (1024 * 1024)).toFixed(1)} MB): ${downloadUrl}`,
+    );
+  }
 
   const sha256Hash = createHash("sha256");
   const md5Hash = createHash("md5");
@@ -261,6 +269,9 @@ export async function downloadAndHashPackage(
       return await streamDownloadAndVerify(proxiedUrl, expectedSha256, destPath, proxyOrigin);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes("安装包体积超过")) {
+        throw error;
+      }
       workerLogger.warn("download", `gh-proxy 下载失败，自动回退直连 GitHub: ${msg}`);
     }
   }
