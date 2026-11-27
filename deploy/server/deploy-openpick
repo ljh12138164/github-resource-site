@@ -1,35 +1,159 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 1 || ! "$1" =~ ^sha-[0-9a-f]{40}$ ]]; then
+STACK=/opt/stacks/openpick
+NGINX_BIN=/www/server/nginx/sbin/nginx
+NGINX_CONF=/www/server/nginx/conf/nginx.conf
+NGINX_SITE_CONF=/www/server/panel/vhost/nginx/software.ljhboard.cn.conf
+TAG=${1:-}
+
+if [[ $# -ne 1 || ! "$TAG" =~ ^sha-[0-9a-f]{40}$ ]]; then
   printf 'Invalid release tag.\n' >&2
   exit 2
 fi
 
-cd /opt/stacks/openpick
+test -s "$STACK/.env"
+cd "$STACK"
+
 exec 9>/run/lock/openpick-deploy.lock
-flock -n 9
+flock -n 9 || exit 3
 
-export IMAGE_TAG="$1"
-previous_tag=$(cat active-image 2>/dev/null || true)
-gzip -dc | docker load
-docker image inspect "github-resource-site:$IMAGE_TAG" >/dev/null
-docker compose up -d --wait --wait-timeout 90 postgres
-docker compose run --rm --no-deps web bun scripts/db.mjs
+TEMP=$(mktemp -d /tmp/openpick-release.XXXXXX)
+trap 'rm -rf "$TEMP"' EXIT
 
-if docker compose up -d --no-deps --wait --wait-timeout 90 web \
-  && curl -fsS --max-time 5 http://127.0.0.1:18105/api/ready \
-  && curl -fsS --max-time 5 http://127.0.0.1:18105/ -o /dev/null; then
-  printf '%s\n' "$IMAGE_TAG" > active-image.next
-  mv active-image.next active-image
-  printf '\nOpenPick is healthy at %s.\n' "$IMAGE_TAG"
-  exit 0
+cat > "$TEMP/bundle.tar.gz"
+
+# Extract only expected regular files, never archive paths or symlinks.
+FILES=(
+  image.tar
+  deploy/compose.yaml
+  deploy/server/deploy-openpick
+  deploy/server/openpick-deploy-gate
+  deploy/server/openpick-deploy.sudoers
+  deploy/server/software.ljhboard.cn.conf
+)
+
+tar -tzf "$TEMP/bundle.tar.gz" | sort > "$TEMP/entries"
+printf '%s\n' "${FILES[@]}" | sort | cmp -s - "$TEMP/entries"
+tar -tvzf "$TEMP/bundle.tar.gz" | awk 'substr($0,1,1)!="-" {bad=1} END {exit bad}'
+
+for file in "${FILES[@]}"; do
+  mkdir -p "$TEMP/$(dirname "$file")"
+  tar -xOzf "$TEMP/bundle.tar.gz" "$file" > "$TEMP/$file"
+done
+
+bash -n "$TEMP/deploy/server/deploy-openpick"
+bash -n "$TEMP/deploy/server/openpick-deploy-gate"
+visudo -cf "$TEMP/deploy/server/openpick-deploy.sudoers"
+
+docker load -i "$TEMP/image.tar"
+docker image inspect "github-resource-site:$TAG" >/dev/null
+
+# Keep configuration, Nginx vhost, and privileged entrypoints together for rollback.
+mkdir -p "$STACK/backups"
+BACKUP=$(mktemp -d "$STACK/backups/backup-${TAG}.XXXXXX")
+chmod 700 "$BACKUP"
+
+MANAGED=(
+  /usr/local/sbin/deploy-openpick
+  /usr/local/bin/openpick-deploy-gate
+  /etc/sudoers.d/openpick-deploy
+)
+for file in "${MANAGED[@]}"; do
+  cp -p "$file" "$BACKUP/$(basename "$file")"
+done
+
+HAS_PREVIOUS_COMPOSE=0
+if test -f "$STACK/compose.yaml"; then
+  cp -p "$STACK/compose.yaml" "$BACKUP/previous.compose.yaml"
+  HAS_PREVIOUS_COMPOSE=1
 fi
 
-docker compose logs --tail 50 web >&2
-if [[ -n "$previous_tag" ]]; then
-  IMAGE_TAG="$previous_tag" docker compose up -d --no-deps --wait --wait-timeout 90 web
+HAS_PREVIOUS_NGINX=0
+if test -f "$NGINX_SITE_CONF"; then
+  cp -p "$NGINX_SITE_CONF" "$BACKUP/previous.nginx.conf"
+  HAS_PREVIOUS_NGINX=1
+fi
+
+PREVIOUS_TAG=''
+if test -f "$STACK/active-image"; then
+  PREVIOUS_TAG=$(tr -d '\r\n' < "$STACK/active-image")
+  if [[ -n "$PREVIOUS_TAG" && ! "$PREVIOUS_TAG" =~ ^sha-[0-9a-f]{40}$ ]]; then
+    printf 'Invalid previous active-image tag.\n' >&2
+    exit 2
+  fi
+fi
+
+healthy() {
+  for _ in {1..30}; do
+    if curl -fsS --max-time 5 http://127.0.0.1:18105/api/ready >/dev/null &&
+       curl -fsS --max-time 10 http://127.0.0.1:18105/ -o /dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+reload_nginx() {
+  "$NGINX_BIN" -t -c "$NGINX_CONF"
+  "$NGINX_BIN" -s reload -c "$NGINX_CONF"
+}
+
+rollback() {
+  trap - ERR
+  docker compose --project-directory "$STACK" logs --tail 50 web >&2 || true
+
+  for file in "${MANAGED[@]}"; do
+    cp -p "$BACKUP/$(basename "$file")" "$file"
+  done
+
+  if [[ "$HAS_PREVIOUS_NGINX" -eq 1 ]]; then
+    install -m 644 "$BACKUP/previous.nginx.conf" "$NGINX_SITE_CONF"
+    reload_nginx || true
+  fi
+
+  if [[ "$HAS_PREVIOUS_COMPOSE" -eq 1 ]]; then
+    install -m 644 "$BACKUP/previous.compose.yaml" "$STACK/compose.yaml"
+  fi
+
+  if [[ -n "$PREVIOUS_TAG" ]]; then
+    IMAGE_TAG="$PREVIOUS_TAG" docker compose --project-directory "$STACK" up -d --no-deps --wait --wait-timeout 90 web
+    healthy || {
+      printf 'Rollback health check failed.\n' >&2
+      exit 5
+    }
+    printf 'Rolled back to %s.\n' "$PREVIOUS_TAG" >&2
+  else
+    docker compose --project-directory "$STACK" stop web || true
+    printf 'Initial release failed; web stopped.\n' >&2
+  fi
+  exit 4
+}
+
+trap rollback ERR
+
+install -m 644 "$TEMP/deploy/compose.yaml" "$STACK/compose.yaml"
+export IMAGE_TAG="$TAG"
+
+docker compose --project-directory "$STACK" up -d --wait --wait-timeout 90 postgres
+docker compose --project-directory "$STACK" run --rm --no-deps web bun scripts/db.mjs
+docker compose --project-directory "$STACK" up -d --no-deps --wait --wait-timeout 90 web
+healthy
+
+if [[ ! -f "$NGINX_SITE_CONF" ]] || ! cmp -s "$TEMP/deploy/server/software.ljhboard.cn.conf" "$NGINX_SITE_CONF"; then
+  install -m 644 "$TEMP/deploy/server/software.ljhboard.cn.conf" "$NGINX_SITE_CONF"
+  reload_nginx
 else
-  docker compose stop web
+  "$NGINX_BIN" -t -c "$NGINX_CONF"
 fi
-exit 1
+
+install -m 755 "$TEMP/deploy/server/deploy-openpick" /usr/local/sbin/deploy-openpick
+install -m 755 "$TEMP/deploy/server/openpick-deploy-gate" /usr/local/bin/openpick-deploy-gate
+install -m 440 "$TEMP/deploy/server/openpick-deploy.sudoers" /etc/sudoers.d/openpick-deploy
+
+printf '%s\n' "$TAG" > "$STACK/active-image.next"
+mv "$STACK/active-image.next" "$STACK/active-image"
+
+trap - ERR
+printf '\nOpenPick is healthy at %s.\n' "$TAG"
