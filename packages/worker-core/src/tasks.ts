@@ -34,6 +34,7 @@ import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
 import { hasPan123Config, uploadAndSharePackagesToPan123 } from "./pan123.ts";
+import { fetchSiteWithRetry, isTransientSiteError, shouldPersistDiscoverRejection } from "./remote-http.ts";
 import { workerStatus } from "./status.ts";
 
 /** 单轮巡检各流水线阶段的执行统计，用于决定下轮退避间隔 */
@@ -49,6 +50,7 @@ export interface SweepMetrics {
 }
 
 export const DISCOVER_FAILURE_COOLDOWN_MS = 6 * 3600_000;
+export const DISCOVER_TRANSIENT_COOLDOWN_MS = 15 * 60_000;
 export const DISCOVER_IDLE_COOLDOWN_MS = 3 * 60_000;
 export const DISCOVER_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 export const META_SYNC_COOLDOWN_MS = 6 * 3600_000;
@@ -116,9 +118,14 @@ function shouldRunDiscoverStage(config: WorkerConfig, now = Date.now()): boolean
   return now >= nextDiscoverAllowedAt;
 }
 
-function markDiscoverCandidateFailure(slug: string, repositoryUrl: string, now = Date.now()): void {
-  markCooldown(discoverSlugCooldown, slug, DISCOVER_FAILURE_COOLDOWN_MS, now);
-  markCooldown(discoverRepoCooldown, repositoryUrl, DISCOVER_FAILURE_COOLDOWN_MS, now);
+function markDiscoverCandidateFailure(
+  slug: string,
+  repositoryUrl: string,
+  ttlMs = DISCOVER_FAILURE_COOLDOWN_MS,
+  now = Date.now(),
+): void {
+  markCooldown(discoverSlugCooldown, slug, ttlMs, now);
+  markCooldown(discoverRepoCooldown, repositoryUrl, ttlMs, now);
 }
 
 /**
@@ -232,13 +239,16 @@ export async function discoverGithubSoftwareStage(
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      markDiscoverCandidateFailure(cand.slug, cand.repositoryUrl);
-      if (cand.githubRepoId) {
+      const persistRejection = shouldPersistDiscoverRejection(error);
+      const cooldownMs = persistRejection ? DISCOVER_FAILURE_COOLDOWN_MS : DISCOVER_TRANSIENT_COOLDOWN_MS;
+      markDiscoverCandidateFailure(cand.slug, cand.repositoryUrl, cooldownMs);
+      if (cand.githubRepoId && persistRejection) {
         await recordDiscoverRejection(config.reviewOutDir, cand.githubRepoId, cand.name, `入库总结失败：${msg}`).catch(() => {});
       }
       workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
         error: msg,
-        cooldownHours: DISCOVER_FAILURE_COOLDOWN_MS / 3600_000,
+        transient: !persistRejection,
+        cooldownMinutes: Math.round(cooldownMs / 60_000),
       });
     }
   }
@@ -818,10 +828,20 @@ async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL, retrySta
     }
     throw new Error(message, { cause });
   };
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${config.workerToken}` },
-    signal: AbortSignal.timeout(15_000),
-  }).catch(handleReadFailure);
+  const isStateEndpoint = url.pathname.endsWith("/state");
+  const res = await fetchSiteWithRetry(
+    url,
+    {
+      headers: { Authorization: `Bearer ${config.workerToken}` },
+    },
+    {
+      label: url.pathname,
+      timeoutMs: 25_000,
+      // /api/worker/state 已由 runner 层的 RetryableWorkerStateError 负责退避重试；其余分页查询在调用内重试
+      maxAttempts: isStateEndpoint ? 1 : 3,
+      baseDelayMs: 1_500,
+    },
+  ).catch(handleReadFailure);
   if (!res.ok) {
     const message = `${endpoint}: HTTP ${res.status}`;
     void res.body?.cancel().catch(() => {});
@@ -844,16 +864,29 @@ async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState
 
 async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput): Promise<void> {
   if (!config.workerToken) throw new Error("远程模式缺少 WORKER_TOKEN 或 ADMIN_TOKEN");
-  const res = await fetch(`${config.siteUrl}/api/worker/ingest`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${config.workerToken}`,
+  const res = await fetchSiteWithRetry(
+    `${config.siteUrl}/api/worker/ingest`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.workerToken}`,
+      },
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`回传远程写入失败 (${payload.action}:${payload.slug}): HTTP ${res.status}`);
+    {
+      label: `/api/worker/ingest (${payload.action}:${payload.slug})`,
+      timeoutMs: 25_000,
+      maxAttempts: 4,
+      baseDelayMs: 2_000,
+    },
+  );
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    throw new Error(
+      `回传远程写入失败 (${payload.action}:${payload.slug}): HTTP ${res.status}${errBody ? ` ${errBody.slice(0, 120)}` : ""}`,
+    );
+  }
 }
 
 async function runRemoteAiStages(
@@ -986,14 +1019,22 @@ async function runRemoteAiStages(
         });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        markDiscoverCandidateFailure(cand.slug, cand.repositoryUrl);
-        if (cand.githubRepoId) {
+        const persistRejection = shouldPersistDiscoverRejection(error);
+        const cooldownMs = persistRejection ? DISCOVER_FAILURE_COOLDOWN_MS : DISCOVER_TRANSIENT_COOLDOWN_MS;
+        markDiscoverCandidateFailure(cand.slug, cand.repositoryUrl, cooldownMs);
+        if (cand.githubRepoId && persistRejection) {
           await recordDiscoverRejection(config.reviewOutDir, cand.githubRepoId, cand.name, `入库总结失败：${msg}`).catch(() => {});
         }
-        workerStatus.upsertQueueItem("discover", cand.slug, "failed", msg);
+        workerStatus.upsertQueueItem(
+          "discover",
+          cand.slug,
+          "failed",
+          isTransientSiteError(error) ? `网络/回写临时超时，稍后重试: ${msg}` : msg,
+        );
         workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
           error: msg,
-          cooldownHours: DISCOVER_FAILURE_COOLDOWN_MS / 3600_000,
+          transient: !persistRejection,
+          cooldownMinutes: Math.round(cooldownMs / 60_000),
         });
       } finally {
         workerStatus.clearCurrentTask("discover");

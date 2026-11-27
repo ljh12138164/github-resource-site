@@ -3,6 +3,7 @@ import { checkBaiduShareLink } from "@openpick/server-core/baidu";
 import { clearBaiduMirror } from "@openpick/server-core/catalog-store";
 import { db, software } from "@openpick/server-core/db";
 import { workerLogger } from "./logger.ts";
+import { fetchSiteWithRetry } from "./remote-http.ts";
 
 export interface BaiduCheckInProcessOptions {
   siteUrl?: string;
@@ -48,7 +49,12 @@ export async function runBaiduCheckInProcess(
 
   let targets: Array<{ id: number; slug: string; baiduUrl: string }> = [];
   if (siteUrl) {
-    const listRes = await fetch(`${siteUrl}/api/software`, { signal: AbortSignal.timeout(15_000) });
+    const listRes = await fetchSiteWithRetry(`${siteUrl}/api/software`, {}, {
+      label: "/api/software",
+      timeoutMs: 20_000,
+      maxAttempts: 3,
+      signal,
+    });
     if (!listRes.ok) throw new Error(`拉取线上目录失败: HTTP ${listRes.status}`);
     const { items } = (await listRes.json()) as {
       items: Array<{ slug: string; hasBaidu?: boolean }>;
@@ -56,10 +62,13 @@ export async function runBaiduCheckInProcess(
     const candidates = items.filter((i) => i.hasBaidu && (!slugFilter || i.slug === slugFilter));
     for (const entry of candidates) {
       if (signal.aborted) break;
-      const detailRes = await fetch(`${siteUrl}/api/software/${encodeURIComponent(entry.slug)}`, {
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!detailRes.ok) continue;
+      const detailRes = await fetchSiteWithRetry(`${siteUrl}/api/software/${encodeURIComponent(entry.slug)}`, {}, {
+        label: `/api/software/${entry.slug}`,
+        timeoutMs: 20_000,
+        maxAttempts: 3,
+        signal,
+      }).catch(() => null);
+      if (!detailRes?.ok) continue;
       const detail = (await detailRes.json()) as { item?: { id?: number; baiduUrl?: string } };
       if (detail.item?.baiduUrl) {
         targets.push({ id: detail.item.id ?? 0, slug: entry.slug, baiduUrl: detail.item.baiduUrl });
@@ -90,15 +99,23 @@ export async function runBaiduCheckInProcess(
       if (opts.apply) {
         if (siteUrl) {
           if (!token) throw new Error("远程模式清理百度失效链接需配置 WORKER_TOKEN");
-          const ingestRes = await fetch(`${siteUrl}/api/worker/ingest`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
+          const ingestRes = await fetchSiteWithRetry(
+            `${siteUrl}/api/worker/ingest`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason }),
             },
-            body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason }),
-            signal: AbortSignal.timeout(15_000),
-          });
+            {
+              label: `/api/worker/ingest (baidu-block:${item.slug})`,
+              timeoutMs: 25_000,
+              maxAttempts: 4,
+              signal,
+            },
+          );
           if (!ingestRes.ok) throw new Error(`远程清理 ${item.slug} 失败: HTTP ${ingestRes.status}`);
         } else {
           await clearBaiduMirror(item.id, { block: true });

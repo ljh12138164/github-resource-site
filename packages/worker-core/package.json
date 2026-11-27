@@ -13,6 +13,7 @@
     "./logger": "./src/logger.ts",
     "./package-cache": "./src/package-cache.ts",
     "./pan123": "./src/pan123.ts",
+    "./remote-http": "./src/remote-http.ts",
     "./review": "./src/review.ts",
     "./runner": "./src/runner.ts",
     "./state-db": "./src/state-db.ts",

@@ -13,6 +13,7 @@ import {
   materializeCachedFileToPath,
   type CachedPackageLease,
 } from "./package-cache.ts";
+import { fetchSiteJsonWithRetry, fetchSiteWithRetry } from "./remote-http.ts";
 import {
   bringXunleiChromeToFrontOnMac,
   recoverXunleiLoginOnSameBrowser,
@@ -1342,10 +1343,28 @@ async function shareChildFolderAndCaptureUrl(
   }
 }
 
-async function fetchJson<T>(site: string, pathname: string): Promise<T> {
-  const res = await fetch(new URL(pathname, site), { signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) throw new Error(`${pathname} HTTP ${res.status}`);
-  return (await res.json()) as T;
+async function fetchJson<T>(
+  site: string,
+  pathname: string,
+  options?: {
+    isStopping?: () => boolean;
+    maxAttempts?: number;
+    timeoutMs?: number;
+    onRetry?: (attempt: number, maxAttempts: number, reason: string) => void;
+  },
+): Promise<T> {
+  return fetchSiteJsonWithRetry<T>(
+    new URL(pathname, site),
+    {},
+    {
+      label: pathname,
+      timeoutMs: options?.timeoutMs ?? 20_000,
+      maxAttempts: options?.maxAttempts ?? 3,
+      baseDelayMs: 1_500,
+      isStopping: options?.isStopping,
+      onRetry: options?.onRetry,
+    },
+  );
 }
 
 export function getDefaultXunleiProfileDir(): string {
@@ -1468,11 +1487,19 @@ export async function runXunleiBrowserSweep(
   let slugs: string[] | null = null;
   if (opts.all && token) {
     try {
-      const workerListRes = await fetch(
+      const workerListRes = await fetchSiteWithRetry(
         new URL("/api/worker/software?published=true&mirror=missing_xunlei&hasMirrorPackages=true&limit=200", site),
         {
           headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(30_000),
+        },
+        {
+          label: "/api/worker/software",
+          timeoutMs: 25_000,
+          maxAttempts: 3,
+          baseDelayMs: 1_500,
+          isStopping,
+          onRetry: (attempt, max, reason) =>
+            log("warn", `拉取迅雷待上传队列临时失败 (${reason})，重试 (${attempt}/${max})...`),
         },
       );
       if (workerListRes.ok) {
@@ -1491,7 +1518,11 @@ export async function runXunleiBrowserSweep(
   }
   if (slugs === null) {
     slugs = await resolveXunleiTargets(args, (pathname) =>
-      fetchJson<{ items: Array<{ slug: string }> }>(site, pathname),
+      fetchJson<{ items: Array<{ slug: string }> }>(site, pathname, {
+        isStopping,
+        onRetry: (attempt, max, reason) =>
+          log("warn", `拉取目录列表 ${pathname} 临时失败 (${reason})，重试 (${attempt}/${max})...`),
+      }),
     );
   }
   hooks?.onTargets?.(slugs);
@@ -1654,7 +1685,13 @@ export async function runXunleiBrowserSweep(
       let item: Software;
       let packages: SoftwarePackage[];
       try {
-        const detail = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath);
+        const detail = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath, {
+          isStopping,
+          onRetry: (attempt, max, reason) => {
+            hooks?.onItemStatus?.(slug, "running", `拉取详情临时超时/失败，重试 (${attempt}/${max})...`);
+            log("warn", `拉取 ${slug} 详情临时失败 (${reason})，重试 (${attempt}/${max})...`);
+          },
+        });
         item = detail.item;
         packages = detail.packages;
       } catch (error) {
@@ -1814,21 +1851,40 @@ export async function runXunleiBrowserSweep(
         if (opts.publish) {
           hooks?.onItemStatus?.(slug, "running", "正在回写线上并核对分享链接...");
           try {
-            const ingestRes = await fetch(new URL("/api/worker/ingest", site), {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${token}`,
-                "Content-Type": "application/json",
+            const ingestRes = await fetchSiteWithRetry(
+              new URL("/api/worker/ingest", site),
+              {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(payload),
               },
-              body: JSON.stringify(payload),
-              signal: AbortSignal.timeout(30_000),
-            });
+              {
+                label: `/api/worker/ingest (xunlei:${slug})`,
+                timeoutMs: 25_000,
+                maxAttempts: 4,
+                baseDelayMs: 2_000,
+                isStopping,
+                onRetry: (attempt, max, reason) => {
+                  hooks?.onItemStatus?.(slug, "running", `回写线上临时失败，重试 (${attempt}/${max})...`);
+                  log("warn", `回写 ${slug} 迅雷链接临时失败 (${reason})，重试 (${attempt}/${max})...`);
+                },
+              },
+            );
             if (!ingestRes.ok) {
               const errBody = await ingestRes.text().catch(() => "");
               throw new Error(`发布迅雷链接失败 HTTP ${ingestRes.status}${errBody ? `: ${errBody}` : ""}`);
             }
 
-            const verified = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath);
+            const verified = await fetchJson<{ item: Software; packages: SoftwarePackage[] }>(site, detailPath, {
+              isStopping,
+              onRetry: (attempt, max, reason) => {
+                hooks?.onItemStatus?.(slug, "running", `核对线上详情临时失败，重试 (${attempt}/${max})...`);
+                log("warn", `核对 ${slug} 线上链接临时失败 (${reason})，重试 (${attempt}/${max})...`);
+              },
+            });
             const publishedMap = new Map(
               verified.packages.filter((pkg) => pkg.version === item.version).map((pkg) => [pkg.fileName, pkg.xunleiUrl]),
             );

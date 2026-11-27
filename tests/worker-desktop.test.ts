@@ -1811,3 +1811,70 @@ test("isTransientPan123Error treats code=5206 login timeout and 5xx/network time
   assert.equal(isTransientPan123Error(401, "密码错误", 200), false);
   assert.equal(isTransientPan123Error(5101, "账号或密码不正确", 200), false);
 });
+
+test("fetchSiteWithRetry retries Cloudflare 525 and transient timeouts, and does not retry 4xx", async () => {
+  const { fetchSiteWithRetry, fetchSiteJsonWithRetry, shouldPersistDiscoverRejection } = await import(
+    "@openpick/worker-core/remote-http"
+  );
+
+  let attempts = 0;
+  const retries: string[] = [];
+  const res = await fetchSiteWithRetry(
+    "https://example.test/api/worker/ingest",
+    { method: "POST", body: "{}" },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 5,
+      timeoutMs: 2_000,
+      onRetry: (_attempt, _max, reason) => retries.push(reason),
+      fetchImpl: (async () => {
+        attempts++;
+        if (attempts === 1) return new Response("SSL handshake failed", { status: 525 });
+        if (attempts === 2) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        if (attempts === 3) throw new TypeError("fetch failed");
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch,
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(attempts, 4);
+  assert.deepEqual(retries, ["HTTP 525", "The operation was aborted due to timeout", "fetch failed"]);
+
+  let clientErrAttempts = 0;
+  const res400 = await fetchSiteWithRetry(
+    "https://example.test/api/worker/ingest",
+    { method: "POST" },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 5,
+      fetchImpl: (async () => {
+        clientErrAttempts++;
+        return new Response("bad request", { status: 400 });
+      }) as typeof fetch,
+    },
+  );
+  assert.equal(res400.status, 400);
+  assert.equal(clientErrAttempts, 1);
+
+  let jsonAttempts = 0;
+  const payload = await fetchSiteJsonWithRetry<{ ok: boolean }>(
+    "https://example.test/api/software/demo",
+    {},
+    {
+      maxAttempts: 3,
+      baseDelayMs: 5,
+      fetchImpl: (async () => {
+        jsonAttempts++;
+        if (jsonAttempts === 1) return new Response("<html>525</html>", { status: 525 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch,
+    },
+  );
+  assert.deepEqual(payload, { ok: true });
+  assert.equal(jsonAttempts, 2);
+
+  assert.equal(shouldPersistDiscoverRejection(new Error("The operation was aborted due to timeout")), false);
+  assert.equal(shouldPersistDiscoverRejection(new Error("fetch failed")), false);
+  assert.equal(shouldPersistDiscoverRejection(new Error("回传远程写入失败 (discover:digup): HTTP 525")), false);
+  assert.equal(shouldPersistDiscoverRejection(new Error("模型未返回合法 JSON 对象")), true);
+});
