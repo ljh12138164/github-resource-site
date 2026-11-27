@@ -28,6 +28,7 @@ import {
   getR2MediaConfig,
   getR2PublicOrigin,
   MAX_UPLOAD_IMAGE_BYTES,
+  R2StorageQuotaExceededError,
   rehostImageBufferToR2,
 } from "./r2-media.ts";
 import { notifySearchEnginesAsync } from "./search-push.ts";
@@ -114,6 +115,12 @@ export const workerApi = new Hono()
         const uploaded = await rehostImageBufferToR2({ buffer: raw, kind, keyHint, config });
         return c.json(uploaded, 200);
       } catch (error) {
+        if (error instanceof R2StorageQuotaExceededError) {
+          return c.json(
+            { error: error.message, usedBytes: error.usedBytes, maxBytes: error.maxBytes },
+            507,
+          );
+        }
         const msg = error instanceof Error ? error.message : String(error);
         const status = msg.startsWith("上传 R2 失败") ? 502 : 400;
         return c.json({ error: msg }, status);

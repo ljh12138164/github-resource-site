@@ -114,7 +114,15 @@ export async function uploadImageToWorkerMedia(options: {
           baseDelayMs: 2_000,
         });
     if (!res.ok) {
-      void res.body?.cancel().catch(() => {});
+      if (res.status === 507) {
+        const detail = await res.text().catch(() => "");
+        workerLogger.warn("media", `R2 存储配额已达上限，跳过图片转存 (${options.kind}:${options.keyHint})`, {
+          status: res.status,
+          detail: detail.slice(0, 200),
+        });
+      } else {
+        void res.body?.cancel().catch(() => {});
+      }
       return null;
     }
     const data = (await res.json()) as { url?: string };
