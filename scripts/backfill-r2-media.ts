@@ -1,20 +1,15 @@
 #!/usr/bin/env bun
 /**
- * 一次性/可断点续跑的历史软件图片 R2 回填脚本：
- * - 从本机（可稳定访问 GitHub 的 Mac/PC）读取线上全部软件
- * - 将尚未迁至 R2 的头像（avatarUrl）、界面快照（previewImageUrl）及 README 内非徽章位图
- *   依次下载并上传至 POST /api/worker/media（服务端压缩为 WebP 并存入 Cloudflare R2）
- * - 通过 POST /api/worker/ingest 写回数据库（README 回写带 preserveRevision: true，不触发 LLM 重总结）
- *
- * 用法：
- *   bun --env-file=.env run scripts/backfill-r2-media.ts
+ * 一次�?可断点续跑的历史软件图片 R2 回填脚本�? * - 从本机（可稳定访�?GitHub �?Mac/PC）读取线上全部软�? * - 将尚未迁�?R2 的头像（avatarUrl）、界面快照（previewImageUrl）及 README 内非徽章位图
+ *   依次下载并上传至 POST /api/worker/media（服务端压缩�?WebP 并存�?Cloudflare R2�? * - 通过 POST /api/worker/ingest 写回数据库（README 回写�?preserveRevision: true，不触发 LLM 重总结�? *
+ * 用法�? *   bun --env-file=.env run scripts/backfill-r2-media.ts
  *   bun --env-file=.env run scripts/backfill-r2-media.ts --concurrency=4 --slug=localsend
  *   bun --env-file=.env run scripts/backfill-r2-media.ts --skip-readme --limit=20
  */
 import type { WorkerSoftwareDetailResponse, WorkerSoftwareListResponse } from "@openpick/shared/worker";
 import {
   githubOwnerAvatarInfo,
-  isHostedWebpOnR2,
+  isHostedOnR2,
   rehostImageUrlViaServer,
   rehostReadmeImagesViaServer,
 } from "@openpick/worker-core/media-rehost";
@@ -58,7 +53,7 @@ function parseArgs(argv: string[]): BackfillOptions {
   }
 
   if (!siteUrl || !workerToken) {
-    throw new Error("缺少 SITE_URL 或 WORKER_TOKEN 环境变量");
+    throw new Error("缺少 SITE_URL �?WORKER_TOKEN 环境变量");
   }
   return { siteUrl, workerToken, r2PublicUrl, concurrency, slug, limit, skipReadme, dryRun };
 }
@@ -127,8 +122,8 @@ async function main() {
       while (cursor < items.length) {
         const entry = items[cursor++]!;
         try {
-          const needAvatar = !isHostedWebpOnR2(entry.avatarUrl, opts.r2PublicUrl);
-          const needSnapshot = Boolean(entry.previewImageUrl) && !isHostedWebpOnR2(entry.previewImageUrl, opts.r2PublicUrl);
+          const needAvatar = !isHostedOnR2(entry.avatarUrl, opts.r2PublicUrl);
+          const needSnapshot = Boolean(entry.previewImageUrl) && !isHostedOnR2(entry.previewImageUrl, opts.r2PublicUrl);
 
           let detail: WorkerSoftwareDetailResponse["item"] | null = null;
           if (!opts.skipReadme || needAvatar || needSnapshot) {
