@@ -33,6 +33,7 @@ import {
 import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
+import { githubOwnerAvatarInfo, isHostedOnR2, rehostImageUrlViaServer } from "./media-rehost.ts";
 import { hasPan123Config, uploadAndSharePackagesToPan123 } from "./pan123.ts";
 import { fetchSiteWithRetry, isTransientSiteError, shouldPersistDiscoverRejection } from "./remote-http.ts";
 import { workerStatus } from "./status.ts";
@@ -811,8 +812,10 @@ interface RemoteWorkerState {
     stars: number;
     pushedAt?: string | null;
     previewImageUrl: string;
+    avatarUrl?: string;
     readme: string;
   }>;
+  r2PublicUrl?: string;
 }
 
 export class RetryableWorkerStateError extends Error {}
@@ -965,7 +968,36 @@ async function runRemoteAiStages(
           cand.packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256)?.sha256 ??
           cand.packages.find((p) => Boolean(p.sha256))?.sha256 ??
           "";
-        const snapshotUrl = extractReadmeSnapshotUrl(readme, cand.repositoryUrl) || cand.ogImage || "";
+        const rawSnapshotUrl = extractReadmeSnapshotUrl(readme, cand.repositoryUrl) || cand.ogImage || "";
+        let snapshotUrl = rawSnapshotUrl;
+        let avatarUrl = "";
+        if (state.r2PublicUrl && config.siteUrl && config.workerToken) {
+          const ownerInfo = githubOwnerAvatarInfo(cand.repositoryUrl);
+          const [rehostedSnapshot, rehostedAvatar] = await Promise.all([
+            rawSnapshotUrl
+              ? rehostImageUrlViaServer({
+                  sourceUrl: rawSnapshotUrl,
+                  kind: "snapshot",
+                  keyHint: cand.slug,
+                  siteUrl: config.siteUrl,
+                  workerToken: config.workerToken,
+                  r2PublicUrl: state.r2PublicUrl,
+                })
+              : Promise.resolve(null),
+            ownerInfo
+              ? rehostImageUrlViaServer({
+                  sourceUrl: ownerInfo.url,
+                  kind: "avatar",
+                  keyHint: ownerInfo.owner,
+                  siteUrl: config.siteUrl,
+                  workerToken: config.workerToken,
+                  r2PublicUrl: state.r2PublicUrl,
+                })
+              : Promise.resolve(null),
+          ]);
+          if (rehostedSnapshot) snapshotUrl = rehostedSnapshot;
+          if (rehostedAvatar) avatarUrl = rehostedAvatar;
+        }
         await postRemoteIngest(config, {
           action: "discover",
           slug: cand.slug,
@@ -986,6 +1018,7 @@ async function runRemoteAiStages(
           stars: cand.stars,
           pushedAt: cand.pushedAt ?? null,
           previewImageUrl: snapshotUrl,
+          avatarUrl,
           packages: cand.packages,
         });
         discovered++;
@@ -1252,20 +1285,67 @@ async function runRemotePackagesAndMetaStages(
     if (!config.once && !config.targetSlug && isInCooldown(metaSyncCooldown, item.slug)) return;
     try {
       const { meta, snapshot } = await resolveLatestMetaAndSnapshot(item);
+      let nextPreviewUrl = snapshot.url;
+      let replacePreviewImage = snapshot.replace;
+      let nextAvatarUrl: string | undefined;
+      let replaceAvatarUrl = false;
+
+      if (state.r2PublicUrl && config.siteUrl && config.workerToken) {
+        const currentPreviewOnR2 = isHostedOnR2(item.previewImageUrl, state.r2PublicUrl);
+        if (nextPreviewUrl && !isHostedOnR2(nextPreviewUrl, state.r2PublicUrl)) {
+          const rehosted = await rehostImageUrlViaServer({
+            sourceUrl: nextPreviewUrl,
+            kind: "snapshot",
+            keyHint: item.slug,
+            siteUrl: config.siteUrl,
+            workerToken: config.workerToken,
+            r2PublicUrl: state.r2PublicUrl,
+          });
+          if (rehosted) {
+            nextPreviewUrl = rehosted;
+            replacePreviewImage = rehosted !== item.previewImageUrl;
+          } else if (currentPreviewOnR2) {
+            // Preserve existing hosted R2 snapshot if candidate rehost fails transiently
+            nextPreviewUrl = item.previewImageUrl;
+            replacePreviewImage = false;
+          }
+        }
+
+        if (!isHostedOnR2(item.avatarUrl, state.r2PublicUrl)) {
+          const ownerInfo = githubOwnerAvatarInfo(item.repositoryUrl);
+          if (ownerInfo) {
+            const rehostedAvatar = await rehostImageUrlViaServer({
+              sourceUrl: ownerInfo.url,
+              kind: "avatar",
+              keyHint: ownerInfo.owner,
+              siteUrl: config.siteUrl,
+              workerToken: config.workerToken,
+              r2PublicUrl: state.r2PublicUrl,
+            });
+            if (rehostedAvatar) {
+              nextAvatarUrl = rehostedAvatar;
+              replaceAvatarUrl = true;
+            }
+          }
+        }
+      }
+
       await postRemoteIngest(config, {
         action: "meta",
         slug: item.slug,
         stars: meta.stars,
         pushedAt: meta.pushedAt ?? null,
-        previewImageUrl: snapshot.url,
-        replacePreviewImage: snapshot.replace,
+        previewImageUrl: nextPreviewUrl,
+        replacePreviewImage,
+        ...(nextAvatarUrl !== undefined ? { avatarUrl: nextAvatarUrl, replaceAvatarUrl } : {}),
       });
       metaSynced++;
       markCooldown(metaSyncCooldown, item.slug, META_SYNC_COOLDOWN_MS);
       workerLogger.info("meta", `remote synced GitHub meta & snapshot for ${item.slug}`, {
         stars: meta.stars,
-        hasSnapshot: Boolean(snapshot.url),
-        snapshotUpdated: snapshot.changed,
+        hasSnapshot: Boolean(nextPreviewUrl),
+        snapshotUpdated: replacePreviewImage,
+        avatarUpdated: replaceAvatarUrl,
       });
     } catch (error) {
       workerLogger.warn("meta", `meta sync failed for ${item.slug}`, {

@@ -4,7 +4,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { ArrowRight, ArrowUpRight, Cpu, FileCheck2, Search, Sparkles, Star } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CatalogStats, SoftwareListItem } from "@openpick/shared/software";
-import { ProjectAvatar } from "../components/ProjectAvatar.tsx";
+import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { api } from "../lib/api.ts";
@@ -354,7 +354,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                             src={activeSnapshotSrc}
                             alt={`${activeShowcase.name} 软件界面快照`}
                             loading="eager"
-                            referrerPolicy="no-referrer"
+                            referrerPolicy={imageReferrerPolicy(activeSnapshotSrc)}
                             onError={() => {
                               if (activeSnapshotUsingProxy) {
                                 setFailedSnapshotProxies((prev) => ({
@@ -373,6 +373,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                           <div className="relative flex items-center justify-between gap-3">
                             <ProjectAvatar
                               repositoryUrl={activeShowcase.repositoryUrl}
+                              avatarUrl={activeShowcase.avatarUrl}
                               avatarProxyUrl={activeShowcase.avatarProxyUrl}
                               name={activeShowcase.name}
                               eager
@@ -407,6 +408,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                         <div className="flex items-center gap-3 min-w-0">
                           <ProjectAvatar
                             repositoryUrl={activeShowcase.repositoryUrl}
+                            avatarUrl={activeShowcase.avatarUrl}
                             avatarProxyUrl={activeShowcase.avatarProxyUrl}
                             name={activeShowcase.name}
                             eager

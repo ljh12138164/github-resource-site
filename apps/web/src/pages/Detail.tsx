@@ -18,7 +18,7 @@ import {
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
 import type { SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
-import { ProjectAvatar } from "../components/ProjectAvatar.tsx";
+import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Badge } from "../components/ui/badge.tsx";
@@ -317,6 +317,7 @@ export default function Detail() {
             <div className="flex items-center gap-2.5 min-w-0">
               <ProjectAvatar
                 repositoryUrl={item.repositoryUrl}
+                avatarUrl={item.avatarUrl}
                 avatarProxyUrl={item.avatarProxyUrl}
                 name={item.name}
                 className="w-7 h-7 p-0.5 rounded-lg shrink-0"
@@ -433,6 +434,7 @@ export default function Detail() {
                         <ProjectAvatar
                           key={item.repositoryUrl}
                           repositoryUrl={item.repositoryUrl}
+                          avatarUrl={item.avatarUrl}
                           avatarProxyUrl={item.avatarProxyUrl}
                           name={item.name}
                           eager
@@ -579,7 +581,7 @@ export default function Detail() {
                           src={snapshotSrc}
                           alt={`${item.name} 软件界面快照`}
                           loading="eager"
-                          referrerPolicy="no-referrer"
+                          referrerPolicy={imageReferrerPolicy(snapshotSrc)}
                           onError={() => {
                             if (usingSnapshotProxy) {
                               setSnapshotProxyFailed(true);
@@ -1108,7 +1110,7 @@ export default function Detail() {
           <img
             src={item.previewImageUrl}
             alt={`${item.name} 软件界面快照`}
-            referrerPolicy="no-referrer"
+            referrerPolicy={imageReferrerPolicy(item.previewImageUrl)}
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[88vh] rounded-xl border border-border-hover bg-paper object-contain showcase-frame"
           />

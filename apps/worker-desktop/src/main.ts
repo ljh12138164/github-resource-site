@@ -358,10 +358,10 @@ function registerIpcHandlers() {
     getCatalogSoftware(Number(id)),
   );
   ipcMain.handle('catalog:create', (_event, input) =>
-    createCatalogSoftware(input),
+    createCatalogSoftware(input, { rehostMedia: true }),
   );
   ipcMain.handle('catalog:update', (_event, id: number, patch) =>
-    updateCatalogSoftware(Number(id), patch),
+    updateCatalogSoftware(Number(id), patch, { rehostMedia: true }),
   );
   ipcMain.handle('catalog:delete', (_event, id: number) =>
     deleteCatalogSoftware(Number(id)),

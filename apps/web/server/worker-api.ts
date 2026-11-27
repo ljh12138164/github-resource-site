@@ -24,6 +24,12 @@ import { isBaiduSensitiveSoftware } from "@openpick/server-core/baidu";
 import { db, software, softwarePackages } from "@openpick/server-core/db";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "@openpick/server-core/github";
 import { resolvePublicOrigin } from "./public-origin.ts";
+import {
+  getR2MediaConfig,
+  getR2PublicOrigin,
+  MAX_UPLOAD_IMAGE_BYTES,
+  rehostImageBufferToR2,
+} from "./r2-media.ts";
 import { notifySearchEnginesAsync } from "./search-push.ts";
 
 // 远程 Worker API 必须显式配置独立的 WORKER_TOKEN，禁止回退接受仅限本地的 ADMIN_TOKEN
@@ -44,6 +50,11 @@ const packageTargetsQuery = z.object({
 
 const packageIdParam = idParam.extend({
   packageId: z.string().max(10).regex(/^[1-9]\d*$/).refine((id) => Number(id) <= 2147483647),
+});
+
+const mediaUploadQuery = z.object({
+  kind: z.enum(["snapshot", "avatar"]),
+  keyHint: z.string().trim().max(80).optional(),
 });
 
 function isPgUniqueViolation(error: unknown): boolean {
@@ -79,6 +90,36 @@ function queryPackageTargets(after: number, slug?: string) {
 
 export const workerApi = new Hono()
   .use("*", workerAuth)
+  .post(
+    "/media",
+    zValidator("query", mediaUploadQuery, (result, c) => {
+      if (!result.success) return c.json({ error: "媒体上传参数不正确", issues: result.error.issues }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const config = getR2MediaConfig();
+      if (!config) {
+        return c.json({ error: "R2 媒体存储未配置" }, 503);
+      }
+      const contentLength = Number(c.req.header("content-length") ?? "0");
+      if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_IMAGE_BYTES) {
+        return c.json({ error: "图片体积超过 12MB 上限" }, 413);
+      }
+      const { kind, keyHint } = c.req.valid("query");
+      const raw = Buffer.from(await c.req.arrayBuffer());
+      if (raw.byteLength === 0 || raw.byteLength > MAX_UPLOAD_IMAGE_BYTES) {
+        return c.json({ error: "图片大小必须在 1B 到 12MB 之间" }, raw.byteLength > MAX_UPLOAD_IMAGE_BYTES ? 413 : 400);
+      }
+      try {
+        const uploaded = await rehostImageBufferToR2({ buffer: raw, kind, keyHint, config });
+        return c.json(uploaded, 200);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const status = msg.startsWith("上传 R2 失败") ? 502 : 400;
+        return c.json({ error: msg }, status);
+      }
+    },
+  )
   .get("/package-targets", zValidator("query", packageTargetsQuery), async (c) => {
     const { after } = c.req.valid("query");
     return c.json({ items: await queryPackageTargets(after) }, 200);
@@ -195,6 +236,7 @@ export const workerApi = new Hono()
       queryMirrorTargets(software.pan123Url, pan123Limit, false),
     ]);
 
+    const r2PublicUrl = getR2PublicOrigin() ?? "";
     const needsMetaCond = or(
       eq(software.stars, 0),
       isNull(software.pushedAt),
@@ -202,6 +244,16 @@ export const workerApi = new Hono()
       and(eq(software.previewImageUrl, ""), lt(software.updatedAt, sql`now() - interval '24 hours'`)),
       // 所有已收录软件每 7 天轮转刷新一次最新快照、Star 与最近提交时间
       lt(software.updatedAt, sql`now() - interval '7 days'`),
+      // 启用 R2 后，将尚未转存至自有 R2 域名的头像与截图纳入后台迁移队列
+      ...(r2PublicUrl
+        ? [
+            eq(software.avatarUrl, ""),
+            and(
+              ne(software.previewImageUrl, ""),
+              sql`${software.previewImageUrl} NOT LIKE ${`${r2PublicUrl}/%`}`,
+            ),
+          ]
+        : []),
     );
     const metaTargets = await db()
       .select({
@@ -211,15 +263,17 @@ export const workerApi = new Hono()
         stars: software.stars,
         pushedAt: software.pushedAt,
         previewImageUrl: software.previewImageUrl,
+        avatarUrl: software.avatarUrl,
         readme: software.readme,
       })
       .from(software)
       .where(slug ? and(needsMetaCond, eq(software.slug, slug)) : needsMetaCond)
       .orderBy(asc(software.updatedAt), asc(software.id))
-      .limit(10);
+      .limit(20);
 
     return c.json(
       {
+        r2PublicUrl,
         existingSlugs: allRows.map((r) => r.slug.toLowerCase()),
         existingRepos: allRows.map((r) => r.repositoryUrl.toLowerCase()),
         tagPool,
@@ -269,6 +323,7 @@ export const workerApi = new Hono()
             stars: payload.stars ?? 0,
             ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
             previewImageUrl: snapshotUrl,
+            avatarUrl: payload.avatarUrl ?? "",
             published: true,
           })
           .onConflictDoNothing({ target: software.slug })
@@ -290,12 +345,16 @@ export const workerApi = new Hono()
         const nextPreview = payload.replacePreviewImage
           ? (payload.previewImageUrl ?? "")
           : existing.previewImageUrl || (payload.previewImageUrl ?? "");
+        const nextAvatar = payload.replaceAvatarUrl
+          ? (payload.avatarUrl ?? "")
+          : (payload.avatarUrl || existing.avatarUrl);
         await db()
           .update(software)
           .set({
             stars: payload.stars > 0 ? payload.stars : existing.stars,
             ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
             ...(nextPreview !== existing.previewImageUrl ? { previewImageUrl: nextPreview } : {}),
+            ...(nextAvatar !== existing.avatarUrl ? { avatarUrl: nextAvatar } : {}),
             updatedAt: sql`now()`,
           })
           .where(eq(software.id, existing.id));
@@ -463,6 +522,7 @@ export const workerApi = new Hono()
             clickCount: software.clickCount,
             published: software.published,
             previewImageUrl: software.previewImageUrl,
+            avatarUrl: software.avatarUrl,
             pushedAt: software.pushedAt,
             updatedAt: software.updatedAt,
             packageCount: pkgCountSubquery,

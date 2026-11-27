@@ -75,6 +75,7 @@ export const softwareInput = z.strictObject({
   aiSummary: z.string().max(20000).default(""),
   stars: z.coerce.number().int().min(0).max(10_000_000).default(0),
   previewImageUrl: z.union([z.literal(""), httpsUrl]).default(""),
+  avatarUrl: z.union([z.literal(""), httpsUrl]).default(""),
   published: z.boolean().default(false),
 });
 
@@ -123,6 +124,7 @@ export type SoftwareListItem = Pick<
   | "stars"
   | "pushedAt"
   | "previewImageUrl"
+  | "avatarUrl"
   | "clickCount"
 > & {
   hasMirror: boolean;

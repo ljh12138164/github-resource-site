@@ -1034,6 +1034,65 @@ test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear
     () => deleteCatalogSoftware(404, cfg),
     /尚未部署最新的 \/api\/worker\/software 管理接口/,
   );
+
+  // When rehostMedia is enabled (Electron IPC path), snapshot & owner avatar are uploaded via /api/worker/media before saving
+  const rehostCalls: Array<{ url: string; method: string; body?: string }> = [];
+  const fakePng = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+  const rehostFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    rehostCalls.push({
+      url,
+      method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    if (url.startsWith("https://raw.githubusercontent.com/") || url.startsWith("https://github.com/")) {
+      return new Response(fakePng, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    if (url.includes("/api/worker/media?kind=snapshot")) {
+      return Response.json({
+        url: "https://media.ljhboard.cn/openpick/snapshots/demo-1111111111111111.webp",
+        key: "openpick/snapshots/demo-1111111111111111.webp",
+        contentType: "image/webp",
+        bytes: 16,
+      });
+    }
+    if (url.includes("/api/worker/media?kind=avatar")) {
+      return Response.json({
+        url: "https://media.ljhboard.cn/openpick/avatars/demo-2222222222222222.webp",
+        key: "openpick/avatars/demo-2222222222222222.webp",
+        contentType: "image/webp",
+        bytes: 16,
+      });
+    }
+    return Response.json({ item: { id: 8, slug: "demo", name: "Demo" } }, { status: 201 });
+  }) as typeof fetch;
+
+  await createCatalogSoftware(
+    {
+      slug: "demo",
+      name: "Demo",
+      summary: "Summary",
+      description: "Desc",
+      category: "系统工具",
+      tags: ["系统工具"],
+      repositoryUrl: "https://github.com/demo/demo",
+      license: "MIT",
+      platform: "macOS",
+      version: "v1.0.0",
+      officialUrl: "https://github.com/demo/demo/releases",
+      previewImageUrl: "https://raw.githubusercontent.com/demo/demo/main/shot.png",
+      published: true,
+    },
+    { siteUrl: "https://software.example.com", workerToken: "tok-123", fetchImpl: rehostFetch, rehostMedia: true },
+  );
+
+  const createCall = rehostCalls.find((c) => c.url.endsWith("/api/worker/software") && c.method === "POST");
+  assert.ok(createCall?.body);
+  const savedPayload = JSON.parse(createCall.body) as { previewImageUrl?: string; avatarUrl?: string };
+  assert.equal(savedPayload.previewImageUrl, "https://media.ljhboard.cn/openpick/snapshots/demo-1111111111111111.webp");
+  assert.equal(savedPayload.avatarUrl, "https://media.ljhboard.cn/openpick/avatars/demo-2222222222222222.webp");
 });
 
 test("EmbeddedXunleiBrowserController auto-reattaches debugger and re-enables domains after unexpected detach", async () => {

@@ -36,6 +36,7 @@ export const software = pgTable("software", {
   stars: integer("stars").notNull().default(0),
   pushedAt: timestamp("pushedAt", { withTimezone: true, mode: "string" }),
   previewImageUrl: text("previewImageUrl").notNull().default(""),
+  avatarUrl: text("avatarUrl").notNull().default(""),
   published: boolean("published").notNull().default(false),
   clickCount: integer("clickCount").notNull().default(0),
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),

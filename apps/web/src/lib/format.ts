@@ -45,3 +45,23 @@ export function parsePlatforms(platform: string): Array<{ key: string; short: st
 export function cleanLicense(license: string): string {
   return license.replace(/[（(].*$/, "").trim() || license;
 }
+
+/**
+ * 自建 R2 图床（*.ljhboard.cn）与同源路径需要携带站点 Referer 以通过 Cloudflare WAF 反盗链校验；
+ * 外部第三方图源继续保持 no-referrer，避免泄露来源路径或触发第三方防盗链。
+ */
+export function imageReferrerPolicy(
+  src: string | null | undefined,
+): "strict-origin-when-cross-origin" | "no-referrer" {
+  if (!src) return "no-referrer";
+  if (src.startsWith("/")) return "strict-origin-when-cross-origin";
+  try {
+    const { hostname } = new URL(src);
+    if (hostname === "ljhboard.cn" || hostname.endsWith(".ljhboard.cn")) {
+      return "strict-origin-when-cross-origin";
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return "no-referrer";
+}
