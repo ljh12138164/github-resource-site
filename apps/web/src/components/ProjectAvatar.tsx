@@ -20,25 +20,38 @@ function monogram(name: string): string {
 
 interface ProjectAvatarProps {
   repositoryUrl: string;
+  avatarProxyUrl?: string;
   name: string;
   className?: string;
   eager?: boolean;
 }
 
-export function ProjectAvatar({ repositoryUrl, name, className = "", eager = false }: ProjectAvatarProps) {
-  const src = githubAvatarUrl(repositoryUrl);
-  const [failed, setFailed] = useState(false);
+export function ProjectAvatar({
+  repositoryUrl,
+  avatarProxyUrl,
+  name,
+  className = "",
+  eager = false,
+}: ProjectAvatarProps) {
+  const originalSrc = githubAvatarUrl(repositoryUrl);
+  const normalizedProxy = avatarProxyUrl?.trim() || null;
+  const candidates = [normalizedProxy, originalSrc].filter(
+    (value, index, list): value is string => Boolean(value) && list.indexOf(value) === index,
+  );
+  const [failedSources, setFailedSources] = useState<string[]>([]);
 
   useEffect(() => {
-    setFailed(false);
-  }, [src]);
+    setFailedSources([]);
+  }, [normalizedProxy, originalSrc]);
+
+  const src = candidates.find((candidate) => !failedSources.includes(candidate)) ?? null;
 
   return (
     <div
       className={`flex items-center justify-center rounded-xl border border-ink-faint overflow-hidden ${className}`}
       style={{ backgroundColor: "var(--avatar-ground)" }}
     >
-      {src && !failed ? (
+      {src ? (
         <img
           src={src}
           alt={`${name} 项目图标`}
@@ -46,7 +59,9 @@ export function ProjectAvatar({ repositoryUrl, name, className = "", eager = fal
           decoding="async"
           referrerPolicy="no-referrer"
           className="block w-full h-full object-contain rounded-[7px]"
-          onError={() => setFailed(true)}
+          onError={() =>
+            setFailedSources((prev) => (prev.includes(src) ? prev : [...prev, src]))
+          }
         />
       ) : (
         <span className="font-mono text-sm font-semibold tracking-wider text-[#111827] select-none">

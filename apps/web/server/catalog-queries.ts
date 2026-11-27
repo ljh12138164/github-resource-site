@@ -8,7 +8,21 @@ import {
 } from "@openpick/shared/software";
 import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "@openpick/server-core/db";
+import { createImageProxyUrl, githubOwnerAvatarUrl } from "./image-proxy.ts";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
+
+function attachImageProxyUrls<T extends { previewImageUrl: string; repositoryUrl: string }>(
+  item: T,
+): T & { previewProxyUrl?: string; avatarProxyUrl?: string } {
+  const previewProxyUrl = createImageProxyUrl(item.previewImageUrl, "snapshot");
+  const avatarProxyUrl = createImageProxyUrl(githubOwnerAvatarUrl(item.repositoryUrl), "avatar");
+  if (!previewProxyUrl && !avatarProxyUrl) return item;
+  return {
+    ...item,
+    ...(previewProxyUrl ? { previewProxyUrl } : {}),
+    ...(avatarProxyUrl ? { avatarProxyUrl } : {}),
+  };
+}
 
 export const CATALOG_PAGE_SIZE = 48;
 
@@ -177,7 +191,7 @@ export async function queryPublishedSoftwarePage(
   const page = Math.min(requestedPage, totalPages);
   const offset = (page - 1) * pageSize;
 
-  const items = await db()
+  const rows = await db()
     .select(softwareListFields)
     .from(software)
     .where(and(...conditions))
@@ -185,7 +199,7 @@ export async function queryPublishedSoftwarePage(
     .limit(pageSize)
     .offset(offset);
 
-  return { items, total, page, pageSize, totalPages };
+  return { items: rows.map(attachImageProxyUrls), total, page, pageSize, totalPages };
 }
 
 export async function queryPublishedSoftware(filters: PublishedSoftwareFilters = {}): Promise<SoftwareListItem[]> {
@@ -214,7 +228,7 @@ export async function querySoftwareDetail(slug: string): Promise<{
     .where(eq(softwarePackages.softwareId, item.id))
     .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
   return {
-    item,
+    item: attachImageProxyUrls(item),
     packages: selectPreferredPackages(packages),
     aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
     readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),
@@ -238,5 +252,5 @@ export async function queryRelatedSoftware(item: Software, limit = 6): Promise<S
     })
     .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
     .slice(0, limit)
-    .map((r) => r.entry);
+    .map((r) => attachImageProxyUrls(r.entry));
 }

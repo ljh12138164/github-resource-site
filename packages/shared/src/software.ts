@@ -87,6 +87,8 @@ export type Software = SoftwareInput & {
   readmeUpdatedAt?: string | null;
   aiSummaryUpdatedAt?: string | null;
   aiSummaryModel?: string;
+  previewProxyUrl?: string;
+  avatarProxyUrl?: string;
 };
 
 export interface SoftwarePackage {
@@ -127,6 +129,8 @@ export type SoftwareListItem = Pick<
   hasPan123: boolean;
   hasBaidu: boolean;
   hasXunlei: boolean;
+  previewProxyUrl?: string;
+  avatarProxyUrl?: string;
 };
 
 export interface CatalogStats {
