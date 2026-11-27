@@ -1616,7 +1616,7 @@ test("image proxy signs safe URLs, proxies WebP through imgproxy, and rejects in
   assert.equal(snapRes.headers.get("content-type"), "image/webp");
   assert.equal(
     snapRes.headers.get("cache-control"),
-    "public, max-age=604800, s-maxage=2592000, immutable",
+    "public, max-age=2592000, s-maxage=2592000, immutable",
   );
   assert.equal(snapRes.headers.get("x-content-type-options"), "nosniff");
   assert.match(upstreamUrls[0] ?? "", /^http:\/\/imgproxy:8080\/insecure\/rs:fit:960:600\/q:82\/f:webp\//);
