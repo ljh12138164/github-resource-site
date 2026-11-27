@@ -9,6 +9,7 @@ import type { Software } from '@openpick/shared/software';
 import {
   githubOwnerAvatarInfo,
   rehostImageUrlViaServer,
+  rehostReadmeImagesViaServer,
 } from '@openpick/worker-core/media-rehost';
 
 export interface CatalogClientConfig {
@@ -168,7 +169,7 @@ export async function createCatalogSoftware(
     const { siteUrl, workerToken, fetchImpl } = resolveRemoteCredentials(cfg);
     const r2PublicUrl = cfg.r2PublicUrl ?? 'https://media.ljhboard.cn';
     const ownerInfo = githubOwnerAvatarInfo(input.repositoryUrl);
-    const [rehostedPreview, rehostedAvatar] = await Promise.all([
+    const [rehostedPreview, rehostedAvatar, readmeRes] = await Promise.all([
       input.previewImageUrl?.trim()
         ? rehostImageUrlViaServer({
             sourceUrl: input.previewImageUrl,
@@ -201,11 +202,23 @@ export async function createCatalogSoftware(
               fetchImpl,
             })
           : Promise.resolve(null),
+      input.readme?.trim()
+        ? rehostReadmeImagesViaServer({
+            readme: input.readme,
+            repositoryUrl: input.repositoryUrl,
+            slug: input.slug,
+            siteUrl,
+            workerToken,
+            r2PublicUrl,
+            fetchImpl,
+          })
+        : Promise.resolve(null),
     ]);
     payload = {
       ...input,
       ...(rehostedPreview ? { previewImageUrl: rehostedPreview } : {}),
       ...(rehostedAvatar ? { avatarUrl: rehostedAvatar } : {}),
+      ...(readmeRes && readmeRes.replacedCount > 0 ? { readme: readmeRes.readme } : {}),
     };
   }
   return requestWorkerJson<{ item: Software }>(
@@ -224,12 +237,12 @@ export async function updateCatalogSoftware(
   cfg?: CatalogClientConfig,
 ): Promise<{ item: Software }> {
   let payload: WorkerSoftwarePatchInput = patch;
-  if (cfg?.rehostMedia && (patch.previewImageUrl || patch.avatarUrl || patch.repositoryUrl)) {
+  if (cfg?.rehostMedia && (patch.previewImageUrl || patch.avatarUrl || patch.repositoryUrl || patch.readme)) {
     const { siteUrl, workerToken, fetchImpl } = resolveRemoteCredentials(cfg);
     const r2PublicUrl = cfg.r2PublicUrl ?? 'https://media.ljhboard.cn';
     const ownerInfo = patch.repositoryUrl ? githubOwnerAvatarInfo(patch.repositoryUrl) : null;
     const avatarSource = patch.avatarUrl?.trim() || ownerInfo?.url || '';
-    const [rehostedPreview, rehostedAvatar] = await Promise.all([
+    const [rehostedPreview, rehostedAvatar, readmeRes] = await Promise.all([
       patch.previewImageUrl?.trim()
         ? rehostImageUrlViaServer({
             sourceUrl: patch.previewImageUrl,
@@ -252,11 +265,23 @@ export async function updateCatalogSoftware(
             fetchImpl,
           })
         : Promise.resolve(null),
+      patch.readme?.trim() && patch.repositoryUrl
+        ? rehostReadmeImagesViaServer({
+            readme: patch.readme,
+            repositoryUrl: patch.repositoryUrl,
+            slug: patch.slug ?? `software-${id}`,
+            siteUrl,
+            workerToken,
+            r2PublicUrl,
+            fetchImpl,
+          })
+        : Promise.resolve(null),
     ]);
     payload = {
       ...patch,
       ...(rehostedPreview ? { previewImageUrl: rehostedPreview } : {}),
       ...(rehostedAvatar ? { avatarUrl: rehostedAvatar } : {}),
+      ...(readmeRes && readmeRes.replacedCount > 0 ? { readme: readmeRes.readme } : {}),
     };
   }
   return requestWorkerJson<{ item: Software }>(

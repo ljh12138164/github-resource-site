@@ -1794,4 +1794,90 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
   assert.equal(putCalls.length, 1);
   assert.equal(putCalls[0]?.method, "PUT");
   assert.equal(putCalls[0]?.cacheControl, R2_IMMUTABLE_CACHE_CONTROL);
+
+  const readmeUpload = await app.request("/api/worker/media?kind=readme&keyHint=LocalSend", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-media-test-token", "Content-Type": "image/webp" },
+    body: fakeWebp,
+  });
+  assert.equal(readmeUpload.status, 200);
+  const readmeBody = (await readmeUpload.json()) as { url: string };
+  assert.match(readmeBody.url, /^https:\/\/media\.ljhboard\.cn\/openpick\/readme\/localsend-[0-9a-f]{16}\.webp$/);
+
+  const { renderSafeMarkdownHtml } = await import("../apps/web/server/markdown.ts");
+  const mdHtml = renderSafeMarkdownHtml(
+    "![r2](https://media.ljhboard.cn/openpick/readme/demo-1234.webp)\n![gh](https://raw.githubusercontent.com/a/b/HEAD/x.png)",
+    "https://github.com/a/b",
+  );
+  assert.match(
+    mdHtml,
+    /<img[^>]*src="https:\/\/media\.ljhboard\.cn\/openpick\/readme\/demo-1234\.webp"[^>]*referrerPolicy="strict-origin-when-cross-origin"/i,
+  );
+  assert.match(
+    mdHtml,
+    /<img[^>]*src="https:\/\/raw\.githubusercontent\.com\/a\/b\/HEAD\/x\.png"[^>]*referrerPolicy="no-referrer"/i,
+  );
+
+  const { rehostReadmeImagesViaServer } = await import("../packages/worker-core/src/media-rehost.ts");
+  const sampleReadme = [
+    "![badge](https://img.shields.io/github/stars/demo/app.svg)",
+    "![shot](./docs/ui.png)",
+    "<img src=\"https://github.com/demo/app/blob/main/assets/hero.jpg\" width=\"600\" />",
+    "![anim](./docs/demo.gif)",
+    "![done](https://media.ljhboard.cn/openpick/readme/already-hosted.webp)",
+    "```md",
+    "![in-code](./docs/ignored.png)",
+    "```",
+  ].join("\n");
+
+  const rehostedUrls: string[] = [];
+  const mockRehostFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("https://raw.githubusercontent.com/")) {
+      rehostedUrls.push(url);
+      return new Response(fakePng, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    if (url.includes("/api/worker/media?kind=readme")) {
+      return Response.json({
+        url: `https://media.ljhboard.cn/openpick/readme/app-${rehostedUrls.length}.webp`,
+        key: `openpick/readme/app-${rehostedUrls.length}.webp`,
+        contentType: "image/webp",
+        bytes: 16,
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const rehostResult = await rehostReadmeImagesViaServer({
+    readme: sampleReadme,
+    repositoryUrl: "https://github.com/demo/app",
+    slug: "app",
+    siteUrl: "https://software.example.com",
+    workerToken: "tok",
+    r2PublicUrl: "https://media.ljhboard.cn",
+    fetchImpl: mockRehostFetch,
+    concurrency: 1,
+  });
+
+  assert.equal(rehostResult.replacedCount, 2);
+  assert.deepEqual(rehostedUrls, [
+    "https://raw.githubusercontent.com/demo/app/HEAD/docs/ui.png",
+    "https://raw.githubusercontent.com/demo/app/main/assets/hero.jpg",
+  ]);
+  assert.match(rehostResult.readme, /!\[shot\]\(https:\/\/media\.ljhboard\.cn\/openpick\/readme\/app-1\.webp\)/);
+  assert.match(rehostResult.readme, /<img src="https:\/\/media\.ljhboard\.cn\/openpick\/readme\/app-2\.webp"/);
+  assert.match(rehostResult.readme, /img\.shields\.io/);
+  assert.match(rehostResult.readme, /!\[anim\]\(\.\/docs\/demo\.gif\)/);
+  assert.match(rehostResult.readme, /!\[in-code\]\(\.\/docs\/ignored\.png\)/);
+
+  const { workerIngestInput } = await import("@openpick/shared/worker");
+  assert.equal(
+    workerIngestInput.parse({
+      action: "readme",
+      slug: "localsend",
+      readme: "# hi",
+      preserveRevision: true,
+    }).action,
+    "readme",
+  );
 });

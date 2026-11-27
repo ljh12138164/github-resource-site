@@ -33,7 +33,12 @@ import {
 import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
-import { githubOwnerAvatarInfo, isHostedOnR2, rehostImageUrlViaServer } from "./media-rehost.ts";
+import {
+  githubOwnerAvatarInfo,
+  isHostedOnR2,
+  rehostImageUrlViaServer,
+  rehostReadmeImagesViaServer,
+} from "./media-rehost.ts";
 import { hasPan123Config, uploadAndSharePackagesToPan123 } from "./pan123.ts";
 import { fetchSiteWithRetry, isTransientSiteError, shouldPersistDiscoverRejection } from "./remote-http.ts";
 import { workerStatus } from "./status.ts";
@@ -971,9 +976,10 @@ async function runRemoteAiStages(
         const rawSnapshotUrl = extractReadmeSnapshotUrl(readme, cand.repositoryUrl) || cand.ogImage || "";
         let snapshotUrl = rawSnapshotUrl;
         let avatarUrl = "";
+        let hostedReadme = readme;
         if (state.r2PublicUrl && config.siteUrl && config.workerToken) {
           const ownerInfo = githubOwnerAvatarInfo(cand.repositoryUrl);
-          const [rehostedSnapshot, rehostedAvatar] = await Promise.all([
+          const [rehostedSnapshot, rehostedAvatar, readmeRes] = await Promise.all([
             rawSnapshotUrl
               ? rehostImageUrlViaServer({
                   sourceUrl: rawSnapshotUrl,
@@ -994,9 +1000,18 @@ async function runRemoteAiStages(
                   r2PublicUrl: state.r2PublicUrl,
                 })
               : Promise.resolve(null),
+            rehostReadmeImagesViaServer({
+              readme,
+              repositoryUrl: cand.repositoryUrl,
+              slug: cand.slug,
+              siteUrl: config.siteUrl,
+              workerToken: config.workerToken,
+              r2PublicUrl: state.r2PublicUrl,
+            }),
           ]);
           if (rehostedSnapshot) snapshotUrl = rehostedSnapshot;
           if (rehostedAvatar) avatarUrl = rehostedAvatar;
+          hostedReadme = readmeRes.readme;
         }
         await postRemoteIngest(config, {
           action: "discover",
@@ -1012,7 +1027,7 @@ async function runRemoteAiStages(
           version: cand.version,
           officialUrl: cand.officialUrl,
           sha256: primarySha,
-          readme,
+          readme: hostedReadme,
           aiSummary,
           aiSummaryModel: model,
           stars: cand.stars,
@@ -1093,11 +1108,23 @@ async function runRemoteAiStages(
     workerStatus.upsertQueueItem("readmes", item.slug, "running", "拉取中");
     workerStatus.setCurrentTask("readme", item.slug, `从 GitHub 拉取 README (${item.repositoryUrl})`);
     try {
-      const { readme } = await fetchGithubReadme(item.repositoryUrl);
-      await postRemoteIngest(config, { action: "readme", slug: item.slug, readme });
+      const { readme: fetchedReadme } = await fetchGithubReadme(item.repositoryUrl);
+      let finalReadme = fetchedReadme;
+      if (state.r2PublicUrl && config.siteUrl && config.workerToken) {
+        const res = await rehostReadmeImagesViaServer({
+          readme: fetchedReadme,
+          repositoryUrl: item.repositoryUrl,
+          slug: item.slug,
+          siteUrl: config.siteUrl,
+          workerToken: config.workerToken,
+          r2PublicUrl: state.r2PublicUrl,
+        });
+        finalReadme = res.readme;
+      }
+      await postRemoteIngest(config, { action: "readme", slug: item.slug, readme: finalReadme });
       readmesSynced++;
-      workerStatus.upsertQueueItem("readmes", item.slug, "done", `${readme.length} 字`);
-      workerLogger.info("readme", `remote fetched README for ${item.slug}`, { chars: readme.length });
+      workerStatus.upsertQueueItem("readmes", item.slug, "done", `${finalReadme.length} 字`);
+      workerLogger.info("readme", `remote fetched README for ${item.slug}`, { chars: finalReadme.length });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       workerStatus.upsertQueueItem("readmes", item.slug, "failed", msg);
@@ -1242,7 +1269,20 @@ async function runRemotePackagesAndMetaStages(
         let readme: string | undefined;
         if (isNewLatestRelease) {
           try {
-            readme = (await fetchGithubReadme(item.repositoryUrl)).readme.slice(0, MAX_README_LENGTH);
+            const rawReadme = (await fetchGithubReadme(item.repositoryUrl)).readme.slice(0, MAX_README_LENGTH);
+            if (state.r2PublicUrl && config.siteUrl && config.workerToken) {
+              const res = await rehostReadmeImagesViaServer({
+                readme: rawReadme,
+                repositoryUrl: item.repositoryUrl,
+                slug: item.slug,
+                siteUrl: config.siteUrl,
+                workerToken: config.workerToken,
+                r2PublicUrl: state.r2PublicUrl,
+              });
+              readme = res.readme.slice(0, MAX_README_LENGTH);
+            } else {
+              readme = rawReadme;
+            }
           } catch {
             // Preserve existing README on transient failure.
           }
