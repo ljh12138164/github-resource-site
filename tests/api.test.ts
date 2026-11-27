@@ -1679,11 +1679,36 @@ test("CI release bundle matches deploy-openpick allowlist and keeps LF line endi
 test("R2 media endpoint validates raster images, signs S3 PUT requests, and preserves Referer for ljhboard.cn WAF", async (t) => {
   const {
     buildSignedR2PutRequest,
+    buildVipsThumbnailArgs,
     detectRasterImageType,
     isManagedR2MediaUrl,
     R2_IMMUTABLE_CACHE_CONTROL,
   } = await import("../apps/web/server/r2-media.ts");
   const { imageReferrerPolicy } = await import("../apps/web/src/lib/format.ts");
+
+  assert.deepEqual(buildVipsThumbnailArgs("/tmp/in.png", "/tmp/out.webp", "snapshot"), [
+    "/tmp/in.png",
+    "-s",
+    "1280x800>",
+    "-o",
+    "/tmp/out.webp[Q=82,strip]",
+  ]);
+  assert.deepEqual(buildVipsThumbnailArgs("/tmp/in.png", "/tmp/out.webp", "readme"), [
+    "/tmp/in.png",
+    "-s",
+    "1280x1600>",
+    "-o",
+    "/tmp/out.webp[Q=82,strip]",
+  ]);
+  assert.deepEqual(buildVipsThumbnailArgs("/tmp/in.png", "/tmp/out.webp", "avatar"), [
+    "/tmp/in.png",
+    "-s",
+    "128x128",
+    "--smartcrop",
+    "attention",
+    "-o",
+    "/tmp/out.webp[Q=82,strip]",
+  ]);
 
   // Referer policy keeps strict-origin-when-cross-origin for our own R2 domain (WAF hotlink check)
   assert.equal(

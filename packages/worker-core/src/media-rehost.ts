@@ -22,7 +22,10 @@ export function isHostedOnR2(rawUrl: string | null | undefined, r2PublicUrl?: st
   const value = rawUrl?.trim();
   const origin = r2PublicUrl?.trim().replace(/\/+$/, "");
   if (!value || !origin) return false;
-  return value.startsWith(`${origin}/`);
+  if (!value.startsWith(`${origin}/`)) return false;
+  // Require WebP/GIF on our R2 domain so any pre-fix uncompressed PNG/JPEG gets recompressed automatically
+  const lower = value.toLowerCase();
+  return lower.endsWith(".webp") || lower.endsWith(".gif");
 }
 
 function isSkippableImageUrl(rawUrl: string): boolean {
@@ -103,12 +106,12 @@ export async function uploadImageToWorkerMedia(options: {
 
   try {
     const res = options.fetchImpl
-      ? await options.fetchImpl(url, { ...init, signal: AbortSignal.timeout(25_000) })
+      ? await options.fetchImpl(url, { ...init, signal: AbortSignal.timeout(45_000) })
       : await fetchSiteWithRetry(url, init, {
           label: `/api/worker/media (${options.kind}:${options.keyHint})`,
-          timeoutMs: 25_000,
+          timeoutMs: 45_000,
           maxAttempts: 3,
-          baseDelayMs: 1_500,
+          baseDelayMs: 2_000,
         });
     if (!res.ok) {
       void res.body?.cancel().catch(() => {});

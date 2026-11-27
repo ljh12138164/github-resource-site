@@ -14,7 +14,7 @@
 import type { WorkerSoftwareDetailResponse, WorkerSoftwareListResponse } from "@openpick/shared/worker";
 import {
   githubOwnerAvatarInfo,
-  isHostedOnR2,
+  isHostedWebpOnR2,
   rehostImageUrlViaServer,
   rehostReadmeImagesViaServer,
 } from "@openpick/worker-core/media-rehost";
@@ -35,7 +35,7 @@ function parseArgs(argv: string[]): BackfillOptions {
   const siteUrl = (process.env.SITE_URL ?? "").trim().replace(/\/+$/, "");
   const workerToken = (process.env.WORKER_TOKEN ?? "").trim();
   const r2PublicUrl = (process.env.R2_PUBLIC_URL ?? "https://media.ljhboard.cn").trim().replace(/\/+$/, "");
-  let concurrency = 4;
+  let concurrency = 2;
   let slug: string | undefined;
   let limit: number | undefined;
   let skipReadme = false;
@@ -127,8 +127,8 @@ async function main() {
       while (cursor < items.length) {
         const entry = items[cursor++]!;
         try {
-          const needAvatar = !isHostedOnR2(entry.avatarUrl, opts.r2PublicUrl);
-          const needSnapshot = Boolean(entry.previewImageUrl) && !isHostedOnR2(entry.previewImageUrl, opts.r2PublicUrl);
+          const needAvatar = !isHostedWebpOnR2(entry.avatarUrl, opts.r2PublicUrl);
+          const needSnapshot = Boolean(entry.previewImageUrl) && !isHostedWebpOnR2(entry.previewImageUrl, opts.r2PublicUrl);
 
           let detail: WorkerSoftwareDetailResponse["item"] | null = null;
           if (!opts.skipReadme || needAvatar || needSnapshot) {
@@ -189,7 +189,7 @@ async function main() {
               siteUrl: opts.siteUrl,
               workerToken: opts.workerToken,
               r2PublicUrl: opts.r2PublicUrl,
-              concurrency: 3,
+              concurrency: 1,
             });
             if (readmeRes.replacedCount > 0) {
               await postIngest(opts, {
