@@ -54,6 +54,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   const [stats, setStats] = useState<CatalogStats | null>(() => matchedHome?.stats ?? null);
   const [showcaseIndex, setShowcaseIndex] = useState(0);
   const [showcasePaused, setShowcasePaused] = useState(false);
+  const [failedSnapshotProxies, setFailedSnapshotProxies] = useState<Record<string, boolean>>({});
   const [failedSnapshots, setFailedSnapshots] = useState<Record<string, boolean>>({});
 
   const pageRef = useRef<HTMLDivElement>(null);
@@ -118,6 +119,14 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   }, [items, failedSnapshots]);
 
   const activeShowcase = showcaseItems[showcaseIndex % Math.max(1, showcaseItems.length)] ?? null;
+  const activeSnapshotUsingProxy = Boolean(
+    activeShowcase?.previewProxyUrl && !failedSnapshotProxies[activeShowcase.slug],
+  );
+  const activeSnapshotSrc = activeShowcase
+    ? activeSnapshotUsingProxy
+      ? activeShowcase.previewProxyUrl
+      : activeShowcase.previewImageUrl
+    : undefined;
 
   useEffect(() => {
     if (showcaseItems.length <= 1 || showcasePaused) return;
@@ -342,13 +351,20 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                       {activeShowcase.previewImageUrl && !failedSnapshots[activeShowcase.slug] ? (
                         <div className="relative aspect-[16/10] w-full bg-well overflow-hidden border-b border-ink-faint p-3 flex items-center justify-center">
                           <img
-                            src={activeShowcase.previewImageUrl}
+                            src={activeSnapshotSrc}
                             alt={`${activeShowcase.name} 软件界面快照`}
                             loading="eager"
                             referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedSnapshots((prev) => ({ ...prev, [activeShowcase.slug]: true }))
-                            }
+                            onError={() => {
+                              if (activeSnapshotUsingProxy) {
+                                setFailedSnapshotProxies((prev) => ({
+                                  ...prev,
+                                  [activeShowcase.slug]: true,
+                                }));
+                              } else {
+                                setFailedSnapshots((prev) => ({ ...prev, [activeShowcase.slug]: true }));
+                              }
+                            }}
                             className="block max-w-full max-h-full object-contain rounded-lg"
                           />
                         </div>
@@ -357,6 +373,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                           <div className="relative flex items-center justify-between gap-3">
                             <ProjectAvatar
                               repositoryUrl={activeShowcase.repositoryUrl}
+                              avatarProxyUrl={activeShowcase.avatarProxyUrl}
                               name={activeShowcase.name}
                               eager
                               className="w-14 h-14 p-2"
@@ -390,6 +407,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                         <div className="flex items-center gap-3 min-w-0">
                           <ProjectAvatar
                             repositoryUrl={activeShowcase.repositoryUrl}
+                            avatarProxyUrl={activeShowcase.avatarProxyUrl}
                             name={activeShowcase.name}
                             eager
                             className="w-9 h-9 p-1 shrink-0"

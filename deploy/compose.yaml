@@ -27,10 +27,19 @@ services:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?}
       WORKER_TOKEN: ${WORKER_TOKEN:?}
       PUBLIC_URL: ${PUBLIC_URL:-https://software.ljhboard.cn}
+      IMGPROXY_URL: ${IMGPROXY_URL:-http://imgproxy:8080}
       GOOGLE_SITE_VERIFICATION: ${GOOGLE_SITE_VERIFICATION:-}
       BING_SITE_VERIFICATION: ${BING_SITE_VERIFICATION:-}
+    networks:
+      - default
+      - rss-site
     ports:
       - "127.0.0.1:18105:3000"
 
 volumes:
   postgres-data:
+
+networks:
+  rss-site:
+    external: true
+    name: rss-site_default

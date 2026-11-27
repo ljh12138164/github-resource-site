@@ -85,6 +85,7 @@ export default function Detail() {
   const [error, setError] = useState(() => (matchedNotFound ? "软件不存在或已下架" : ""));
   const [loading, setLoading] = useState(!matchedDetail && !matchedNotFound);
   const [copiedKey, setCopiedKey] = useState<string>("");
+  const [snapshotProxyFailed, setSnapshotProxyFailed] = useState(false);
   const [snapshotBroken, setSnapshotBroken] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [stickyBarVisible, setStickyBarVisible] = useState(false);
@@ -97,6 +98,7 @@ export default function Detail() {
   // Navigating between related software always returns to the top of the page.
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
+    setSnapshotProxyFailed(false);
     setSnapshotBroken(false);
     setLightboxOpen(false);
   }, [slug]);
@@ -295,6 +297,8 @@ export default function Detail() {
   const pushedLabel = formatRelativeTime(item?.pushedAt);
   const verifiedDate = formatIsoDate(item?.updatedAt);
   const hasSnapshot = Boolean(item?.previewImageUrl && !snapshotBroken);
+  const usingSnapshotProxy = Boolean(item?.previewProxyUrl && !snapshotProxyFailed);
+  const snapshotSrc = usingSnapshotProxy ? item?.previewProxyUrl : item?.previewImageUrl;
   const primaryRecommendedPkg = recommendedPackages[0] ?? null;
 
   return (
@@ -313,6 +317,7 @@ export default function Detail() {
             <div className="flex items-center gap-2.5 min-w-0">
               <ProjectAvatar
                 repositoryUrl={item.repositoryUrl}
+                avatarProxyUrl={item.avatarProxyUrl}
                 name={item.name}
                 className="w-7 h-7 p-0.5 rounded-lg shrink-0"
               />
@@ -428,6 +433,7 @@ export default function Detail() {
                         <ProjectAvatar
                           key={item.repositoryUrl}
                           repositoryUrl={item.repositoryUrl}
+                          avatarProxyUrl={item.avatarProxyUrl}
                           name={item.name}
                           eager
                           className="shrink-0 w-15 h-15 p-2 max-[720px]:w-12 max-[720px]:h-12"
@@ -570,11 +576,17 @@ export default function Detail() {
                         aria-label={`放大查看 ${item.name} 界面快照`}
                       >
                         <img
-                          src={item.previewImageUrl}
+                          src={snapshotSrc}
                           alt={`${item.name} 软件界面快照`}
                           loading="eager"
                           referrerPolicy="no-referrer"
-                          onError={() => setSnapshotBroken(true)}
+                          onError={() => {
+                            if (usingSnapshotProxy) {
+                              setSnapshotProxyFailed(true);
+                            } else {
+                              setSnapshotBroken(true);
+                            }
+                          }}
                           className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
                         />
                       </button>

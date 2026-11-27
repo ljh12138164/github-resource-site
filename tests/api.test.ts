@@ -1536,3 +1536,113 @@ test("500MB package size filter parses size labels, excludes oversized mirror pa
   // Must NOT fall back to direct GitHub when rejected for >500MB size limit
   assert.equal(fetchCalls, 1);
 });
+
+test("image proxy signs safe URLs, proxies WebP through imgproxy, and rejects invalid or tampered requests", async (t) => {
+  const {
+    createImageProxyUrl,
+    githubOwnerAvatarUrl,
+    isSafeExternalImageUrl,
+  } = await import("../apps/web/server/image-proxy.ts");
+
+  assert.equal(
+    isSafeExternalImageUrl("https://raw.githubusercontent.com/localsend/localsend/main/shot.png"),
+    true,
+  );
+  assert.equal(isSafeExternalImageUrl("https://github.com/localsend.png?size=256"), true);
+  assert.equal(isSafeExternalImageUrl("http://127.0.0.1/internal.png"), false);
+  assert.equal(isSafeExternalImageUrl("http://10.0.0.1/private.png"), false);
+  assert.equal(isSafeExternalImageUrl("http://169.254.169.254/latest/meta-data"), false);
+  assert.equal(isSafeExternalImageUrl("http://100.64.0.1/cgnat.png"), false);
+  assert.equal(isSafeExternalImageUrl("https://[::1]/loopback.png"), false);
+  assert.equal(isSafeExternalImageUrl("https://localhost/test.png"), false);
+  assert.equal(isSafeExternalImageUrl("https://user:pass@example.com/a.png"), false);
+  assert.equal(isSafeExternalImageUrl("https://example.com/logo.svg"), false);
+  assert.equal(isSafeExternalImageUrl("https://example.com/anim.gif"), false);
+  assert.equal(
+    githubOwnerAvatarUrl("https://github.com/localsend/localsend"),
+    "https://github.com/localsend.png?size=256",
+  );
+  assert.equal(githubOwnerAvatarUrl("https://gitlab.com/foo/bar"), null);
+
+  const prevImgproxyUrl = process.env.IMGPROXY_URL;
+  const prevSigningSecret = process.env.IMGPROXY_SIGNING_SECRET;
+  const prevAdminToken = process.env.ADMIN_TOKEN;
+  const origFetch = globalThis.fetch;
+
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (prevImgproxyUrl === undefined) delete process.env.IMGPROXY_URL;
+    else process.env.IMGPROXY_URL = prevImgproxyUrl;
+    if (prevSigningSecret === undefined) delete process.env.IMGPROXY_SIGNING_SECRET;
+    else process.env.IMGPROXY_SIGNING_SECRET = prevSigningSecret;
+    if (prevAdminToken === undefined) delete process.env.ADMIN_TOKEN;
+    else process.env.ADMIN_TOKEN = prevAdminToken;
+  });
+
+  delete process.env.IMGPROXY_URL;
+  delete process.env.IMGPROXY_SIGNING_SECRET;
+  process.env.ADMIN_TOKEN = "test-openpick-admin-secret";
+  assert.equal(
+    createImageProxyUrl("https://raw.githubusercontent.com/localsend/localsend/main/shot.png", "snapshot"),
+    null,
+  );
+
+  process.env.IMGPROXY_URL = "http://imgproxy:8080";
+  const snapshotUrl = createImageProxyUrl(
+    "https://raw.githubusercontent.com/localsend/localsend/main/shot.png",
+    "snapshot",
+  );
+  const avatarUrl = createImageProxyUrl("https://github.com/localsend.png?size=256", "avatar");
+  assert.ok(snapshotUrl?.startsWith("/api/img?"));
+  assert.ok(avatarUrl?.startsWith("/api/img?"));
+  assert.equal(createImageProxyUrl("https://example.com/banner.svg", "snapshot"), null);
+
+  const upstreamUrls: string[] = [];
+  let failUpstream = false;
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    upstreamUrls.push(url);
+    if (failUpstream) {
+      return new Response("upstream error", { status: 500 });
+    }
+    return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
+      status: 200,
+      headers: { "content-type": "image/webp" },
+    });
+  }) as typeof fetch;
+
+  const snapRes = await app.request(snapshotUrl!);
+  assert.equal(snapRes.status, 200);
+  assert.equal(snapRes.headers.get("content-type"), "image/webp");
+  assert.equal(
+    snapRes.headers.get("cache-control"),
+    "public, max-age=604800, s-maxage=2592000, immutable",
+  );
+  assert.equal(snapRes.headers.get("x-content-type-options"), "nosniff");
+  assert.match(upstreamUrls[0] ?? "", /^http:\/\/imgproxy:8080\/insecure\/rs:fit:960:600\/q:82\/f:webp\//);
+
+  const avatarRes = await app.request(avatarUrl!);
+  assert.equal(avatarRes.status, 200);
+  assert.match(upstreamUrls[1] ?? "", /^http:\/\/imgproxy:8080\/insecure\/rs:fill:128:128\/q:82\/f:webp\//);
+
+  const tampered = new URL(snapshotUrl!, "http://localhost");
+  tampered.searchParams.set("s", "0".repeat(32));
+  const tamperedRes = await app.request(tampered.pathname + tampered.search);
+  assert.equal(tamperedRes.status, 403);
+  assert.equal(tamperedRes.headers.get("cache-control"), "no-store");
+
+  const invalidPreset = new URL(snapshotUrl!, "http://localhost");
+  invalidPreset.searchParams.set("p", "huge");
+  const badPresetRes = await app.request(invalidPreset.pathname + invalidPreset.search);
+  assert.equal(badPresetRes.status, 400);
+
+  const privateTarget = new URL(snapshotUrl!, "http://localhost");
+  privateTarget.searchParams.set("u", Buffer.from("http://127.0.0.1/secret.png").toString("base64url"));
+  const privateRes = await app.request(privateTarget.pathname + privateTarget.search);
+  assert.equal(privateRes.status, 400);
+
+  failUpstream = true;
+  const failRes = await app.request(snapshotUrl!);
+  assert.equal(failRes.status, 502);
+  assert.equal(failRes.headers.get("cache-control"), "no-store");
+});

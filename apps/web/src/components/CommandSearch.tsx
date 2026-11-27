@@ -196,6 +196,7 @@ export function CommandSearch({ open, onClose }: CommandSearchProps) {
                   >
                     <ProjectAvatar
                       repositoryUrl={item.repositoryUrl}
+                      avatarProxyUrl={item.avatarProxyUrl}
                       name={item.name}
                       className="w-9 h-9 p-1 shrink-0"
                     />

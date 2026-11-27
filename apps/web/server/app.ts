@@ -3,11 +3,13 @@ import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { repositoryInput } from "@openpick/shared/repository";
 import { catalog } from "./catalog.ts";
+import { handleImageProxyRequest } from "./image-proxy.ts";
 import { workerApi } from "./worker-api.ts";
 
 export const app = new Hono()
   .basePath("/api")
   .get("/health", (c) => c.json({ status: "ok" }, 200))
+  .get("/img", (c) => handleImageProxyRequest(c.req.raw))
   .post(
     "/repositories/inspect",
     zValidator("json", repositoryInput, (result, c) => {

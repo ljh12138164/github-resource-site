@@ -33,6 +33,7 @@ export function SoftwareCard({ item, fromSearch = "" }: SoftwareCardProps) {
           <ProjectAvatar
             key={item.repositoryUrl}
             repositoryUrl={item.repositoryUrl}
+            avatarProxyUrl={item.avatarProxyUrl}
             name={item.name}
             className="shrink-0 w-11 h-11 p-1.5"
           />
