@@ -3,9 +3,9 @@ import { workerLogger } from "./logger.ts";
 const TRANSIENT_SITE_ERROR_RE =
   /timeout|timed out|aborted|fetch failed|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|EAI_AGAIN|ENOTFOUND|UND_ERR_|socket|network|terminated|HTTP\s+(?:408|429|5\d\d)\b/i;
 
-/** 判断线上站点 HTTP 状态码是否属于可重试的临时故障（含 Cloudflare 520–530 回源超时/525 握手失败） */
+/** 判断线上站点 HTTP 状态码是否属于可重试的临时故障（含 Cloudflare 520–530 回源超时/525 握手失败；排除 507 配额已满） */
 export function isTransientSiteStatus(status: number): boolean {
-  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  return status === 408 || status === 429 || (status >= 500 && status <= 599 && status !== 507);
 }
 
 /** 判断线上站点请求抛出的异常是否属于可重试的瞬时网络/超时/5xx 故障 */

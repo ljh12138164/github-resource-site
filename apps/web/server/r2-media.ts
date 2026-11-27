@@ -15,6 +15,8 @@ export interface R2MediaConfig {
   publicUrl: string;
   accessKeyId: string;
   secretAccessKey: string;
+  usageApiToken?: string;
+  maxStorageBytes?: number;
 }
 
 export interface DetectedImageType {
@@ -30,6 +32,257 @@ export interface TranscodedImage {
 
 export const MAX_UPLOAD_IMAGE_BYTES = 12 * 1024 * 1024;
 export const R2_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+/** Cloudflare R2 免费额度按十进制 10 GB-month 计费，默认在 9.5 GB 硬熔断留出 500 MB 余量 */
+export const DEFAULT_R2_MAX_STORAGE_BYTES = 9_500_000_000;
+export const R2_USAGE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function parseR2MaxStorageBytes(raw: string | undefined): number {
+  const trimmed = raw?.trim();
+  if (!trimmed) return DEFAULT_R2_MAX_STORAGE_BYTES;
+  if (trimmed === "0") return 0;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_R2_MAX_STORAGE_BYTES;
+  return Math.floor(parsed);
+}
+
+function formatDecimalGb(bytes: number): string {
+  return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
+}
+
+export class R2StorageQuotaExceededError extends Error {
+  readonly usedBytes: number;
+  readonly maxBytes: number;
+  readonly incomingBytes: number;
+
+  constructor(usedBytes: number, maxBytes: number, incomingBytes: number) {
+    super(
+      `R2 存储已达保护上限 (${formatDecimalGb(usedBytes)} / ${formatDecimalGb(maxBytes)})，已暂停上传以防止超出免费额度`,
+    );
+    this.name = "R2StorageQuotaExceededError";
+    this.usedBytes = usedBytes;
+    this.maxBytes = maxBytes;
+    this.incomingBytes = incomingBytes;
+  }
+}
+
+interface R2UsageCacheEntry {
+  usedBytes: number;
+  uploadedSinceFetch: number;
+  fetchedAt: number;
+  inFlight?: Promise<number>;
+}
+
+const r2UsageCache = new Map<string, R2UsageCacheEntry>();
+
+export function resetR2UsageCache(): void {
+  r2UsageCache.clear();
+}
+
+function toSafeBytes(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+async function fetchMetricsTotalBytes(
+  accountId: string,
+  usageApiToken: string,
+  fetchImpl: typeof fetch,
+): Promise<number | null> {
+  try {
+    const res = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/metrics`, {
+      headers: { Authorization: `Bearer ${usageApiToken}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      success?: boolean;
+      result?: {
+        standard?: {
+          published?: { payloadSize?: unknown; metadataSize?: unknown };
+          uploaded?: { payloadSize?: unknown; metadataSize?: unknown };
+        };
+        infrequentAccess?: {
+          published?: { payloadSize?: unknown; metadataSize?: unknown };
+          uploaded?: { payloadSize?: unknown; metadataSize?: unknown };
+        };
+      };
+    };
+    if (!json.success || !json.result) return null;
+    const s = json.result.standard;
+    const ia = json.result.infrequentAccess;
+    return (
+      toSafeBytes(s?.published?.payloadSize) +
+      toSafeBytes(s?.published?.metadataSize) +
+      toSafeBytes(s?.uploaded?.payloadSize) +
+      toSafeBytes(s?.uploaded?.metadataSize) +
+      toSafeBytes(ia?.published?.payloadSize) +
+      toSafeBytes(ia?.published?.metadataSize) +
+      toSafeBytes(ia?.uploaded?.payloadSize) +
+      toSafeBytes(ia?.uploaded?.metadataSize)
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function fetchBucketsSumBytes(
+  accountId: string,
+  usageApiToken: string,
+  fetchImpl: typeof fetch,
+): Promise<number | null> {
+  try {
+    const listRes = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets`, {
+      headers: { Authorization: `Bearer ${usageApiToken}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!listRes.ok) return null;
+    const listJson = (await listRes.json()) as {
+      success?: boolean;
+      result?: { buckets?: Array<{ name?: string }> };
+    };
+    if (!listJson.success || !Array.isArray(listJson.result?.buckets)) return null;
+    const names = listJson.result.buckets
+      .map((b) => b.name?.trim())
+      .filter((name): name is string => Boolean(name));
+    if (names.length === 0) return 0;
+
+    const usages = await Promise.all(
+      names.map(async (name) => {
+        const res = await fetchImpl(
+          `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${encodeURIComponent(name)}/usage`,
+          {
+            headers: { Authorization: `Bearer ${usageApiToken}` },
+            signal: AbortSignal.timeout(10_000),
+          },
+        );
+        if (!res.ok) return null;
+        const json = (await res.json()) as {
+          success?: boolean;
+          result?: {
+            payloadSize?: unknown;
+            metadataSize?: unknown;
+            infrequentAccessPayloadSize?: unknown;
+            infrequentAccessMetadataSize?: unknown;
+          };
+        };
+        if (!json.success || !json.result) return null;
+        return (
+          toSafeBytes(json.result.payloadSize) +
+          toSafeBytes(json.result.metadataSize) +
+          toSafeBytes(json.result.infrequentAccessPayloadSize) +
+          toSafeBytes(json.result.infrequentAccessMetadataSize)
+        );
+      }),
+    );
+    if (usages.some((v) => v === null)) return null;
+    return usages.reduce<number>((acc, val) => acc + (val ?? 0), 0);
+  } catch {
+    return null;
+  }
+}
+
+/** 查询账号级 R2 总存储字节数：同时取 /r2/metrics 与全部桶 /usage 的较大值，兼顾实时性与全账号口径 */
+export async function fetchAccountR2UsedBytes(
+  accountId: string,
+  usageApiToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<number | null> {
+  const [metricsBytes, bucketsBytes] = await Promise.all([
+    fetchMetricsTotalBytes(accountId, usageApiToken, fetchImpl),
+    fetchBucketsSumBytes(accountId, usageApiToken, fetchImpl),
+  ]);
+  if (metricsBytes === null && bucketsBytes === null) return null;
+  return Math.max(metricsBytes ?? 0, bucketsBytes ?? 0);
+}
+
+export async function getEstimatedR2UsedBytes(options: {
+  accountId: string;
+  usageApiToken: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  ttlMs?: number;
+}): Promise<number | null> {
+  const now = options.now ?? Date.now;
+  const ttlMs = options.ttlMs ?? R2_USAGE_CACHE_TTL_MS;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const currentTime = now();
+  const cached = r2UsageCache.get(options.accountId);
+
+  if (cached && cached.fetchedAt > 0 && currentTime - cached.fetchedAt < ttlMs) {
+    return cached.usedBytes + cached.uploadedSinceFetch;
+  }
+
+  if (cached?.inFlight) {
+    try {
+      const fresh = await cached.inFlight;
+      const latest = r2UsageCache.get(options.accountId);
+      return fresh + (latest?.uploadedSinceFetch ?? 0);
+    } catch {
+      return cached.fetchedAt > 0 ? cached.usedBytes + cached.uploadedSinceFetch : null;
+    }
+  }
+
+  const refreshPromise = (async () => {
+    const fresh = await fetchAccountR2UsedBytes(options.accountId, options.usageApiToken, fetchImpl);
+    if (fresh === null) {
+      throw new Error("Cloudflare R2 usage API unavailable");
+    }
+    return fresh;
+  })();
+
+  const holder: R2UsageCacheEntry = cached ?? {
+    usedBytes: 0,
+    uploadedSinceFetch: 0,
+    fetchedAt: 0,
+  };
+  holder.inFlight = refreshPromise;
+  r2UsageCache.set(options.accountId, holder);
+
+  try {
+    const fresh = await refreshPromise;
+    r2UsageCache.set(options.accountId, {
+      usedBytes: fresh,
+      uploadedSinceFetch: 0,
+      fetchedAt: now(),
+    });
+    return fresh;
+  } catch {
+    holder.inFlight = undefined;
+    if (holder.fetchedAt > 0) {
+      return holder.usedBytes + holder.uploadedSinceFetch;
+    }
+    r2UsageCache.delete(options.accountId);
+    console.warn("[r2-media] 无法获取 Cloudflare R2 用量，本次跳过配额检查");
+    return null;
+  }
+}
+
+export async function assertR2StorageQuota(
+  config: R2MediaConfig,
+  incomingBytes: number,
+  options?: { fetchImpl?: typeof fetch; now?: () => number; ttlMs?: number },
+): Promise<void> {
+  const maxBytes = config.maxStorageBytes ?? DEFAULT_R2_MAX_STORAGE_BYTES;
+  if (!config.usageApiToken || maxBytes <= 0) return;
+
+  const usedBytes = await getEstimatedR2UsedBytes({
+    accountId: config.accountId,
+    usageApiToken: config.usageApiToken,
+    fetchImpl: options?.fetchImpl,
+    now: options?.now,
+    ttlMs: options?.ttlMs,
+  });
+  if (usedBytes !== null && usedBytes + incomingBytes > maxBytes) {
+    throw new R2StorageQuotaExceededError(usedBytes, maxBytes, incomingBytes);
+  }
+}
+
+function recordR2UploadedBytes(accountId: string, bytes: number): void {
+  const cached = r2UsageCache.get(accountId);
+  if (cached && cached.fetchedAt > 0 && bytes > 0) {
+    cached.uploadedSinceFetch += bytes;
+  }
+}
 
 export function getR2PublicOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = env.R2_PUBLIC_URL?.trim();
@@ -52,7 +305,9 @@ export function getR2MediaConfig(env: NodeJS.ProcessEnv = process.env): R2MediaC
   if (!accountId || !bucket || !publicUrl || !accessKeyId || !secretAccessKey) {
     return null;
   }
-  return { accountId, bucket, publicUrl, accessKeyId, secretAccessKey };
+  const usageApiToken = env.R2_USAGE_API_TOKEN?.trim() || undefined;
+  const maxStorageBytes = parseR2MaxStorageBytes(env.R2_MAX_STORAGE_BYTES);
+  return { accountId, bucket, publicUrl, accessKeyId, secretAccessKey, usageApiToken, maxStorageBytes };
 }
 
 export function isManagedR2MediaUrl(
@@ -258,6 +513,10 @@ export async function rehostImageBufferToR2(options: {
 
   const transcodeFn = options.transcode ?? transcodeImageToWebp;
   const processed = await transcodeFn(options.buffer, detected, options.kind);
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  await assertR2StorageQuota(config, processed.body.byteLength, { fetchImpl });
+
   const hash = sha256Hex(processed.body).slice(0, 16);
   const folder = options.kind === "avatar" ? "avatars" : options.kind === "readme" ? "readme" : "snapshots";
   const hint = sanitizeMediaKeyHint(options.keyHint);
@@ -270,7 +529,6 @@ export async function rehostImageBufferToR2(options: {
     contentType: processed.contentType,
   });
 
-  const fetchImpl = options.fetchImpl ?? fetch;
   const response = await fetchImpl(signed.url, {
     method: "PUT",
     headers: signed.headers,
@@ -281,6 +539,8 @@ export async function rehostImageBufferToR2(options: {
     const errText = await response.text().catch(() => "");
     throw new Error(`上传 R2 失败 (HTTP ${response.status})${errText ? `: ${errText.slice(0, 160)}` : ""}`);
   }
+
+  recordR2UploadedBytes(config.accountId, processed.body.byteLength);
 
   return {
     url: `${config.publicUrl}/${key}`,

@@ -1906,3 +1906,169 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
     "readme",
   );
 });
+
+test("R2 storage quota guard enforces 9.5 GB hard cap with HTTP 507 and skips retries", async (t) => {
+  const {
+    assertR2StorageQuota,
+    DEFAULT_R2_MAX_STORAGE_BYTES,
+    parseR2MaxStorageBytes,
+    R2StorageQuotaExceededError,
+    resetR2UsageCache,
+  } = await import("../apps/web/server/r2-media.ts");
+  const { isTransientSiteStatus } = await import("../packages/worker-core/src/remote-http.ts");
+
+  assert.equal(DEFAULT_R2_MAX_STORAGE_BYTES, 9_500_000_000);
+  assert.equal(parseR2MaxStorageBytes(undefined), 9_500_000_000);
+  assert.equal(parseR2MaxStorageBytes("0"), 0);
+  assert.equal(parseR2MaxStorageBytes("9500000000"), 9_500_000_000);
+  assert.equal(parseR2MaxStorageBytes("not-a-number"), 9_500_000_000);
+  assert.equal(isTransientSiteStatus(507), false);
+  assert.equal(isTransientSiteStatus(502), true);
+
+  const prevEnv = {
+    WORKER_TOKEN: process.env.WORKER_TOKEN,
+    R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+    R2_BUCKET: process.env.R2_BUCKET,
+    R2_PUBLIC_URL: process.env.R2_PUBLIC_URL,
+    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+    R2_USAGE_API_TOKEN: process.env.R2_USAGE_API_TOKEN,
+    R2_MAX_STORAGE_BYTES: process.env.R2_MAX_STORAGE_BYTES,
+  };
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    resetR2UsageCache();
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  const fakeWebp = Buffer.from([
+    0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+  ]);
+
+  process.env.WORKER_TOKEN = "worker-quota-test-token";
+  process.env.R2_ACCOUNT_ID = "acct-quota";
+  process.env.R2_BUCKET = "ljhboard-media";
+  process.env.R2_PUBLIC_URL = "https://media.ljhboard.cn";
+  process.env.R2_ACCESS_KEY_ID = "key123";
+  process.env.R2_SECRET_ACCESS_KEY = "secret456";
+  process.env.R2_USAGE_API_TOKEN = "cf-readonly-token";
+  process.env.R2_MAX_STORAGE_BYTES = "100";
+
+  let cfMetricsBytes = 50;
+  let cfBucketBytes = 75;
+  let usageFetches = 0;
+  let r2PutCalls = 0;
+
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/r2/metrics")) {
+      usageFetches++;
+      return Response.json({
+        success: true,
+        result: {
+          standard: { published: { payloadSize: cfMetricsBytes, metadataSize: 0 }, uploaded: { payloadSize: 0, metadataSize: 0 } },
+          infrequentAccess: { published: { payloadSize: 0, metadataSize: 0 }, uploaded: { payloadSize: 0, metadataSize: 0 } },
+        },
+      });
+    }
+    if (url.endsWith("/r2/buckets")) {
+      return Response.json({
+        success: true,
+        result: { buckets: [{ name: "ljhboard-media" }, { name: "ppt" }] },
+      });
+    }
+    if (url.endsWith("/r2/buckets/ljhboard-media/usage")) {
+      return Response.json({
+        success: true,
+        result: { payloadSize: String(cfBucketBytes), metadataSize: "0", infrequentAccessPayloadSize: "0", infrequentAccessMetadataSize: "0" },
+      });
+    }
+    if (url.endsWith("/r2/buckets/ppt/usage")) {
+      return Response.json({
+        success: true,
+        result: { payloadSize: "0", metadataSize: "0", infrequentAccessPayloadSize: "0", infrequentAccessMetadataSize: "0" },
+      });
+    }
+    if (init?.method === "PUT" && url.includes(".r2.cloudflarestorage.com/")) {
+      r2PutCalls++;
+      return new Response(null, { status: 200 });
+    }
+    return new Response("unexpected", { status: 500 });
+  }) as typeof fetch;
+
+  resetR2UsageCache();
+
+  // First 16B upload: max(50, 75) + 16 = 91 <= 100 => allowed
+  const first = await app.request("/api/worker/media?kind=avatar&keyHint=first", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-quota-test-token", "Content-Type": "image/webp" },
+    body: fakeWebp,
+  });
+  assert.equal(first.status, 200);
+  assert.equal(r2PutCalls, 1);
+  assert.equal(usageFetches, 1);
+
+  // Second 16B upload within TTL: optimistic 91 + 16 = 107 > 100 => blocked with HTTP 507 without re-querying CF or PUTting to R2
+  const second = await app.request("/api/worker/media?kind=avatar&keyHint=second", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-quota-test-token", "Content-Type": "image/webp" },
+    body: fakeWebp,
+  });
+  assert.equal(second.status, 507);
+  const blockedBody = (await second.json()) as { error: string; usedBytes: number; maxBytes: number };
+  assert.match(blockedBody.error, /保护上限/);
+  assert.equal(blockedBody.usedBytes, 91);
+  assert.equal(blockedBody.maxBytes, 100);
+  assert.equal(r2PutCalls, 1);
+  assert.equal(usageFetches, 1);
+
+  // Once TTL expires and space is freed on CF, assertR2StorageQuota refreshes and allows uploads again
+  cfMetricsBytes = 10;
+  cfBucketBytes = 20;
+  await assertR2StorageQuota(
+    {
+      accountId: "acct-quota",
+      bucket: "ljhboard-media",
+      publicUrl: "https://media.ljhboard.cn",
+      accessKeyId: "key123",
+      secretAccessKey: "secret456",
+      usageApiToken: "cf-readonly-token",
+      maxStorageBytes: 100,
+    },
+    16,
+    { fetchImpl: globalThis.fetch, now: () => Date.now() + 10 * 60 * 1000 },
+  );
+  assert.equal(usageFetches, 2);
+
+  // Explicit over-limit throws R2StorageQuotaExceededError
+  await assert.rejects(
+    assertR2StorageQuota(
+      {
+        accountId: "acct-quota",
+        bucket: "ljhboard-media",
+        publicUrl: "https://media.ljhboard.cn",
+        accessKeyId: "key123",
+        secretAccessKey: "secret456",
+        usageApiToken: "cf-readonly-token",
+        maxStorageBytes: 100,
+      },
+      90,
+      { fetchImpl: globalThis.fetch },
+    ),
+    R2StorageQuotaExceededError,
+  );
+
+  // Setting R2_MAX_STORAGE_BYTES=0 explicitly disables the quota cap
+  process.env.R2_MAX_STORAGE_BYTES = "0";
+  const disabled = await app.request("/api/worker/media?kind=avatar&keyHint=disabled", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-quota-test-token", "Content-Type": "image/webp" },
+    body: fakeWebp,
+  });
+  assert.equal(disabled.status, 200);
+  assert.equal(r2PutCalls, 2);
+});
