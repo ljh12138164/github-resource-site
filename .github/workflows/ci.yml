@@ -39,16 +39,29 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: pnpm test:production
+      - name: Check deployment shell scripts
+        run: |
+          bash -n deploy/server/deploy-openpick
+          bash -n deploy/server/openpick-deploy-gate
+          shellcheck deploy/server/deploy-openpick deploy/server/openpick-deploy-gate
       - name: Build release image
         run: docker build --tag "github-resource-site:sha-${GITHUB_SHA}" .
-      - name: Package release image
+      - name: Package release bundle
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: docker save "github-resource-site:sha-${GITHUB_SHA}" | gzip -1 > openpick-image.tar.gz
+        run: |
+          docker save "github-resource-site:sha-${GITHUB_SHA}" -o image.tar
+          tar -czf openpick-release.tar.gz \
+            image.tar \
+            deploy/compose.yaml \
+            deploy/server/deploy-openpick \
+            deploy/server/openpick-deploy-gate \
+            deploy/server/openpick-deploy.sudoers \
+            deploy/server/software.ljhboard.cn.conf
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: openpick-image
-          path: openpick-image.tar.gz
+          name: openpick-release
+          path: openpick-release.tar.gz
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
@@ -64,7 +77,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: openpick-image
+          name: openpick-release
       - name: Deploy on Alibaba Cloud ECS
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -77,7 +90,7 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/openpick_deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/openpick_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "openpick-deploy@$DEPLOY_HOST" "deploy sha-${GITHUB_SHA}" < openpick-image.tar.gz
+            "openpick-deploy@$DEPLOY_HOST" "deploy sha-${GITHUB_SHA}" < openpick-release.tar.gz
       - name: Verify public endpoint
         if: vars.PUBLIC_URL != ''
         env:

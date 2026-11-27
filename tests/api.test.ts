@@ -1646,3 +1646,30 @@ test("image proxy signs safe URLs, proxies WebP through imgproxy, and rejects in
   assert.equal(failRes.status, 502);
   assert.equal(failRes.headers.get("cache-control"), "no-store");
 });
+
+test("CI release bundle matches deploy-openpick allowlist and keeps LF line endings for server scripts", async () => {
+  const workflow = await readFile(path.resolve(".github/workflows/ci.yml"), "utf8");
+  const deployScript = await readFile(path.resolve("deploy/server/deploy-openpick"), "utf8");
+
+  const tarMatch = workflow.match(/tar -czf openpick-release\.tar\.gz\s+([\s\S]*?)\n\s+- uses: actions\/upload-artifact/);
+  assert.ok(tarMatch, "ci.yml must package openpick-release.tar.gz");
+  const ciEntries = tarMatch[1]
+    .replace(/\\\r?\n/g, " ")
+    .trim()
+    .split(/\s+/)
+    .sort();
+
+  const filesMatch = deployScript.match(/FILES=\(([\s\S]*?)\)/);
+  assert.ok(filesMatch, "deploy-openpick must declare FILES allowlist");
+  const scriptEntries = filesMatch[1].trim().split(/\s+/).sort();
+
+  assert.deepEqual(ciEntries, scriptEntries);
+  assert.ok(scriptEntries.includes("deploy/compose.yaml"));
+  assert.ok(scriptEntries.includes("deploy/server/software.ljhboard.cn.conf"));
+
+  for (const entry of scriptEntries) {
+    if (entry === "image.tar") continue;
+    const raw = await readFile(path.resolve(entry), "utf8");
+    assert.equal(raw.includes("\r"), false, `${entry} must use LF line endings`);
+  }
+});
