@@ -744,10 +744,32 @@ async function waitForFolderListSettled(cdp: XunleiCdpClient, isStopping?: () =>
   }
 }
 
+const FIND_XUNLEI_SCROLLER_JS = `(() => {
+  const isScrollable = (el) => {
+    if (!el || el === document.documentElement) return false;
+    const style = getComputedStyle(el);
+    if (style.overflowY === "hidden" || style.overflowY === "clip") return false;
+    return el.scrollHeight > el.clientHeight + 20;
+  };
+  const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
+  let cur = sample?.parentElement || null;
+  while (cur && cur !== document.body) {
+    if (isScrollable(cur)) return cur;
+    cur = cur.parentElement;
+  }
+  const allCandidates = [...document.querySelectorAll('div, main, section, ul')]
+    .filter((el) => el.clientHeight >= 200 && isScrollable(el) && (!sample || el.contains(sample)));
+  if (allCandidates.length > 0) {
+    allCandidates.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+    return allCandidates[0];
+  }
+  return document.scrollingElement;
+})()`;
+
 /**
  * 在可能分页/虚拟滚动的迅雷目录列表中查找指定名称的条目：
  * 1. 先检查当前 DOM 是否已存在（零开销快路径）
- * 2. 若未找到，滚动列表容器逐步向下加载更多项并查找，直到找到或滚动到底部
+ * 2. 若未找到，滚动列表容器逐步向下加载更多分页并查找（最多 200 步，支持长目录 1000+ 项与懒加载等待）
  * 3. 若整页扫描仍未找到，将列表滚回顶部以便后续新建目录可见
  */
 async function findItemInListWithScroll(
@@ -766,19 +788,7 @@ async function findItemInListWithScroll(
 
   const scrollProbe = await cdp
     .eval<{ scrollable?: boolean }>(`(() => {
-      const findScroller = () => {
-        const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
-        let cur = sample?.parentElement || null;
-        while (cur && cur !== document.body) {
-          const style = getComputedStyle(cur);
-          if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
-            return cur;
-          }
-          cur = cur.parentElement;
-        }
-        return document.scrollingElement;
-      };
-      const scroller = findScroller();
+      const scroller = ${FIND_XUNLEI_SCROLLER_JS};
       return { scrollable: Boolean(scroller && scroller.scrollHeight > scroller.clientHeight + 20) };
     })()`)
     .catch(() => null);
@@ -788,17 +798,11 @@ async function findItemInListWithScroll(
   // Reset scroll to top before full scan
   await cdp
     .eval(`(() => {
-      const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
-      let cur = sample?.parentElement || null;
-      while (cur && cur !== document.body) {
-        const style = getComputedStyle(cur);
-        if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
-          cur.scrollTop = 0;
-          return;
-        }
-        cur = cur.parentElement;
+      const scroller = ${FIND_XUNLEI_SCROLLER_JS};
+      if (scroller) {
+        scroller.scrollTop = 0;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
       }
-      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
     })()`)
     .catch(() => {});
   await sleepAbortable(250, () => Boolean(isStopping?.()));
@@ -806,46 +810,59 @@ async function findItemInListWithScroll(
   if (await checkNow()) return true;
 
   let stuckSteps = 0;
-  for (let step = 0; step < 30; step++) {
+  let lastScrollHeight = 0;
+  for (let step = 0; step < 200; step++) {
     if (isStopping?.()) throw new XunleiStoppedError();
     const scrollInfo = await cdp
-      .eval<{ moved?: boolean; atBottom?: boolean; found?: boolean }>(`(() => {
+      .eval<{ moved?: boolean; atBottom?: boolean; found?: boolean; scrollHeight?: number }>(`(() => {
         const existsNow = [...document.querySelectorAll("li.normal-item a[title]")]
           .some((a) => a.getAttribute("title") === ${encoded});
-        if (existsNow) return { found: true, moved: false, atBottom: false };
-        const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
-        let scroller = null;
-        let cur = sample?.parentElement || null;
-        while (cur && cur !== document.body) {
-          const style = getComputedStyle(cur);
-          if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
-            scroller = cur;
-            break;
-          }
-          cur = cur.parentElement;
-        }
-        if (!scroller) scroller = document.scrollingElement;
-        if (!scroller) return { found: false, moved: false, atBottom: true };
+        if (existsNow) return { found: true, moved: false, atBottom: false, scrollHeight: 0 };
+        const scroller = ${FIND_XUNLEI_SCROLLER_JS};
+        if (!scroller) return { found: false, moved: false, atBottom: true, scrollHeight: 0 };
         const before = scroller.scrollTop;
-        const delta = Math.max(300, Math.floor(scroller.clientHeight * 0.8));
+        const delta = Math.max(300, Math.floor(scroller.clientHeight * 0.78));
         scroller.scrollTop = before + delta;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+        window.dispatchEvent(new Event("scroll"));
         const after = scroller.scrollTop;
-        const atBottom = after + scroller.clientHeight >= scroller.scrollHeight - 4;
-        return { found: false, moved: after > before + 2, atBottom };
+        const atBottom = after + scroller.clientHeight >= scroller.scrollHeight - 8;
+        return { found: false, moved: after > before + 2, atBottom, scrollHeight: scroller.scrollHeight };
       })()`)
       .catch(() => null);
 
     if (!scrollInfo || typeof scrollInfo !== "object") return false;
     if (scrollInfo.found) return true;
-    await sleepAbortable(350, () => Boolean(isStopping?.()));
+    await sleepAbortable(260, () => Boolean(isStopping?.()));
     if (await checkNow()) return true;
 
-    if (!scrollInfo.moved) {
+    const currentHeight = typeof scrollInfo.scrollHeight === "number" ? scrollInfo.scrollHeight : 0;
+    const heightGrew = currentHeight > lastScrollHeight + 10;
+    if (currentHeight > lastScrollHeight) lastScrollHeight = currentHeight;
+
+    if (!scrollInfo.moved || scrollInfo.atBottom) {
+      if (heightGrew) {
+        stuckSteps = 0;
+        continue;
+      }
       stuckSteps++;
-      // Give lazy-loading list one extra beat at bottom to fetch next page
-      if (stuckSteps >= 2) break;
-      await sleepAbortable(500, () => Boolean(isStopping?.()));
+      // 触底时给迅雷分页 XHR 足够时间加载下一页（最多连续等待 4 次，累计 ~3.5s）
+      await waitForFolderListSettled(cdp, isStopping);
       if (await checkNow()) return true;
+      await sleepAbortable(650, () => Boolean(isStopping?.()));
+      if (await checkNow()) return true;
+      const afterWaitHeight = await cdp
+        .eval<number>(`(() => {
+          const scroller = ${FIND_XUNLEI_SCROLLER_JS};
+          return scroller ? scroller.scrollHeight : 0;
+        })()`)
+        .catch(() => 0);
+      if (typeof afterWaitHeight === "number" && afterWaitHeight > lastScrollHeight + 10) {
+        lastScrollHeight = afterWaitHeight;
+        stuckSteps = 0;
+        continue;
+      }
+      if (stuckSteps >= 4) break;
     } else {
       stuckSteps = 0;
     }
@@ -854,17 +871,11 @@ async function findItemInListWithScroll(
   // Scroll back to top so new-folder inline input or top items are visible
   await cdp
     .eval(`(() => {
-      const sample = document.querySelector("li.normal-item") || document.querySelector('[class*="SourceList"]');
-      let cur = sample?.parentElement || null;
-      while (cur && cur !== document.body) {
-        const style = getComputedStyle(cur);
-        if (/(?:auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight + 20) {
-          cur.scrollTop = 0;
-          return;
-        }
-        cur = cur.parentElement;
+      const scroller = ${FIND_XUNLEI_SCROLLER_JS};
+      if (scroller) {
+        scroller.scrollTop = 0;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
       }
-      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
     })()`)
     .catch(() => {});
   return false;
@@ -874,11 +885,12 @@ async function findItemInListWithScroll(
 async function readVisibleXunleiToastError(cdp: XunleiCdpClient): Promise<string> {
   const msg = await cdp
     .eval<string>(`(() => {
-      const els = [...document.querySelectorAll('.td-message, .td-message__content, .td-notification, [class*="toast"], [class*="Toast"], [role="alert"]')];
+      const els = [...document.querySelectorAll('.td-message, .td-message__content, .td-notification, .xl-message, .el-message, [class*="message"], [class*="Message"], [class*="toast"], [class*="Toast"], [class*="notify"], [class*="Notify"], [role="alert"]')];
       for (const el of els) {
         if (el.offsetParent === null) continue;
+        if (el.closest("li.normal-item")) continue;
         const text = (el.textContent || "").trim().replace(/\\s+/g, " ");
-        if (text && /(?:已存在|重名|名称重复|敏感|违规|违禁|非法|不能包含|创建失败|上传失败|空间不足|容量不足|文件过大|无法上传|操作失败|不超过\s*1\s*GB|超过\s*1\s*GB|请使用迅雷客户端上传|单次上传数量不允许超过)/.test(text)) {
+        if (text && text.length <= 160 && /(?:已存在|同名|重名|名称重复|文件(?:夹)?名称?重复|敏感|违规|违禁|非法|不能包含|创建失败|上传失败|空间不足|容量不足|文件过大|无法上传|操作失败|不超过\\s*1\\s*GB|超过\\s*1\\s*GB|请使用迅雷客户端上传|单次上传数量不允许超过)/.test(text)) {
           return text.slice(0, 120);
         }
       }
@@ -934,47 +946,46 @@ async function enterOrCreateFolder(
       yes.click();
     })()`);
 
-    let createAttempts = 0;
+    let foundInTopView = false;
     let duplicateDetected = false;
-    await waitForCondition(
-      async () => {
-        await assertLoggedInAndNoChallenge(cdp, ctx);
-        createAttempts++;
-        const inView = await cdp.eval<boolean>(`(() => {
-          return [...document.querySelectorAll("li.normal-item a[title]")]
-            .some((a) => a.getAttribute("title") === ${encoded});
-        })()`);
-        if (inView) return true;
+    const waitDeadline = Date.now() + 8_000;
+    while (Date.now() < waitDeadline) {
+      if (ctx?.isStopping?.()) throw new XunleiStoppedError();
+      await assertLoggedInAndNoChallenge(cdp, ctx);
 
-        const toastErr = await readVisibleXunleiToastError(cdp);
-        if (toastErr) {
-          if (/(?:已存在|重名|名称重复)/.test(toastErr)) {
-            await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
-            duplicateDetected = true;
-            return true;
-          }
+      const inView = await cdp.eval<boolean>(`(() => {
+        return [...document.querySelectorAll("li.normal-item a[title]")]
+          .some((a) => a.getAttribute("title") === ${encoded});
+      })()`);
+      if (inView) {
+        foundInTopView = true;
+        break;
+      }
+
+      const toastErr = await readVisibleXunleiToastError(cdp);
+      if (toastErr) {
+        if (/(?:已存在|同名|重名|重复)/.test(toastErr)) {
           await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
-          throw new Error(`迅雷拒绝创建目录 ${folderName}：${toastErr}`);
+          duplicateDetected = true;
+          break;
         }
+        await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+        throw new Error(`迅雷拒绝创建目录 ${folderName}：${toastErr}`);
+      }
 
-        // 若新建后目录被按排序规则排到首屏之外，第 6 次轮询（约 2.5s）后通过滚动查找
-        if (createAttempts === 6 || createAttempts === 15) {
-          if (await findItemInListWithScroll(cdp, folderName, ctx?.isStopping)) {
-            return true;
-          }
-        }
-        return false;
-      },
-      15_000,
-      `等待迅雷目录出现超时：${folderName}`,
-      400,
-      ctx?.isStopping,
-    );
+      await sleepAbortable(400, () => Boolean(ctx?.isStopping?.()));
+    }
 
-    if (duplicateDetected) {
+    if (!foundInTopView) {
+      // 若新建后目录被排在首屏之外，或目录已存在导致输入框滞留，关闭残留输入框并执行完整滚动查找
+      await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+      await sleepAbortable(300, () => Boolean(ctx?.isStopping?.()));
       exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
       if (!exists) {
-        throw new Error(`迅雷提示目录 ${folderName} 已存在，但在列表中滚动查找失败`);
+        if (duplicateDetected) {
+          throw new Error(`迅雷提示目录 ${folderName} 已存在，但在列表中滚动查找失败`);
+        }
+        throw new Error(`等待迅雷目录出现超时：${folderName}`);
       }
     }
   }
@@ -1224,9 +1235,9 @@ async function shareChildFolderAndCaptureUrl(
 
   await waitForCondition(
     () => findItemInListWithScroll(cdp, childFolderName, ctx?.isStopping),
-    10_000,
+    30_000,
     `返回上级目录 ${parentFolderName} 查找 ${childFolderName} 超时`,
-    400,
+    500,
     ctx?.isStopping,
   );
   await sleepAbortable(500, () => Boolean(ctx?.isStopping?.()));

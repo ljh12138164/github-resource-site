@@ -350,7 +350,28 @@ export async function downloadAndHashPackage(
       workerLogger.warn("download", `gh-proxy 下载失败，自动回退直连 GitHub: ${msg}`);
     }
   }
-  return streamDownloadAndVerify(url, expectedSha256, destPath, null, opts);
+  const directMaxAttempts = 2;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= directMaxAttempts; attempt++) {
+    try {
+      return await streamDownloadAndVerify(url, expectedSha256, destPath, null, opts);
+    } catch (error) {
+      lastErr = error;
+      const msg = error instanceof Error ? error.message : String(error);
+      const isNonRetryable =
+        msg.includes("安装包体积超过") ||
+        msg.includes("SHA-256") ||
+        msg.includes("拒绝访问") ||
+        msg.includes("拒绝保存") ||
+        /\(404\)|\(403\)|\(401\)|\(410\)/.test(msg);
+      if (isNonRetryable || attempt >= directMaxAttempts) {
+        throw error;
+      }
+      workerLogger.warn("download", `直连 GitHub 临时失败，1.5s 后重试 (${attempt}/${directMaxAttempts}): ${msg}`);
+      await new Promise((r) => setTimeout(r, 1_500));
+    }
+  }
+  throw lastErr;
 }
 
 /** 扫描本地文件，流式计算百度网页分片上传所需的整包 MD5、前 256KiB slice-md5 及每个 4MiB 分片 MD5 */
