@@ -1801,3 +1801,13 @@ test("downloadAndHashPackage aborts slow gh-proxy streams quickly and falls back
   assert.equal(res.size, payload.length);
   assert.deepEqual(seenUrls, [`https://gh-proxy.com/${releaseUrl}`, releaseUrl]);
 });
+
+test("isTransientPan123Error treats code=5206 login timeout and 5xx/network timeouts as retryable, not fatal", async () => {
+  const { isTransientPan123Error } = await import("@openpick/worker-core/pan123");
+
+  assert.equal(isTransientPan123Error(5206, "登录超时，请稍后重试"), true);
+  assert.equal(isTransientPan123Error(undefined, "The operation was aborted due to timeout"), true);
+  assert.equal(isTransientPan123Error(undefined, "HTTP 502", 502), true);
+  assert.equal(isTransientPan123Error(401, "密码错误", 200), false);
+  assert.equal(isTransientPan123Error(5101, "账号或密码不正确", 200), false);
+});

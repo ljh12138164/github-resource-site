@@ -25,6 +25,22 @@ let cachedOpenTokenExpiresAt = 0;
 
 let cachedWebToken = "";
 let cachedWebCookie = "";
+let pendingWebLogin: Promise<{ token: string; cookie: string }> | null = null;
+
+const TRANSIENT_PAN123_CODES = new Set([408, 429, 500, 502, 503, 504, 5206]);
+const TRANSIENT_PAN123_MSG_RE =
+  /超时|请稍后重试|系统繁忙|服务(?:异常|繁忙|不可用)|网络(?:异常|超时|错误)|限流|频繁|timeout|timed out|aborted|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP 5\d\d|HTTP 429/i;
+
+/** 判断 123云盘接口/登录错误是否属于服务端临时抖动（如 code=5206 登录超时），此类错误应重试而非触发全局致命停机 */
+export function isTransientPan123Error(code?: number, message?: string, httpStatus?: number): boolean {
+  if (typeof httpStatus === "number" && (httpStatus === 408 || httpStatus === 429 || httpStatus >= 500)) {
+    return true;
+  }
+  if (typeof code === "number" && TRANSIENT_PAN123_CODES.has(code)) {
+    return true;
+  }
+  return Boolean(message && TRANSIENT_PAN123_MSG_RE.test(message));
+}
 
 interface Pan123ApiEnvelope<T> {
   code?: number;
@@ -67,6 +83,10 @@ async function ensureWebSession(forceRelogin = false): Promise<{ token: string; 
     return { token: cachedWebToken, cookie: cachedWebCookie };
   }
 
+  if (pendingWebLogin) {
+    return pendingWebLogin;
+  }
+
   const passport = process.env.PAN123_PASSPORT?.trim();
   const password = process.env.PAN123_PASSWORD?.trim();
   if (!passport || !password) {
@@ -76,27 +96,76 @@ async function ensureWebSession(forceRelogin = false): Promise<{ token: string; 
     throw new Error("未配置 123云盘账号密码（PAN123_PASSPORT / PAN123_PASSWORD）");
   }
 
-  const res = await fetch(`${WEB_LOGIN_BASE}/api/user/sign_in`, {
-    method: "POST",
-    headers: { ...WEB_COMMON_HEADERS, "content-type": "application/json" },
-    body: JSON.stringify({ passport, password, remember: true }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    throw new ShareLinkError(`123云盘登录失败: HTTP ${res.status}`);
-  }
-  const setCookies =
-    typeof res.headers.getSetCookie === "function"
-      ? res.headers.getSetCookie().map((c) => c.split(";")[0]).filter(Boolean)
-      : [];
-  const json = (await res.json()) as Pan123ApiEnvelope<{ token?: string }>;
-  if ((json.code !== 200 && json.code !== 0) || !json.data?.token) {
-    throw new ShareLinkError(`123云盘登录失败 (code=${json.code}): ${json.message ?? "unknown"}`);
-  }
+  const loginPromise = (async (): Promise<{ token: string; cookie: string }> => {
+    const maxAttempts = 3;
+    let lastTransientMsg = "";
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let res: Response;
+      try {
+        res = await fetch(`${WEB_LOGIN_BASE}/api/user/sign_in`, {
+          method: "POST",
+          headers: { ...WEB_COMMON_HEADERS, "content-type": "application/json" },
+          body: JSON.stringify({ passport, password, remember: true }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        lastTransientMsg = `123云盘登录请求超时/网络异常: ${msg}`;
+        if (attempt < maxAttempts) {
+          workerLogger.warn("pan123", `${lastTransientMsg}，第 ${attempt}/${maxAttempts} 次重试...`);
+          await new Promise((r) => setTimeout(r, 2_000 * attempt));
+          continue;
+        }
+        throw new Error(lastTransientMsg);
+      }
 
-  cachedWebToken = json.data.token;
-  cachedWebCookie = [...setCookies, `authorToken=${cachedWebToken}`].join("; ");
-  return { token: cachedWebToken, cookie: cachedWebCookie };
+      if (!res.ok) {
+        const msg = `123云盘登录失败: HTTP ${res.status}`;
+        if (isTransientPan123Error(undefined, msg, res.status)) {
+          lastTransientMsg = msg;
+          if (attempt < maxAttempts) {
+            workerLogger.warn("pan123", `${msg}，第 ${attempt}/${maxAttempts} 次重试...`);
+            await new Promise((r) => setTimeout(r, 2_000 * attempt));
+            continue;
+          }
+          throw new Error(msg);
+        }
+        throw new ShareLinkError(msg);
+      }
+
+      const setCookies =
+        typeof res.headers.getSetCookie === "function"
+          ? res.headers.getSetCookie().map((c) => c.split(";")[0]).filter(Boolean)
+          : [];
+      const json = (await res.json()) as Pan123ApiEnvelope<{ token?: string }>;
+      if ((json.code !== 200 && json.code !== 0) || !json.data?.token) {
+        const msg = `123云盘登录失败 (code=${json.code}): ${json.message ?? "unknown"}`;
+        if (isTransientPan123Error(json.code, json.message)) {
+          lastTransientMsg = msg;
+          if (attempt < maxAttempts) {
+            workerLogger.warn("pan123", `${msg}（服务端临时超时），第 ${attempt}/${maxAttempts} 次重试...`);
+            await new Promise((r) => setTimeout(r, 2_500 * attempt));
+            continue;
+          }
+          // 服务端临时抖动（如 code=5206 登录超时）仅使单条任务失败待下轮重试，不触发全局致命停机
+          throw new Error(msg);
+        }
+        throw new ShareLinkError(msg);
+      }
+
+      cachedWebToken = json.data.token;
+      cachedWebCookie = [...setCookies, `authorToken=${cachedWebToken}`].join("; ");
+      return { token: cachedWebToken, cookie: cachedWebCookie };
+    }
+    throw new Error(lastTransientMsg || "123云盘登录暂时失败，请稍后重试");
+  })();
+
+  pendingWebLogin = loginPromise;
+  try {
+    return await loginPromise;
+  } finally {
+    if (pendingWebLogin === loginPromise) pendingWebLogin = null;
+  }
 }
 
 async function pan123WebRequest<T>(
@@ -358,6 +427,9 @@ async function createPan123WebShareLink(slug: string, dirId: number): Promise<st
   } catch (error) {
     if (error instanceof ShareLinkError) throw error;
     const msg = error instanceof Error ? error.message : String(error);
+    if (isTransientPan123Error(undefined, msg)) {
+      throw new Error(`123云盘分享链接创建暂时失败 (${slug}): ${msg}`);
+    }
     throw new ShareLinkError(`123云盘分享链接创建失败 (${slug}): ${msg}`);
   }
 }
@@ -604,6 +676,9 @@ async function createPan123OpenShareLink(slug: string, dirId: number): Promise<s
   } catch (error) {
     if (error instanceof ShareLinkError) throw error;
     const msg = error instanceof Error ? error.message : String(error);
+    if (isTransientPan123Error(undefined, msg)) {
+      throw new Error(`123云盘分享链接创建暂时失败 (${slug}): ${msg}`);
+    }
     throw new ShareLinkError(`123云盘分享链接创建失败 (${slug}): ${msg}`);
   }
 }
