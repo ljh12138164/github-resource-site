@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { imageReferrerPolicy } from "../lib/format.ts";
+
+export { imageReferrerPolicy };
 
 /** Derives the GitHub owner avatar URL directly from a canonical repository URL. */
 export function githubAvatarUrl(repositoryUrl: string): string | null {
@@ -20,6 +23,7 @@ function monogram(name: string): string {
 
 interface ProjectAvatarProps {
   repositoryUrl: string;
+  avatarUrl?: string;
   avatarProxyUrl?: string;
   name: string;
   className?: string;
@@ -28,21 +32,23 @@ interface ProjectAvatarProps {
 
 export function ProjectAvatar({
   repositoryUrl,
+  avatarUrl,
   avatarProxyUrl,
   name,
   className = "",
   eager = false,
 }: ProjectAvatarProps) {
   const originalSrc = githubAvatarUrl(repositoryUrl);
+  const normalizedAvatar = avatarUrl?.trim() || null;
   const normalizedProxy = avatarProxyUrl?.trim() || null;
-  const candidates = [normalizedProxy, originalSrc].filter(
+  const candidates = [normalizedAvatar, normalizedProxy, originalSrc].filter(
     (value, index, list): value is string => Boolean(value) && list.indexOf(value) === index,
   );
   const [failedSources, setFailedSources] = useState<string[]>([]);
 
   useEffect(() => {
     setFailedSources([]);
-  }, [normalizedProxy, originalSrc]);
+  }, [normalizedAvatar, normalizedProxy, originalSrc]);
 
   const src = candidates.find((candidate) => !failedSources.includes(candidate)) ?? null;
 
@@ -57,7 +63,7 @@ export function ProjectAvatar({
           alt={`${name} 项目图标`}
           loading={eager ? "eager" : "lazy"}
           decoding="async"
-          referrerPolicy="no-referrer"
+          referrerPolicy={imageReferrerPolicy(src)}
           className="block w-full h-full object-contain rounded-[7px]"
           onError={() =>
             setFailedSources((prev) => (prev.includes(src) ? prev : [...prev, src]))

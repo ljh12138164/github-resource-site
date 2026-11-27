@@ -6,11 +6,18 @@ import type {
   WorkerSoftwarePatchInput,
 } from '@openpick/shared/worker';
 import type { Software } from '@openpick/shared/software';
+import {
+  githubOwnerAvatarInfo,
+  rehostImageUrlViaServer,
+} from '@openpick/worker-core/media-rehost';
 
 export interface CatalogClientConfig {
   siteUrl?: string;
   workerToken?: string;
   fetchImpl?: typeof fetch;
+  /** 保存软件前自动在桌面端下载外链截图/头像并上传到服务端 `/api/worker/media`（R2 WebP） */
+  rehostMedia?: boolean;
+  r2PublicUrl?: string;
 }
 
 export interface InspectedGithubRepo {
@@ -156,11 +163,56 @@ export async function createCatalogSoftware(
   input: WorkerSoftwareCreateInput,
   cfg?: CatalogClientConfig,
 ): Promise<{ item: Software }> {
+  let payload: WorkerSoftwareCreateInput = input;
+  if (cfg?.rehostMedia) {
+    const { siteUrl, workerToken, fetchImpl } = resolveRemoteCredentials(cfg);
+    const r2PublicUrl = cfg.r2PublicUrl ?? 'https://media.ljhboard.cn';
+    const ownerInfo = githubOwnerAvatarInfo(input.repositoryUrl);
+    const [rehostedPreview, rehostedAvatar] = await Promise.all([
+      input.previewImageUrl?.trim()
+        ? rehostImageUrlViaServer({
+            sourceUrl: input.previewImageUrl,
+            kind: 'snapshot',
+            keyHint: input.slug,
+            siteUrl,
+            workerToken,
+            r2PublicUrl,
+            fetchImpl,
+          })
+        : Promise.resolve(null),
+      !input.avatarUrl?.trim() && ownerInfo
+        ? rehostImageUrlViaServer({
+            sourceUrl: ownerInfo.url,
+            kind: 'avatar',
+            keyHint: ownerInfo.owner,
+            siteUrl,
+            workerToken,
+            r2PublicUrl,
+            fetchImpl,
+          })
+        : input.avatarUrl?.trim()
+          ? rehostImageUrlViaServer({
+              sourceUrl: input.avatarUrl,
+              kind: 'avatar',
+              keyHint: ownerInfo?.owner ?? input.slug,
+              siteUrl,
+              workerToken,
+              r2PublicUrl,
+              fetchImpl,
+            })
+          : Promise.resolve(null),
+    ]);
+    payload = {
+      ...input,
+      ...(rehostedPreview ? { previewImageUrl: rehostedPreview } : {}),
+      ...(rehostedAvatar ? { avatarUrl: rehostedAvatar } : {}),
+    };
+  }
   return requestWorkerJson<{ item: Software }>(
     '/api/worker/software',
     {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify(payload),
     },
     cfg,
   );
@@ -171,11 +223,47 @@ export async function updateCatalogSoftware(
   patch: WorkerSoftwarePatchInput,
   cfg?: CatalogClientConfig,
 ): Promise<{ item: Software }> {
+  let payload: WorkerSoftwarePatchInput = patch;
+  if (cfg?.rehostMedia && (patch.previewImageUrl || patch.avatarUrl || patch.repositoryUrl)) {
+    const { siteUrl, workerToken, fetchImpl } = resolveRemoteCredentials(cfg);
+    const r2PublicUrl = cfg.r2PublicUrl ?? 'https://media.ljhboard.cn';
+    const ownerInfo = patch.repositoryUrl ? githubOwnerAvatarInfo(patch.repositoryUrl) : null;
+    const avatarSource = patch.avatarUrl?.trim() || ownerInfo?.url || '';
+    const [rehostedPreview, rehostedAvatar] = await Promise.all([
+      patch.previewImageUrl?.trim()
+        ? rehostImageUrlViaServer({
+            sourceUrl: patch.previewImageUrl,
+            kind: 'snapshot',
+            keyHint: patch.slug ?? `software-${id}`,
+            siteUrl,
+            workerToken,
+            r2PublicUrl,
+            fetchImpl,
+          })
+        : Promise.resolve(null),
+      avatarSource
+        ? rehostImageUrlViaServer({
+            sourceUrl: avatarSource,
+            kind: 'avatar',
+            keyHint: ownerInfo?.owner ?? patch.slug ?? `software-${id}`,
+            siteUrl,
+            workerToken,
+            r2PublicUrl,
+            fetchImpl,
+          })
+        : Promise.resolve(null),
+    ]);
+    payload = {
+      ...patch,
+      ...(rehostedPreview ? { previewImageUrl: rehostedPreview } : {}),
+      ...(rehostedAvatar ? { avatarUrl: rehostedAvatar } : {}),
+    };
+  }
   return requestWorkerJson<{ item: Software }>(
     `/api/worker/software/${id}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(patch),
+      body: JSON.stringify(payload),
     },
     cfg,
   );

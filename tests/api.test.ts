@@ -951,6 +951,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       aiSummary: "",
       stars: 50000,
       previewImageUrl: "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png",
+      avatarUrl: "",
       published: true,
       clickCount: 10,
       updatedAt: "2026-11-22T04:48:16.224Z",
@@ -1012,6 +1013,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       aiSummary: "",
       stars: 50000,
       previewImageUrl: "https://raw.githubusercontent.com/localsend/localsend/HEAD/banner.svg",
+      avatarUrl: "",
       published: true,
       clickCount: 10,
       updatedAt: "2026-11-24T04:48:16.224Z",
@@ -1672,4 +1674,124 @@ test("CI release bundle matches deploy-openpick allowlist and keeps LF line endi
     const raw = await readFile(path.resolve(entry), "utf8");
     assert.equal(raw.includes("\r"), false, `${entry} must use LF line endings`);
   }
+});
+
+test("R2 media endpoint validates raster images, signs S3 PUT requests, and preserves Referer for ljhboard.cn WAF", async (t) => {
+  const {
+    buildSignedR2PutRequest,
+    detectRasterImageType,
+    isManagedR2MediaUrl,
+    R2_IMMUTABLE_CACHE_CONTROL,
+  } = await import("../apps/web/server/r2-media.ts");
+  const { imageReferrerPolicy } = await import("../apps/web/src/lib/format.ts");
+
+  // Referer policy keeps strict-origin-when-cross-origin for our own R2 domain (WAF hotlink check)
+  assert.equal(
+    imageReferrerPolicy("https://media.ljhboard.cn/openpick/snapshots/demo-1234.webp"),
+    "strict-origin-when-cross-origin",
+  );
+  assert.equal(imageReferrerPolicy("/api/img?u=abc"), "strict-origin-when-cross-origin");
+  assert.equal(
+    imageReferrerPolicy("https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png"),
+    "no-referrer",
+  );
+
+  // Magic-byte validation accepts raster formats and rejects HTML/SVG
+  const fakePng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+  const fakeWebp = Buffer.from([
+    0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+  ]);
+  assert.equal(detectRasterImageType(fakePng)?.ext, "png");
+  assert.equal(detectRasterImageType(fakeWebp)?.ext, "webp");
+  assert.equal(detectRasterImageType(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), null);
+  assert.equal(
+    isManagedR2MediaUrl("https://media.ljhboard.cn/openpick/avatars/demo-1234.webp", "https://media.ljhboard.cn"),
+    true,
+  );
+  assert.equal(
+    isManagedR2MediaUrl("https://raw.githubusercontent.com/a/b/main/c.png", "https://media.ljhboard.cn"),
+    false,
+  );
+
+  const signed = buildSignedR2PutRequest({
+    config: {
+      accountId: "acct123",
+      bucket: "ljhboard-media",
+      publicUrl: "https://media.ljhboard.cn",
+      accessKeyId: "key123",
+      secretAccessKey: "secret456",
+    },
+    key: "openpick/snapshots/demo-abcd.webp",
+    body: fakeWebp,
+    contentType: "image/webp",
+    now: new Date("2026-11-27T07:00:00.000Z"),
+  });
+  assert.equal(signed.url, "https://acct123.r2.cloudflarestorage.com/ljhboard-media/openpick/snapshots/demo-abcd.webp");
+  assert.equal(signed.headers["Cache-Control"], R2_IMMUTABLE_CACHE_CONTROL);
+  assert.match(signed.headers.Authorization ?? "", /^AWS4-HMAC-SHA256 Credential=key123\/20261127\/auto\/s3\/aws4_request/);
+
+  const prevEnv = {
+    WORKER_TOKEN: process.env.WORKER_TOKEN,
+    R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+    R2_BUCKET: process.env.R2_BUCKET,
+    R2_PUBLIC_URL: process.env.R2_PUBLIC_URL,
+    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+  };
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  process.env.WORKER_TOKEN = "worker-media-test-token";
+  delete process.env.R2_ACCOUNT_ID;
+  const unconfigured = await app.request("/api/worker/media?kind=snapshot&keyHint=demo", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-media-test-token", "Content-Type": "image/webp" },
+    body: fakeWebp,
+  });
+  assert.equal(unconfigured.status, 503);
+
+  process.env.R2_ACCOUNT_ID = "acct123";
+  process.env.R2_BUCKET = "ljhboard-media";
+  process.env.R2_PUBLIC_URL = "https://media.ljhboard.cn";
+  process.env.R2_ACCESS_KEY_ID = "key123";
+  process.env.R2_SECRET_ACCESS_KEY = "secret456";
+
+  const putCalls: Array<{ url: string; method: string; contentType: string | null; cacheControl: string | null }> = [];
+  globalThis.fetch = (async (input, init) => {
+    const headers = new Headers(init?.headers);
+    putCalls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      contentType: headers.get("content-type"),
+      cacheControl: headers.get("cache-control"),
+    });
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  const badUpload = await app.request("/api/worker/media?kind=snapshot&keyHint=demo", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-media-test-token", "Content-Type": "image/svg+xml" },
+    body: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"),
+  });
+  assert.equal(badUpload.status, 400);
+
+  const okUpload = await app.request("/api/worker/media?kind=avatar&keyHint=LocalSend", {
+    method: "POST",
+    headers: { Authorization: "Bearer worker-media-test-token", "Content-Type": "image/webp" },
+    body: fakeWebp,
+  });
+  assert.equal(okUpload.status, 200);
+  const body = (await okUpload.json()) as { url: string; key: string; contentType: string; bytes: number };
+  assert.match(body.url, /^https:\/\/media\.ljhboard\.cn\/openpick\/avatars\/localsend-[0-9a-f]{16}\.webp$/);
+  assert.equal(putCalls.length, 1);
+  assert.equal(putCalls[0]?.method, "PUT");
+  assert.equal(putCalls[0]?.cacheControl, R2_IMMUTABLE_CACHE_CONTROL);
 });

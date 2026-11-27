@@ -11,6 +11,7 @@
     "./discover": "./src/discover.ts",
     "./index": "./src/index.ts",
     "./logger": "./src/logger.ts",
+    "./media-rehost": "./src/media-rehost.ts",
     "./package-cache": "./src/package-cache.ts",
     "./pan123": "./src/pan123.ts",
     "./remote-http": "./src/remote-http.ts",

@@ -87,6 +87,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     stars: z.number().int().min(0).max(10_000_000).optional(),
     pushedAt: z.string().trim().max(64).nullable().optional(),
     previewImageUrl: z.string().trim().max(2000).optional(),
+    avatarUrl: z.string().trim().max(2000).optional(),
     packages: z.array(workerPackageInput).max(200),
   }),
   z.object({
@@ -96,6 +97,8 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     pushedAt: z.string().trim().max(64).nullable().optional(),
     previewImageUrl: z.string().trim().max(2000).optional(),
     replacePreviewImage: z.boolean().optional(),
+    avatarUrl: z.string().trim().max(2000).optional(),
+    replaceAvatarUrl: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("packages"),
@@ -201,6 +204,7 @@ export const workerSoftwarePatchInput = z
     aiSummary: z.string().max(20000).optional(),
     stars: z.coerce.number().int().min(0).max(10_000_000).optional(),
     previewImageUrl: z.union([z.literal(""), optionalHttpsUrl]).optional(),
+    avatarUrl: z.union([z.literal(""), optionalHttpsUrl]).optional(),
     published: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, "请至少提供一个需要修改的字段");
@@ -228,6 +232,7 @@ export interface WorkerSoftwareListItem {
   clickCount: number;
   published: boolean;
   previewImageUrl: string;
+  avatarUrl: string;
   pushedAt: string | null;
   updatedAt: string;
   packageCount: number;

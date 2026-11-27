@@ -8,19 +8,31 @@ import {
 } from "@openpick/shared/software";
 import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "@openpick/server-core/db";
-import { createImageProxyUrl, githubOwnerAvatarUrl } from "./image-proxy.ts";
+import { createImageProxyUrl } from "./image-proxy.ts";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
+import { isManagedR2MediaUrl } from "./r2-media.ts";
 
-function attachImageProxyUrls<T extends { previewImageUrl: string; repositoryUrl: string }>(
+function isGithubHostedImageUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "github.com" || host.endsWith(".githubusercontent.com");
+  } catch {
+    return false;
+  }
+}
+
+function attachImageProxyUrls<T extends { previewImageUrl: string; avatarUrl?: string; repositoryUrl: string }>(
   item: T,
 ): T & { previewProxyUrl?: string; avatarProxyUrl?: string } {
-  const previewProxyUrl = createImageProxyUrl(item.previewImageUrl, "snapshot");
-  const avatarProxyUrl = createImageProxyUrl(githubOwnerAvatarUrl(item.repositoryUrl), "avatar");
-  if (!previewProxyUrl && !avatarProxyUrl) return item;
+  const skipPreviewProxy =
+    !item.previewImageUrl ||
+    isManagedR2MediaUrl(item.previewImageUrl) ||
+    isGithubHostedImageUrl(item.previewImageUrl);
+  const previewProxyUrl = skipPreviewProxy ? null : createImageProxyUrl(item.previewImageUrl, "snapshot");
+  if (!previewProxyUrl) return item;
   return {
     ...item,
-    ...(previewProxyUrl ? { previewProxyUrl } : {}),
-    ...(avatarProxyUrl ? { avatarProxyUrl } : {}),
+    previewProxyUrl,
   };
 }
 
@@ -131,6 +143,7 @@ const softwareListFields = {
   stars: software.stars,
   pushedAt: software.pushedAt,
   previewImageUrl: software.previewImageUrl,
+  avatarUrl: software.avatarUrl,
   clickCount: software.clickCount,
   hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
   hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
