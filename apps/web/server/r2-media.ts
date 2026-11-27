@@ -132,6 +132,16 @@ export function sanitizeMediaKeyHint(raw: string | undefined): string {
   return cleaned || "asset";
 }
 
+export function buildVipsThumbnailArgs(inPath: string, outPath: string, kind: R2MediaKind): string[] {
+  if (kind === "avatar") {
+    return [inPath, "-s", "128x128", "--smartcrop", "attention", "-o", `${outPath}[Q=82,strip]`];
+  }
+  if (kind === "readme") {
+    return [inPath, "-s", "1280x1600>", "-o", `${outPath}[Q=82,strip]`];
+  }
+  return [inPath, "-s", "1280x800>", "-o", `${outPath}[Q=82,strip]`];
+}
+
 export async function transcodeImageToWebp(
   input: Buffer,
   detected: DetectedImageType,
@@ -147,13 +157,8 @@ export async function transcodeImageToWebp(
   const outPath = path.join(workDir, "out.webp");
   try {
     await writeFile(inPath, input);
-    const args =
-      kind === "avatar"
-        ? [inPath, "-s", "128x128", "--smartcrop", "attention", "-o", `${outPath}[Q=82,strip]`]
-        : kind === "readme"
-          ? [inPath, "-s", "1280x1600", "--size", "down", "-o", `${outPath}[Q=82,strip]`]
-          : [inPath, "-s", "1280x800", "--size", "down", "-o", `${outPath}[Q=82,strip]`];
-    await execFileAsync("vipsthumbnail", args, { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 });
+    const args = buildVipsThumbnailArgs(inPath, outPath, kind);
+    await execFileAsync("vipsthumbnail", args, { timeout: 20_000, maxBuffer: 2 * 1024 * 1024 });
     const webp = await readFile(outPath);
     if (webp.byteLength > 0 && detectRasterImageType(webp)?.ext === "webp") {
       return { body: webp, contentType: "image/webp", ext: "webp" };
