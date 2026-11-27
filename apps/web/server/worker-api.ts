@@ -53,7 +53,7 @@ const packageIdParam = idParam.extend({
 });
 
 const mediaUploadQuery = z.object({
-  kind: z.enum(["snapshot", "avatar"]),
+  kind: z.enum(["snapshot", "avatar", "readme"]),
   keyHint: z.string().trim().max(80).optional(),
 });
 
@@ -400,7 +400,7 @@ export const workerApi = new Hono()
           .set({
             readme: payload.readme,
             ...(snapshotUrl && !existing.previewImageUrl ? { previewImageUrl: snapshotUrl } : {}),
-            readmeUpdatedAt: sql`now()`,
+            ...(payload.preserveRevision ? {} : { readmeUpdatedAt: sql`now()` }),
             updatedAt: sql`now()`,
           })
           .where(eq(software.id, existing.id));

@@ -114,6 +114,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     action: z.literal("readme"),
     slug: slugSchema,
     readme: z.string().max(MAX_README_LENGTH),
+    preserveRevision: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("summary"),

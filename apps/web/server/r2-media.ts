@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-export type R2MediaKind = "snapshot" | "avatar";
+export type R2MediaKind = "snapshot" | "avatar" | "readme";
 
 export interface R2MediaConfig {
   accountId: string;
@@ -150,7 +150,9 @@ export async function transcodeImageToWebp(
     const args =
       kind === "avatar"
         ? [inPath, "-s", "128x128", "--smartcrop", "attention", "-o", `${outPath}[Q=82,strip]`]
-        : [inPath, "-s", "1280x800", "--size", "down", "-o", `${outPath}[Q=82,strip]`];
+        : kind === "readme"
+          ? [inPath, "-s", "1280x1600", "--size", "down", "-o", `${outPath}[Q=82,strip]`]
+          : [inPath, "-s", "1280x800", "--size", "down", "-o", `${outPath}[Q=82,strip]`];
     await execFileAsync("vipsthumbnail", args, { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 });
     const webp = await readFile(outPath);
     if (webp.byteLength > 0 && detectRasterImageType(webp)?.ext === "webp") {
@@ -252,7 +254,7 @@ export async function rehostImageBufferToR2(options: {
   const transcodeFn = options.transcode ?? transcodeImageToWebp;
   const processed = await transcodeFn(options.buffer, detected, options.kind);
   const hash = sha256Hex(processed.body).slice(0, 16);
-  const folder = options.kind === "avatar" ? "avatars" : "snapshots";
+  const folder = options.kind === "avatar" ? "avatars" : options.kind === "readme" ? "readme" : "snapshots";
   const hint = sanitizeMediaKeyHint(options.keyHint);
   const key = `openpick/${folder}/${hint}-${hash}.${processed.ext}`;
 

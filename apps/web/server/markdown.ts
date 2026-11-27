@@ -43,6 +43,22 @@ export function resolveGithubAsset(
   }
 }
 
+function markdownImageReferrerPolicy(
+  src: string | undefined,
+): "strict-origin-when-cross-origin" | "no-referrer" {
+  if (!src) return "no-referrer";
+  if (src.startsWith("/")) return "strict-origin-when-cross-origin";
+  try {
+    const { hostname } = new URL(src);
+    if (hostname === "ljhboard.cn" || hostname.endsWith(".ljhboard.cn")) {
+      return "strict-origin-when-cross-origin";
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return "no-referrer";
+}
+
 export function renderSafeMarkdownHtml(content: string, repositoryUrl: string): string {
   if (!content || !content.trim()) return "";
 
@@ -69,15 +85,17 @@ export function renderSafeMarkdownHtml(content: string, repositoryUrl: string): 
         children,
       );
     },
-    img: ({ node: _node, src, alt, ...props }) =>
-      createElement("img", {
+    img: ({ node: _node, src, alt, ...props }) => {
+      const resolvedSrc = resolveGithubAsset(src, repositoryUrl, "raw");
+      return createElement("img", {
         ...props,
-        src: resolveGithubAsset(src, repositoryUrl, "raw"),
+        src: resolvedSrc,
         alt: alt ?? "",
         loading: "lazy",
         decoding: "async",
-        referrerPolicy: "no-referrer",
-      }),
+        referrerPolicy: markdownImageReferrerPolicy(resolvedSrc),
+      });
+    },
   };
 
   const html = renderToStaticMarkup(
