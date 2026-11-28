@@ -7,7 +7,13 @@ export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — Gi
 export const SITE_DEFAULT_DESC =
   "OpenPick 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度/123云盘国内高速下载。";
 
-const PUBLISHER_SAME_AS = ["https://ljhboard.cn", "https://github.com/ljh12138164"];
+export const PUBLISHER_SAME_AS = [
+  "https://ljhboard.cn",
+  "https://news.ljhboard.cn/",
+  "https://blog.ljhboard.cn/",
+  "https://token.ljhboard.cn/",
+  "https://github.com/ljh12138164",
+];
 
 const CATEGORY_SCHEMA_MAP: Record<string, string> = {
   开发工具: "DeveloperApplication",
@@ -42,8 +48,14 @@ export interface CatalogSeoOptions {
   pathname?: string;
   query?: string;
   platform?: string;
+  mirror?: string;
   page?: number;
   totalPages?: number;
+}
+
+export interface DetailFaqItem {
+  question: string;
+  answer: string;
 }
 
 function isRasterOgImage(url: string | undefined): url is string {
@@ -103,9 +115,11 @@ export function buildCatalogSeo(
   const isCatalog = pathname === "/catalog";
   const query = options.query?.trim() ?? "";
   const platform = options.platform?.trim() ?? "";
+  const mirror = options.mirror?.trim() ?? "";
   const page = Math.max(1, options.page ?? 1);
   const totalPages = Math.max(1, options.totalPages ?? 1);
   const filterParts = [activeCategory, activeTag, platform].filter(Boolean);
+  const isMultiFacetOrMirror = filterParts.length > 1 || Boolean(mirror);
   const filterLabel = filterParts.join(" · ");
   const pageSuffix = page > 1 ? ` - 第 ${page} 页` : "";
 
@@ -120,6 +134,17 @@ export function buildCatalogSeo(
     title = `搜索「${query}」开源软件 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
     description = `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件及国内网盘下载地址。`;
     canonicalUrl = `${origin}/catalog`;
+    robots = "noindex, follow";
+  } else if (isMultiFacetOrMirror) {
+    title = filterLabel
+      ? `${filterLabel}开源软件筛选${pageSuffix} — ${SITE_BRAND_NAME}`
+      : `国内网盘加速开源软件筛选${pageSuffix} — ${SITE_BRAND_NAME}`;
+    description = `按组合条件筛选 ${SITE_BRAND_NAME} 开源软件目录，快速定位支持对应系统与国内高速网盘镜像的 GitHub 开源项目。`;
+    canonicalUrl = activeCategory
+      ? buildCatalogUrl(origin, { category: activeCategory })
+      : platform
+        ? buildCatalogUrl(origin, { platform })
+        : `${origin}/catalog`;
     robots = "noindex, follow";
   } else if (filterLabel) {
     title = `${filterLabel}开源软件下载与推荐${pageSuffix} — ${SITE_BRAND_NAME}`;
@@ -136,7 +161,7 @@ export function buildCatalogSeo(
     canonicalUrl = buildCatalogUrl(origin, { page });
   }
 
-  if (isCatalog && !query && totalPages > 1) {
+  if (isCatalog && !query && !isMultiFacetOrMirror && totalPages > 1) {
     if (page > 1) {
       prevUrl = buildCatalogUrl(origin, {
         category: activeCategory,
@@ -192,6 +217,68 @@ export function buildCatalogSeo(
       },
     ],
   };
+}
+
+export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[]): DetailFaqItem[] {
+  const mirrors = getAvailableMirrors(
+    item.xunleiUrl || item.baiduUrl || item.pan123Url
+      ? item
+      : {
+          xunleiUrl: packages.find((p) => p.xunleiUrl)?.xunleiUrl,
+          baiduUrl: packages.find((p) => p.baiduUrl)?.baiduUrl,
+          pan123Url: packages.find((p) => p.pan123Url)?.pan123Url,
+        },
+  );
+  const licenseLabel = item.license?.trim() || "开源协议";
+  const archLabels = Array.from(
+    new Set(
+      packages
+        .map((pkg) => [pkg.os, pkg.arch].filter(Boolean).join(" "))
+        .filter(Boolean),
+    ),
+  ).slice(0, 6);
+  const hasSha256 = Boolean(item.sha256) || packages.some((pkg) => Boolean(pkg.sha256));
+  const updatedDate =
+    item.updatedAt && !Number.isNaN(Date.parse(item.updatedAt))
+      ? new Date(item.updatedAt).toISOString().slice(0, 10)
+      : "";
+
+  const downloadAnswer =
+    mirrors.length > 0
+      ? `${item.name} 当前已提供 ${mirrors.map((m) => m.label).join("、")}国内高速镜像，同时保留 GitHub 官方 Release 直链。${
+          hasSha256
+            ? "页面同步提供官方安装包 SHA-256 校验值，下载后可核对文件完整性，确保纯净原包无捆绑。"
+            : "所有网盘镜像均同步自 GitHub 官方发布页，纯净原包无二次捆绑。"
+        }`
+      : `${item.name} 提供 GitHub 官方 Release 原版安装包直链。${
+          hasSha256
+            ? "页面同步提供安装包 SHA-256 校验值，下载后可核对文件完整性，确保纯净无捆绑。"
+            : "所有安装包直链均源自项目官方发布页，纯净原包无二次捆绑。"
+        }`;
+
+  return [
+    {
+      question: `${item.name} 是免费开源软件吗？`,
+      answer: `是的，${item.name} 是在 GitHub 公开托管的开源项目，采用 ${licenseLabel} 许可协议，可免费下载与使用。`,
+    },
+    {
+      question: `${item.name} 支持哪些操作系统与芯片架构？`,
+      answer:
+        archLabels.length > 0
+          ? `${item.name} 适用于 ${item.platform}，本站已整理 ${packages.length} 个官方安装包（涵盖 ${archLabels.join("、")}），打开页面时会自动推荐适配当前设备的安装包。`
+          : `${item.name} 主要支持 ${item.platform}，可直接前往下载区获取对应平台的官方发布版本。`,
+    },
+    {
+      question: `国内如何高速下载 ${item.name}？安装包安全吗？`,
+      answer: downloadAnswer,
+    },
+    {
+      question: `${item.name} 当前收录的最新版本是什么？`,
+      answer: `本站当前收录的 ${item.name} 版本为 ${item.version}${updatedDate ? `（最近同步于 ${updatedDate}）` : ""}${
+        item.stars > 0 ? `，GitHub 累计 ${item.stars.toLocaleString("en-US")} Stars` : ""
+      }。`,
+    },
+  ];
 }
 
 export function buildDetailSeo(item: Software, packages: SoftwarePackage[], origin = ""): SeoMetadata {
@@ -263,6 +350,8 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
     softwareAppSchema.fileSize = primarySize;
   }
 
+  const faqItems = buildDetailFaqItems(item, packages);
+
   return {
     title,
     description,
@@ -294,6 +383,18 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
             item: canonicalUrl,
           },
         ],
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        mainEntity: faqItems.map((faq) => ({
+          "@type": "Question",
+          name: faq.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: faq.answer,
+          },
+        })),
       },
     ],
   };

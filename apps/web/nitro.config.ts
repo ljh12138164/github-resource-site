@@ -20,14 +20,14 @@ export default defineConfig({
       cache: false,
       headers: {
         ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+        "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
       },
     },
     "/catalog": {
       cache: false,
       headers: {
         ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+        "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
       },
     },
     "/favicon.svg": {
@@ -36,11 +36,17 @@ export default defineConfig({
         "cache-control": "public, max-age=86400",
       },
     },
+    "/manifest.webmanifest": {
+      headers: {
+        ...SECURITY_HEADERS,
+        "cache-control": "public, max-age=86400, s-maxage=86400",
+      },
+    },
     "/software/**": {
       cache: false,
       headers: {
         ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
+        "cache-control": "public, max-age=0, s-maxage=1800, stale-while-revalidate=86400",
       },
     },
     "/api/**": {

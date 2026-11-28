@@ -39,7 +39,7 @@ import {
 } from "../lib/download.ts";
 import { responseError } from "../lib/errors.ts";
 import { formatExactNumber, formatRelativeTime, formatStarCount, parsePlatforms } from "../lib/format.ts";
-import { SITE_DEFAULT_TITLE, applyDetailSeo } from "../lib/seo.ts";
+import { SITE_DEFAULT_TITLE, applyDetailSeo, buildDetailFaqItems } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
 
 type DetailResponse = InferResponseType<(typeof api.api.software)[":slug"]["$get"], 200>;
@@ -924,6 +924,28 @@ export default function Detail() {
                       )}
                     </Card>
                   </div>
+
+                  {/* Visible FAQ Section synchronized with FAQPage JSON-LD */}
+                  {(() => {
+                    const faqItems = buildDetailFaqItems(item, packages);
+                    return (
+                      <section aria-labelledby="detail-faq-heading">
+                        <Card className="p-5 sm:p-6 flex flex-col gap-3">
+                          <h2 id="detail-faq-heading" className="m-0 text-base font-bold tracking-tight text-ink">
+                            关于 {item.name} 的常见问题
+                          </h2>
+                          <dl className="m-0 divide-y divide-ink-faint">
+                            {faqItems.map((faq) => (
+                              <div key={faq.question} className="py-3 first:pt-1 last:pb-0 flex flex-col gap-1">
+                                <dt className="text-sm font-semibold text-ink">{faq.question}</dt>
+                                <dd className="m-0 text-xs leading-[1.7] text-ink-muted">{faq.answer}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </Card>
+                      </section>
+                    );
+                  })()}
 
                   {/* Clean Topic Tags Section below main content */}
                   {item.tags && item.tags.length > 0 && (

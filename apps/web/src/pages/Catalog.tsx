@@ -258,8 +258,8 @@ export default function Catalog() {
   }, [activeQuery, category, activeTag, platform, mirror, sort, page, loadCatalog]);
 
   useEffect(() => {
-    applyCatalogSeo(items, activeTag, category, { query: activeQuery, platform, page, totalPages });
-  }, [items, activeTag, category, activeQuery, platform, page, totalPages]);
+    applyCatalogSeo(items, activeTag, category, { query: activeQuery, platform, mirror, page, totalPages });
+  }, [items, activeTag, category, activeQuery, platform, mirror, page, totalPages]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -612,6 +612,23 @@ export default function Catalog() {
             >
               清空筛选
             </button>
+          </div>
+        )}
+
+        {/* Contextual Ecosystem Cross-Link for AI & Dev Categories */}
+        {(category === "AI 工具" || category === "开发工具") && (
+          <div className="mt-4 px-4 py-2.5 rounded-xl border border-ink-faint bg-paper-dim flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-ink-muted">
+              关注最新开源大模型发布、AI 编程工具评测与每日科技简报？
+            </span>
+            <a
+              href="https://news.ljhboard.cn/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-signal-hover hover:underline shrink-0"
+            >
+              前往 今日热点 AI →
+            </a>
           </div>
         )}
 

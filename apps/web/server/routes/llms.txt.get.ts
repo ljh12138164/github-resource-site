@@ -1,53 +1,97 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { defineHandler } from "nitro";
 import { db, software } from "@openpick/server-core/db";
+import { queryCatalogStats, queryCategoryCounts } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
 
 export default defineHandler(async (event) => {
   const origin = resolvePublicOrigin(event.req, event.url);
-  let rows: Array<{
+  let featured: Array<{
     slug: string;
     name: string;
     summary: string;
-    category: string;
-    tags: string[];
     platform: string;
     version: string;
     license: string;
-    repositoryUrl: string;
+    stars: number;
   }> = [];
+  let categories: Array<{ name: string; count: number }> = [];
+  let totalCount = 0;
+  let mirrorCount = 0;
 
   try {
-    rows = await db()
-      .select({
-        slug: software.slug,
-        name: software.name,
-        summary: software.summary,
-        category: software.category,
-        tags: software.tags,
-        platform: software.platform,
-        version: software.version,
-        license: software.license,
-        repositoryUrl: software.repositoryUrl,
-      })
-      .from(software)
-      .where(eq(software.published, true))
-      .orderBy(asc(software.id));
+    const [topRows, catRows, stats] = await Promise.all([
+      db()
+        .select({
+          slug: software.slug,
+          name: software.name,
+          summary: software.summary,
+          platform: software.platform,
+          version: software.version,
+          license: software.license,
+          stars: software.stars,
+        })
+        .from(software)
+        .where(eq(software.published, true))
+        .orderBy(desc(software.stars), asc(software.id))
+        .limit(30),
+      queryCategoryCounts(),
+      queryCatalogStats(),
+    ]);
+    featured = topRows;
+    categories = [...catRows].sort((a, b) => b.count - a.count);
+    totalCount = stats.totalCount;
+    mirrorCount = stats.mirrorCount;
   } catch {
-    // Fallback to header-only llms.txt if DB is unavailable.
+    // Fallback to static overview if DB is temporarily unavailable.
   }
 
   const lines = [
     "# OpenPick · 开源软件精选",
     "",
-    "> 精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与国内网盘备用镜像。",
+    "> 精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与迅雷/百度/123云盘国内高速镜像。",
     "",
-    "## 收录软件目录",
+    ...(totalCount > 0
+      ? [
+          `当前已收录 **${totalCount}** 款开源软件（其中 **${mirrorCount}** 款支持国内高速网盘镜像）。`,
+          "",
+        ]
+      : []),
+    "## 核心入口",
     "",
-    ...rows.map((item) => {
-      const tagsStr = item.tags?.length ? ` [${item.tags.join(" / ")}]` : "";
-      return `- [${item.name} (${item.version})](${origin}/software/${encodeURIComponent(item.slug)}): ${item.summary}（系统：${item.platform} · 协议：${item.license}${tagsStr} · GitHub：${item.repositoryUrl}）`;
-    }),
+    `- [首页精选](${origin}/): 热门高星开源软件推荐与系统平台导航`,
+    `- [全部开源软件目录](${origin}/catalog): 支持按分类、平台、标签筛选的完整软件库`,
+    `- [完整目录纯文本（LLMs Full）](${origin}/llms-full.txt): 包含全部已收录开源软件名称、版本、平台、协议与仓库链接的完整清单`,
+    `- [RSS 更新订阅](${origin}/rss.xml): 最新收录与版本更新的 30 款开源软件 RSS 2.0 订阅源`,
+    `- [XML Sitemap](${origin}/sitemap.xml): 搜索引擎站点地图`,
+    "",
+    ...(categories.length > 0
+      ? [
+          "## 主要分类",
+          "",
+          ...categories.map(
+            (cat) => `- [${cat.name}（${cat.count} 款）](${origin}/catalog?category=${encodeURIComponent(cat.name)})`,
+          ),
+          "",
+        ]
+      : []),
+    ...(featured.length > 0
+      ? [
+          "## 高星代表软件（Top 30）",
+          "",
+          ...featured.map(
+            (item) =>
+              `- [${item.name} (${item.version})](${origin}/software/${encodeURIComponent(item.slug)}): ${item.summary}（${item.platform} · ${item.license} · ${item.stars.toLocaleString("en-US")} Stars）`,
+          ),
+          "",
+        ]
+      : []),
+    "## 关联站点（ljhboard.cn）",
+    "",
+    "- [ljhboard.cn 主站](https://ljhboard.cn/)",
+    "- [今日热点 · AI 与科技日报](https://news.ljhboard.cn/)",
+    "- [ljh.notes 技术博客](https://blog.ljhboard.cn/)",
+    "- [Token Paper](https://token.ljhboard.cn/)",
     "",
   ];
 
@@ -55,7 +99,7 @@ export default defineHandler(async (event) => {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "public, max-age=1800",
+      "Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400",
     },
   });
 });
