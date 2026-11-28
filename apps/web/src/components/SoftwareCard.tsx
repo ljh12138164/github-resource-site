@@ -8,9 +8,10 @@ import { ProjectAvatar } from "./ProjectAvatar.tsx";
 interface SoftwareCardProps {
   item: SoftwareListItem;
   fromSearch?: string;
+  reason?: string;
 }
 
-export function SoftwareCard({ item, fromSearch = "" }: SoftwareCardProps) {
+export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProps) {
   const platforms = parsePlatforms(item.platform);
   const licenseLabel = cleanLicense(item.license);
   const pushedLabel = formatRelativeTime(item.pushedAt);
@@ -57,6 +58,11 @@ export function SoftwareCard({ item, fromSearch = "" }: SoftwareCardProps) {
         <p className="m-0 text-[13.5px] leading-[1.65] text-ink-muted line-clamp-2 min-h-[2.95rem]">
           {item.summary}
         </p>
+        {reason && (
+          <p className="m-0 border-t border-ink-faint pt-2 text-xs leading-relaxed text-ink-muted">
+            <span className="font-semibold text-ink">推荐理由</span>{" "}{reason}
+          </p>
+        )}
       </div>
 
       {/* OpenAlternative-inspired scannable leader-line metadata rows */}

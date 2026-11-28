@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import {
   PRESET_TAGS,
   type CatalogStats,
@@ -293,13 +293,17 @@ export async function querySoftwareDetail(slug: string): Promise<{
 }
 
 export async function queryRelatedSoftware(item: Software, limit = 6): Promise<SoftwareListItem[]> {
+  const tagSet = new Set(item.tags ?? []);
   const rows = await db()
     .select(softwareListFields)
     .from(software)
-    .where(and(eq(software.published, true), ne(software.slug, item.slug)))
+    .where(and(
+      eq(software.published, true),
+      ne(software.slug, item.slug),
+      or(eq(software.category, item.category), tagSet.size ? arrayOverlaps(software.tags, [...tagSet]) : undefined),
+    ))
     .orderBy(desc(hasMirror), desc(software.stars), asc(software.id))
     .limit(200);
-  const tagSet = new Set(item.tags ?? []);
   return rows
     .map((entry) => {
       const sharedTags = (entry.tags ?? []).filter((t) => tagSet.has(t)).length;

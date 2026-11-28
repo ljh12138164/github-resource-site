@@ -101,6 +101,32 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
   assert.equal(JSON.parse(mcpList.result.content[0].text).items[0]?.slug, slug);
 });
 
+test("software detail surfaces related published projects", async (t) => {
+  const prefix = `detail-test-${Date.now()}`;
+  t.after(async () => {
+    await db().delete(software).where(like(software.slug, `${prefix}-%`));
+    await closeDb();
+  });
+  const base = {
+    name: "Detail test", summary: "Test", description: "", category: prefix,
+    repositoryUrl: "https://github.com/example/tool", license: "MIT", platform: "Windows",
+    version: "v1", officialUrl: "https://github.com/example/tool/releases", published: true,
+  };
+  await db().insert(software).values([
+    { ...base, slug: `${prefix}-main`, tags: [`${prefix}-tag`] },
+    { ...base, slug: `${prefix}-category` },
+    { ...base, slug: `${prefix}-tag`, category: `${prefix}-other`, tags: [`${prefix}-tag`] },
+    { ...base, slug: `${prefix}-hidden`, published: false },
+    { ...base, slug: `${prefix}-unrelated`, category: `${prefix}-other`, stars: 50_000 },
+  ]);
+
+  const response = await client.api.software[":slug"].$get({ param: { slug: `${prefix}-main` } });
+  assert.equal(response.status, 200);
+  if (response.status !== 200) throw new Error("Detail failed");
+  const detail = await response.json();
+  assert.deepEqual(detail.related.map(({ slug }) => slug), [`${prefix}-tag`, `${prefix}-category`]);
+});
+
 test("remote worker accepts long READMEs, skips stale summaries and picks eligible mirrors", async (t) => {
   const previousToken = process.env.WORKER_TOKEN;
   process.env.WORKER_TOKEN = "test-worker-token";
