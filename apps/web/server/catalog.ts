@@ -23,6 +23,7 @@ import {
   queryCatalogStats,
   queryCategoryCounts,
   queryPublishedSoftwarePage,
+  queryRelatedSoftware,
   querySoftwareDetail,
   queryTagCounts,
 } from "./catalog-queries.ts";
@@ -77,7 +78,8 @@ export const catalog = new Hono()
     const { slug } = c.req.valid("param");
     const detail = await querySoftwareDetail(slug);
     if (!detail) return c.json({ error: "软件不存在或已下架" }, 404);
-    return c.json(detail, 200);
+    const related = await queryRelatedSoftware(detail.item);
+    return c.json({ ...detail, related }, 200);
   })
   .get(
     "/software/:slug/download/:kind",

@@ -18,9 +18,11 @@ import {
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
 import type { SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
+import { DownloadGuide } from "../components/DownloadGuide.tsx";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
+import { getStarTrendRepositoryPath, StarTrend } from "../components/StarTrend.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -44,6 +46,17 @@ import { useInitialData } from "../lib/ssr-data.ts";
 
 type DetailResponse = InferResponseType<(typeof api.api.software)[":slug"]["$get"], 200>;
 type Item = DetailResponse["item"];
+
+function relatedReason(item: Item, entry: SoftwareListItem, platforms: ReturnType<typeof parsePlatforms>) {
+  const sharedTags = entry.tags.filter((tag) => item.tags.includes(tag)).slice(0, 2);
+  const entryPlatforms = new Set(parsePlatforms(entry.platform).map(({ key }) => key));
+  const sharedPlatforms = platforms.filter(({ key }) => entryPlatforms.has(key));
+  return [
+    sharedTags.length ? `共同标签「${sharedTags.join("、")}」` : `同属「${item.category}」`,
+    sharedPlatforms.length ? `均支持 ${sharedPlatforms.map(({ key }) => key).join(" / ")}` : "",
+    entry.hasMirror ? "本站有网盘镜像" : "",
+  ].filter(Boolean).join(" · ");
+}
 
 function formatIsoDate(value: string | null | undefined): string {
   if (!value) return "";
@@ -95,9 +108,9 @@ export default function Detail() {
   const copyTimer = useRef<number | undefined>(undefined);
   const skipInitialLoadRef = useRef(Boolean(matchedDetail || matchedNotFound));
 
-  // Navigating between related software always returns to the top of the page.
+  // Reset scroll when switching projects while preserving direct section links.
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" });
+    if (!window.location.hash) window.scrollTo({ top: 0, behavior: "instant" });
     setSnapshotProxyFailed(false);
     setSnapshotBroken(false);
     setLightboxOpen(false);
@@ -174,23 +187,8 @@ export default function Detail() {
           setReadmeHtml(data.readmeHtml ?? "");
           setContentTab(data.aiSummaryHtml ? "summary" : "readme");
           setPackagesOpen(getAvailableMirrors(data.item).length === 0);
+          setRelated(data.related ?? []);
           applyDetailSeo(data.item, loadedPkgs);
-        }
-        const listRes = await api.api.software.$get({ query: { sort: "default", limit: "200" } });
-        if (listRes.ok && !cancelled) {
-          const all = (await listRes.json()).items.filter((entry) => entry.slug !== data.item.slug);
-          const tagSet = new Set(data.item.tags ?? []);
-          const ranked = all
-            .map((entry) => {
-              const sharedTags = (entry.tags ?? []).filter((t) => tagSet.has(t)).length;
-              const sameCat = entry.category === data.item.category ? 2 : 0;
-              const mirrorBoost = entry.hasMirror ? 1 : 0;
-              return { entry, score: sharedTags * 3 + sameCat + mirrorBoost };
-            })
-            .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
-            .slice(0, 6)
-            .map((r) => r.entry);
-          setRelated(ranked);
         }
       } catch (reason) {
         if (!cancelled) setError(reason instanceof Error ? reason.message : "读取失败，请刷新重试。");
@@ -294,6 +292,7 @@ export default function Detail() {
   }, [item, recommendedPackages, itemMirrors]);
 
   const parsedPlatforms = useMemo(() => (item ? parsePlatforms(item.platform) : []), [item]);
+  const starTrendRepositoryPath = item ? getStarTrendRepositoryPath(item.repositoryUrl) : null;
   const pushedLabel = formatRelativeTime(item?.pushedAt);
   const verifiedDate = formatIsoDate(item?.updatedAt);
   const hasSnapshot = Boolean(item?.previewImageUrl && !snapshotBroken);
@@ -555,46 +554,6 @@ export default function Detail() {
                     </Card>
                   </div>
 
-                  {/* Software UI Snapshot Showcase (16:10 framed preview + Lightbox zoom) */}
-                  {hasSnapshot && (
-                    <Card className="overflow-hidden" aria-label="软件界面快照">
-                      <div className="px-4 h-10 border-b border-ink-faint bg-paper flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-ink-muted">
-                          {item.name} · 界面快照
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setLightboxOpen(true)}
-                          className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
-                        >
-                          <Maximize2 size={12} />
-                          <span>放大查看</span>
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setLightboxOpen(true)}
-                        className="block w-full bg-paper text-left cursor-zoom-in"
-                        aria-label={`放大查看 ${item.name} 界面快照`}
-                      >
-                        <img
-                          src={snapshotSrc}
-                          alt={`${item.name} 软件界面快照`}
-                          loading="eager"
-                          referrerPolicy={imageReferrerPolicy(snapshotSrc)}
-                          onError={() => {
-                            if (usingSnapshotProxy) {
-                              setSnapshotProxyFailed(true);
-                            } else {
-                              setSnapshotBroken(true);
-                            }
-                          }}
-                          className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
-                        />
-                      </button>
-                    </Card>
-                  )}
-
                   {/* Content Card: Both AI Summary & Original README stay in SSR DOM for full SEO/GEO indexing */}
                   <Card className="p-6 max-[720px]:p-4">
                     <div className="pb-4 mb-5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-3">
@@ -680,6 +639,50 @@ export default function Detail() {
                       <ReadmeViewer html={readmeHtml} />
                     </section>
                   </Card>
+
+                  {starTrendRepositoryPath && (
+                    <StarTrend key={item.slug} repoPath={starTrendRepositoryPath} />
+                  )}
+
+                  {/* Software UI Snapshot Showcase (16:10 framed preview + Lightbox zoom) */}
+                  {hasSnapshot && (
+                    <Card className="overflow-hidden" aria-label="软件界面快照">
+                      <div className="px-4 h-10 border-b border-ink-faint bg-paper flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink-muted">
+                          {item.name} · 界面快照
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLightboxOpen(true)}
+                          className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                        >
+                          <Maximize2 size={12} />
+                          <span>放大查看</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxOpen(true)}
+                        className="block w-full bg-paper text-left cursor-zoom-in"
+                        aria-label={`放大查看 ${item.name} 界面快照`}
+                      >
+                        <img
+                          src={snapshotSrc}
+                          alt={`${item.name} 软件界面快照`}
+                          loading="eager"
+                          referrerPolicy={imageReferrerPolicy(snapshotSrc)}
+                          onError={() => {
+                            if (usingSnapshotProxy) {
+                              setSnapshotProxyFailed(true);
+                            } else {
+                              setSnapshotBroken(true);
+                            }
+                          }}
+                          className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
+                        />
+                      </button>
+                    </Card>
+                  )}
 
                   {/* Dedicated Lower Download Section (Clean Single-Layer Netdisk-First Layout) */}
                   <div id="downloads" ref={downloadsSectionRef} className="scroll-mt-[120px]">
@@ -975,6 +978,11 @@ export default function Detail() {
                         <div className="mt-1 text-xs text-ink-muted">
                           GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
                         </div>
+                        {starTrendRepositoryPath && (
+                          <a href="#star-trend" className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink">
+                            查看 Star 趋势 <ChevronDown size={13} aria-hidden="true" />
+                          </a>
+                        )}
                       </div>
                       {itemMirrors.length > 0 && (
                         <Badge variant="verified" className="shrink-0">
@@ -999,21 +1007,9 @@ export default function Detail() {
                         </dd>
                       </div>
                       <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">最新版本</dt>
-                        <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 font-mono tabular-nums font-semibold text-ink shrink-0">
-                          {item.version}
-                        </dd>
-                      </div>
-                      <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">开源协议</dt>
                         <span className="leader-line" aria-hidden="true" />
                         <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">{item.license}</dd>
-                      </div>
-                      <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">安装包数</dt>
-                        <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 font-mono tabular-nums text-ink shrink-0">{packages.length} 个</dd>
                       </div>
                       <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">国内镜像</dt>
@@ -1030,6 +1026,18 @@ export default function Detail() {
                         </dd>
                       </div>
                     </dl>
+
+                    <DownloadGuide
+                      key={item.slug}
+                      slug={item.slug}
+                      version={item.version}
+                      officialUrl={item.officialUrl}
+                      packages={latestVersionPackages}
+                      device={device}
+                      onDownload={recordLocalClick}
+                      onCopy={copyText}
+                      copiedKey={copiedKey}
+                    />
 
                     <div className="flex flex-col gap-2 pt-1">
                       {primaryMirrorAction ? (
@@ -1102,7 +1110,12 @@ export default function Detail() {
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                     {related.map((entry) => (
-                      <SoftwareCard key={entry.slug} item={entry} fromSearch={fromSearch} />
+                      <SoftwareCard
+                        key={entry.slug}
+                        item={entry}
+                        fromSearch={fromSearch}
+                        reason={relatedReason(item, entry, parsedPlatforms)}
+                      />
                     ))}
                   </div>
                 </section>
