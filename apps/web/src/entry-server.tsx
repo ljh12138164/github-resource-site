@@ -82,7 +82,7 @@ function renderAssetTags() {
 
 const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem("openpick-theme")||"system";var d=m==="dark"||(m!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
-const UMAMI_ANALYTICS_SCRIPT = `<script defer src="https://analytics.ljhboard.cn/script.js" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f"></script>`;
+const UMAMI_ANALYTICS_SCRIPT = `<script defer src="/stats/script.js" data-host-url="/stats" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f"></script>`;
 
 function buildHeadHtml(
   seo: SeoMetadata,
@@ -93,7 +93,7 @@ function buildHeadHtml(
     : "";
   const googleVerify = process.env.GOOGLE_SITE_VERIFICATION?.trim();
   const bingVerify = process.env.BING_SITE_VERIFICATION?.trim() || "1D97E9469470F8C3242E298438BF37AD";
-  const baiduVerify = process.env.BAIDU_SITE_VERIFICATION?.trim();
+  const baiduVerify = process.env.BAIDU_SITE_VERIFICATION?.trim() || "codeva-iemohIq8PX";
   return [
     `<meta charset="utf-8" />`,
     `<meta name="viewport" content="width=device-width, initial-scale=1" />`,
@@ -119,6 +119,8 @@ function buildHeadHtml(
     seo.prevUrl ? `<link rel="prev" href="${escapeHtml(seo.prevUrl)}" />` : "",
     seo.nextUrl ? `<link rel="next" href="${escapeHtml(seo.nextUrl)}" />` : "",
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
+    `<link rel="manifest" href="/manifest.webmanifest" />`,
+    `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(`${SITE_BRAND_NAME} · ${SITE_SUBTITLE} RSS`)}" href="/rss.xml" />`,
     `<link rel="preconnect" href="https://avatars.githubusercontent.com" crossorigin />`,
     `<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />`,
     `<title>${escapeHtml(seo.title)}</title>`,
@@ -132,15 +134,6 @@ function buildHeadHtml(
     .filter(Boolean)
     .join("\n    ");
 }
-
-const DIRECTION_CONTRACT_COMMENT = `<!--
-THESIS: OpenPick frames curated Chinese GitHub open-source software discovery as a tactile Modular Instrument Rack rather than a generic blue-on-black SaaS directory.
-OWN-WORLD: Anodized charcoal (#121316) and brushed warm aluminum (#ECEAE4) chassis, warm ivory (#F3EFE6) ink, machined keycaps with physical depress travel, safety-orange (#FF5A1F) primary triggers, amber (#F59E0B) Star readouts, and emerald (#16A34A) hardware LEDs.
-STORY: Visitors scan trusted desktop open-source apps via real snapshots, GitHub Stars, and OS compatibility, then enter /catalog to filter or /software/:slug for auto-matched Release downloads.
-FIRST VIEWPORT: Full-width rack top bar above a 1px-split asymmetric hero: headline, orange machined CTA, and emerald-LED telemetry left; clean live software snapshot showcase with numbered channel keys right.
-FORM: Modular Instrument Rack (grounded candidate 7; seed key: 5d868225).
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
--->`;
 
 function renderHtmlDocument(
   headHtml: string,
@@ -157,7 +150,6 @@ function renderHtmlDocument(
     ${headHtml}
   </head>
   <body>
-    ${DIRECTION_CONTRACT_COMMENT}
     <div id="root">${appHtml}</div>
     ${dataScript}
     ${entryScript}
@@ -232,6 +224,7 @@ export default {
         pathname: "/catalog",
         query: q,
         platform,
+        mirror,
         page: pageResult.page,
         totalPages: pageResult.totalPages,
       });

@@ -1,5 +1,6 @@
 export interface SearchPushResult {
-  baidu?: { ok: boolean; status: number };
+  cloudflare?: { ok: boolean; status: number };
+  baidu?: { ok: boolean; status: number; quotaExhausted?: boolean };
   indexNow?: { ok: boolean; status: number };
 }
 
@@ -25,7 +26,7 @@ export function buildSoftwarePushUrls(origin: string, slugs: readonly string[]):
 }
 
 /**
- * 向百度搜索资源平台（普通收录 API）与 IndexNow（Bing / Copilot / Yandex / Naver）提交更新 URL。
+ * 可选清理 Cloudflare 边缘缓存，并向百度搜索资源平台（普通收录 API）与 IndexNow（Bing / Copilot / Yandex / Naver）提交更新 URL。
  * 全部请求均带短超时并吞掉异常，确保绝不阻塞或影响主业务写入。
  */
 export async function pushUrlsToSearchEngines(
@@ -36,23 +37,65 @@ export async function pushUrlsToSearchEngines(
   if (!urls.length) return {};
 
   const result: SearchPushResult = {};
+  const cleanOrigin = origin.replace(/\/+$/, "");
+
+  const cfToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  const cfZoneId = process.env.CLOUDFLARE_ZONE_ID?.trim();
+  if (cfToken && cfZoneId) {
+    try {
+      const files = Array.from(
+        new Set([
+          ...urls,
+          `${cleanOrigin}/`,
+          `${cleanOrigin}/catalog`,
+          `${cleanOrigin}/sitemap.xml`,
+          `${cleanOrigin}/rss.xml`,
+          `${cleanOrigin}/llms.txt`,
+          `${cleanOrigin}/llms-full.txt`,
+        ]),
+      ).slice(0, 30);
+      const res = await fetchImpl(
+        `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(cfZoneId)}/purge_cache`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${cfToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ files }),
+          signal: AbortSignal.timeout(8_000),
+        },
+      );
+      result.cloudflare = { ok: res.ok, status: res.status };
+      void res.body?.cancel().catch(() => {});
+    } catch {
+      result.cloudflare = { ok: false, status: 0 };
+    }
+  }
+
   const tasks: Promise<void>[] = [];
 
   const baiduToken = process.env.BAIDU_PUSH_TOKEN?.trim();
-  const baiduSite = (process.env.BAIDU_PUSH_SITE?.trim() || origin).replace(/\/+$/, "");
+  const baiduSite = (process.env.BAIDU_PUSH_SITE?.trim() || cleanOrigin).replace(/\/+$/, "");
   if (baiduToken && baiduSite) {
     tasks.push(
       (async () => {
         try {
-          const endpoint = `http://data.zz.baidu.com/urls?site=${encodeURIComponent(baiduSite)}&token=${encodeURIComponent(baiduToken)}`;
+          // 百度普通收录接口仅支持 HTTP 且 site 参数需保留原始协议与域名格式
+          const endpoint = `http://data.zz.baidu.com/urls?site=${baiduSite}&token=${encodeURIComponent(baiduToken)}`;
           const res = await fetchImpl(endpoint, {
             method: "POST",
             headers: { "Content-Type": "text/plain; charset=utf-8" },
             body: urls.join("\n"),
             signal: AbortSignal.timeout(8_000),
           });
-          result.baidu = { ok: res.ok, status: res.status };
-          void res.body?.cancel().catch(() => {});
+          const bodyText = await res.text().catch(() => "");
+          const quotaExhausted = res.status === 400 && /over quota/i.test(bodyText);
+          result.baidu = {
+            ok: res.ok,
+            status: res.status,
+            ...(quotaExhausted ? { quotaExhausted: true } : {}),
+          };
         } catch {
           result.baidu = { ok: false, status: 0 };
         }
@@ -65,14 +108,14 @@ export async function pushUrlsToSearchEngines(
     tasks.push(
       (async () => {
         try {
-          const host = new URL(origin).host;
+          const host = new URL(cleanOrigin).host;
           const res = await fetchImpl("https://api.indexnow.org/indexnow", {
             method: "POST",
             headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({
               host,
               key: indexNowKey,
-              keyLocation: `${origin.replace(/\/+$/, "")}/indexnow-key.txt`,
+              keyLocation: `${cleanOrigin}/indexnow-key.txt`,
               urlList: urls,
             }),
             signal: AbortSignal.timeout(8_000),
@@ -90,9 +133,23 @@ export async function pushUrlsToSearchEngines(
   return result;
 }
 
-/** 异步触发单款/多款软件详情页的搜索引擎推送（fire-and-forget） */
+/** 异步触发单款/多款软件详情页的缓存清理与搜索引擎推送（fire-and-forget） */
 export function notifySearchEnginesAsync(origin: string, slugs: readonly string[]): void {
   const urls = buildSoftwarePushUrls(origin, slugs);
   if (!urls.length) return;
-  void pushUrlsToSearchEngines(urls, origin).catch(() => {});
+  void pushUrlsToSearchEngines(urls, origin)
+    .then((res) => {
+      if (res.cloudflare || res.baidu || res.indexNow) {
+        console.info(
+          "[search-push]",
+          JSON.stringify({
+            count: urls.length,
+            cloudflare: res.cloudflare,
+            baidu: res.baidu,
+            indexNow: res.indexNow,
+          }),
+        );
+      }
+    })
+    .catch(() => {});
 }

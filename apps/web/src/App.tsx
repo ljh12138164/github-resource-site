@@ -94,6 +94,13 @@ function NotFound() {
 
 const FOOTER_CATEGORIES = ["文件传输", "办公效率", "开发工具", "系统工具", "笔记与知识库", "影音媒体"];
 const FOOTER_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"];
+const FOOTER_ECOSYSTEM_LINKS = [
+  { label: "今日热点 AI", href: "https://news.ljhboard.cn/", external: true },
+  { label: "ljh.notes 博客", href: "https://blog.ljhboard.cn/", external: true },
+  { label: "Token Paper", href: "https://token.ljhboard.cn/", external: true },
+  { label: "RSS 更新订阅", href: "/rss.xml", external: false },
+  { label: "LLMs 目录索引", href: "/llms.txt", external: false },
+] as const;
 
 export function AppShell() {
   const { pathname, search } = useLocation();
@@ -205,7 +212,7 @@ export function AppShell() {
 
       <footer className="border-t border-ink-faint bg-paper-dim">
         <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-10 flex flex-col gap-8">
-          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)] gap-10">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,0.85fr)] gap-10">
             <div className="flex flex-col gap-3 max-w-[380px]">
               <Link className="inline-flex items-center gap-2.5 group w-fit" to="/">
                 <BrandLogo />
@@ -248,6 +255,23 @@ export function AppShell() {
                   >
                     {plat}
                   </Link>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <span className="text-xs font-bold text-ink">关联与订阅</span>
+              <div className="grid grid-cols-2 md:grid-cols-1 gap-x-6 gap-y-2 text-xs text-ink-muted">
+                {FOOTER_ECOSYSTEM_LINKS.map((entry) => (
+                  <a
+                    key={entry.href}
+                    href={entry.href}
+                    target={entry.external ? "_blank" : undefined}
+                    rel={entry.external ? "noopener noreferrer" : undefined}
+                    className="hover:text-ink transition-colors w-fit"
+                  >
+                    {entry.label}
+                  </a>
                 ))}
               </div>
             </div>

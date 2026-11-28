@@ -87,7 +87,7 @@ export default defineHandler(async (event) => {
     status: 200,
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, max-age=1800",
+      "Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400",
     },
   });
 });

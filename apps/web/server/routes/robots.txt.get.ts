@@ -6,8 +6,11 @@ const SEARCH_CRAWLERS = [
   "Bingbot",
   "Baiduspider",
   "OAI-SearchBot",
+  "ChatGPT-User",
   "PerplexityBot",
+  "Perplexity-User",
   "Claude-SearchBot",
+  "Claude-User",
   "Applebot",
 ] as const;
 
@@ -17,6 +20,8 @@ export default defineHandler((event) => {
     `User-agent: ${ua}`,
     "Allow: /",
     "Disallow: /api/",
+    "Disallow: /stats/",
+    "Disallow: /catalog?*q=",
     "",
   ]);
   const body = [
@@ -25,6 +30,8 @@ export default defineHandler((event) => {
     "Allow: /",
     "Disallow: /api/",
     "Disallow: /api/mcp",
+    "Disallow: /stats/",
+    "Disallow: /catalog?*q=",
     "",
     `Sitemap: ${origin}/sitemap.xml`,
     "",
@@ -34,7 +41,7 @@ export default defineHandler((event) => {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400",
     },
   });
 });

@@ -1030,12 +1030,81 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.deepEqual(buildSoftwarePushUrls("http://127.0.0.1:3000", ["localsend"]), []);
   assert.deepEqual(buildSoftwarePushUrls(origin, ["localsend", "localsend"]), [`${origin}/software/localsend`]);
 
+  // Multi-facet & mirror views must emit noindex, follow and consolidate canonical
+  const multiFacetSeo = buildCatalogSeo([], "", "开发工具", origin, `${origin}/catalog?category=开发工具&platform=Windows`, {
+    pathname: "/catalog",
+    platform: "Windows",
+    page: 2,
+    totalPages: 4,
+  });
+  assert.equal(multiFacetSeo.robots, "noindex, follow");
+  assert.equal(multiFacetSeo.canonicalUrl, `${origin}/catalog?category=%E5%BC%80%E5%8F%91%E5%B7%A5%E5%85%B7`);
+  assert.equal(multiFacetSeo.prevUrl, undefined);
+  assert.equal(multiFacetSeo.nextUrl, undefined);
+
+  const mirrorSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?mirror=baidu`, {
+    pathname: "/catalog",
+    mirror: "baidu",
+  });
+  assert.equal(mirrorSeo.robots, "noindex, follow");
+  assert.equal(mirrorSeo.canonicalUrl, `${origin}/catalog`);
+
+  // Publisher sameAs includes sibling ljhboard.cn ecosystem domains and Detail emits synchronized FAQPage JSON-LD
+  const { PUBLISHER_SAME_AS, buildDetailFaqItems } = await import("../apps/web/src/lib/seo.ts");
+  assert.ok(PUBLISHER_SAME_AS.includes("https://news.ljhboard.cn/"));
+  assert.ok(PUBLISHER_SAME_AS.includes("https://blog.ljhboard.cn/"));
+  assert.ok(PUBLISHER_SAME_AS.includes("https://token.ljhboard.cn/"));
+  const faqSchema = mirroredDetailSeo.jsonLd[2] as {
+    "@type": string;
+    mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }>;
+  };
+  assert.equal(faqSchema["@type"], "FAQPage");
+  assert.equal(faqSchema.mainEntity.length, 4);
+  assert.equal(
+    faqSchema.mainEntity[0]?.name,
+    buildDetailFaqItems(
+      {
+        id: 2,
+        slug: "localsend",
+        name: "LocalSend",
+        summary: "局域网跨平台加密传文件工具。",
+        description: "desc",
+        category: "开发工具",
+        tags: ["文件传输"],
+        repositoryUrl: "https://github.com/localsend/localsend",
+        license: "Apache-2.0",
+        platform: "Windows / macOS",
+        version: "v1.19.0",
+        officialUrl: "https://github.com/localsend/localsend/releases",
+        baiduUrl: "https://pan.baidu.com/s/def",
+        baiduBlocked: false,
+        pan123Url: "https://www.123pan.cn/s/abc",
+        xunleiUrl: "https://pan.xunlei.com/s/ghi",
+        sha256: "",
+        readme: "",
+        aiSummary: "",
+        stars: 50000,
+        previewImageUrl: "",
+        avatarUrl: "",
+        published: true,
+        clickCount: 10,
+        updatedAt: "2026-11-24T04:48:16.224Z",
+      },
+      [],
+    )[0]?.question,
+  );
+  assert.match(faqSchema.mainEntity[2]?.acceptedAnswer.text ?? "", /迅雷网盘/);
+
   const prevBaiduToken = process.env.BAIDU_PUSH_TOKEN;
   const prevBaiduSite = process.env.BAIDU_PUSH_SITE;
   const prevIndexKey = process.env.INDEXNOW_KEY;
+  const prevCfToken = process.env.CLOUDFLARE_API_TOKEN;
+  const prevCfZoneId = process.env.CLOUDFLARE_ZONE_ID;
   process.env.BAIDU_PUSH_TOKEN = "baidu-test-token";
   process.env.BAIDU_PUSH_SITE = origin;
   process.env.INDEXNOW_KEY = "openpick-indexnow-key-1234";
+  process.env.CLOUDFLARE_API_TOKEN = "cf-purge-test-token";
+  process.env.CLOUDFLARE_ZONE_ID = "zone-12345";
   try {
     const calls: Array<{ url: string; body: string }> = [];
     const mockFetch = (async (input, init) => {
@@ -1043,10 +1112,21 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       return new Response("ok", { status: 200 });
     }) as typeof fetch;
     const res = await pushUrlsToSearchEngines([`${origin}/software/localsend`], origin, mockFetch);
+    assert.equal(res.cloudflare?.ok, true);
     assert.equal(res.baidu?.ok, true);
     assert.equal(res.indexNow?.ok, true);
+    const cfCall = calls.find((c) => c.url === "https://api.cloudflare.com/client/v4/zones/zone-12345/purge_cache");
+    assert.ok(cfCall);
+    const cfFiles = (JSON.parse(cfCall.body) as { files: string[] }).files;
+    assert.ok(cfFiles.includes(`${origin}/software/localsend`));
+    assert.ok(cfFiles.includes(`${origin}/rss.xml`));
+    assert.ok(cfFiles.includes(`${origin}/llms-full.txt`));
     const baiduCall = calls.find((c) => c.url.startsWith("http://data.zz.baidu.com/urls?"));
     assert.ok(baiduCall);
+    assert.equal(
+      baiduCall.url,
+      `http://data.zz.baidu.com/urls?site=${origin}&token=baidu-test-token`,
+    );
     assert.equal(baiduCall.body, `${origin}/software/localsend`);
     const indexCall = calls.find((c) => c.url === "https://api.indexnow.org/indexnow");
     assert.ok(indexCall);
@@ -1056,6 +1136,20 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       keyLocation: `${origin}/indexnow-key.txt`,
       urlList: [`${origin}/software/localsend`],
     });
+
+    // Baidu 400 over quota is flagged gracefully
+    const quotaRes = await pushUrlsToSearchEngines(
+      [`${origin}/software/localsend`],
+      origin,
+      (async (input) => {
+        if (String(input).startsWith("http://data.zz.baidu.com/")) {
+          return new Response(JSON.stringify({ error: 400, message: "over quota" }), { status: 400 });
+        }
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    );
+    assert.equal(quotaRes.baidu?.ok, false);
+    assert.equal(quotaRes.baidu?.quotaExhausted, true);
   } finally {
     if (prevBaiduToken === undefined) delete process.env.BAIDU_PUSH_TOKEN;
     else process.env.BAIDU_PUSH_TOKEN = prevBaiduToken;
@@ -1063,7 +1157,28 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     else process.env.BAIDU_PUSH_SITE = prevBaiduSite;
     if (prevIndexKey === undefined) delete process.env.INDEXNOW_KEY;
     else process.env.INDEXNOW_KEY = prevIndexKey;
+    if (prevCfToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+    else process.env.CLOUDFLARE_API_TOKEN = prevCfToken;
+    if (prevCfZoneId === undefined) delete process.env.CLOUDFLARE_ZONE_ID;
+    else process.env.CLOUDFLARE_ZONE_ID = prevCfZoneId;
   }
+
+  // Manifest JSON & SSR head discovery/verification checks
+  const manifest = JSON.parse(await readFile(path.resolve("apps/web/public/manifest.webmanifest"), "utf8")) as {
+    short_name: string;
+    start_url: string;
+    display: string;
+  };
+  assert.equal(manifest.short_name, "OpenPick");
+  assert.equal(manifest.start_url, "/");
+  assert.equal(manifest.display, "standalone");
+
+  const entryServerSrc = await readFile(path.resolve("apps/web/src/entry-server.tsx"), "utf8");
+  assert.match(entryServerSrc, /codeva-iemohIq8PX/);
+  assert.match(entryServerSrc, /rel="manifest" href="\/manifest\.webmanifest"/);
+  assert.match(entryServerSrc, /type="application\/rss\+xml"[^>]*href="\/rss\.xml"/);
+  assert.match(entryServerSrc, /src="\/stats\/script\.js" data-host-url="\/stats"/);
+  assert.doesNotMatch(entryServerSrc, /DIRECTION_CONTRACT_COMMENT/);
 });
 
 test("xunlei browser sync parses CDP share responses, pasted share text, and batch targets", async () => {

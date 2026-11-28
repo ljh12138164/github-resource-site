@@ -38,20 +38,64 @@ function attachImageProxyUrls<T extends { previewImageUrl: string; avatarUrl?: s
 
 export const CATALOG_PAGE_SIZE = 48;
 
+const META_CACHE_TTL_MS = 60_000;
+let metaCacheGen = 0;
+
+interface TtlEntry<T> {
+  value?: T;
+  expiresAt: number;
+  inflight?: Promise<T>;
+  gen: number;
+}
+
+function createTtlCache<T>(loader: () => Promise<T>): () => Promise<T> {
+  // ponytail: 60s in-process TTL cache; single-instance ECS only, move to Redis/Valkey if horizontally scaled
+  let entry: TtlEntry<T> = { expiresAt: 0, gen: -1 };
+  return () => {
+    const now = Date.now();
+    const gen = metaCacheGen;
+    if (entry.gen === gen && entry.value !== undefined && now < entry.expiresAt) {
+      return Promise.resolve(entry.value);
+    }
+    if (entry.gen === gen && entry.inflight) {
+      return entry.inflight;
+    }
+    const promise = loader()
+      .then((value) => {
+        if (metaCacheGen === gen) {
+          entry = { value, expiresAt: Date.now() + META_CACHE_TTL_MS, gen };
+        }
+        return value;
+      })
+      .catch((err) => {
+        if (entry.inflight === promise) {
+          entry = { expiresAt: 0, gen: -1 };
+        }
+        throw err;
+      });
+    entry = { expiresAt: 0, inflight: promise, gen };
+    return promise;
+  };
+}
+
+export function invalidateCatalogMetaCache(): void {
+  metaCacheGen++;
+}
+
 export function escapeLike(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 
-export async function queryCategoryCounts(): Promise<Array<{ name: string; count: number }>> {
-  return db()
+export const queryCategoryCounts: () => Promise<Array<{ name: string; count: number }>> = createTtlCache(() =>
+  db()
     .select({ name: software.category, count: sql<number>`count(*)::int` })
     .from(software)
     .where(eq(software.published, true))
     .groupBy(software.category)
-    .orderBy(asc(software.category));
-}
+    .orderBy(asc(software.category)),
+);
 
-export async function queryTagCounts(): Promise<Array<{ name: string; count: number }>> {
+export const queryTagCounts: () => Promise<Array<{ name: string; count: number }>> = createTtlCache(async () => {
   const dictRows = await db()
     .select({ name: tagsTable.name, sortOrder: tagsTable.sortOrder })
     .from(tagsTable)
@@ -70,11 +114,11 @@ export async function queryTagCounts(): Promise<Array<{ name: string; count: num
     }
   }
   return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
-}
+});
 
 const KNOWN_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
-export async function queryCatalogStats(): Promise<CatalogStats> {
+export const queryCatalogStats: () => Promise<CatalogStats> = createTtlCache(async () => {
   const rows = await db()
     .select({
       stars: software.stars,
@@ -107,7 +151,7 @@ export async function queryCatalogStats(): Promise<CatalogStats> {
     mirrorCount,
     platforms: KNOWN_PLATFORMS.map((name) => ({ name, count: platCounts.get(name) ?? 0 })).filter((p) => p.count > 0),
   };
-}
+});
 
 export interface PublishedSoftwareFilters {
   q?: string;

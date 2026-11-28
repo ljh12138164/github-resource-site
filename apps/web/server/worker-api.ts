@@ -31,6 +31,7 @@ import {
   R2StorageQuotaExceededError,
   rehostImageBufferToR2,
 } from "./r2-media.ts";
+import { invalidateCatalogMetaCache } from "./catalog-queries.ts";
 import { notifySearchEnginesAsync } from "./search-push.ts";
 
 // 远程 Worker API 必须显式配置独立的 WORKER_TOKEN，禁止回退接受仅限本地的 ADMIN_TOKEN
@@ -358,6 +359,7 @@ export const workerApi = new Hono()
           await upsertPackagesList(inserted.id, payload.version, payload.packages);
         }
         if (inserted) {
+          invalidateCatalogMetaCache();
           notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [inserted.slug]);
         }
         return c.json({ ok: true, created: Boolean(inserted) }, 200);
@@ -383,6 +385,7 @@ export const workerApi = new Hono()
             updatedAt: sql`now()`,
           })
           .where(eq(software.id, existing.id));
+        invalidateCatalogMetaCache();
         return c.json({ ok: true }, 200);
       }
 
@@ -412,8 +415,11 @@ export const workerApi = new Hono()
             .set({ sha256: payload.sha256, updatedAt: sql`now()` })
             .where(eq(software.id, existing.id));
         }
-        if (payload.isNewLatestRelease && existing.published) {
-          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
+        if (payload.isNewLatestRelease) {
+          invalidateCatalogMetaCache();
+          if (existing.published) {
+            notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
+          }
         }
         return c.json({ ok: true, count: payload.packages.length }, 200);
       }
@@ -459,6 +465,7 @@ export const workerApi = new Hono()
         if (!updated) {
           return c.json({ error: "README 已更新，旧概要已过期" }, 409);
         }
+        invalidateCatalogMetaCache();
         if (existing.published) {
           notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
         }
@@ -467,6 +474,7 @@ export const workerApi = new Hono()
 
       if (payload.action === "baidu-block") {
         await clearBaiduMirror(existing.id, { block: true });
+        invalidateCatalogMetaCache();
         return c.json({ ok: true }, 200);
       }
 
@@ -474,6 +482,7 @@ export const workerApi = new Hono()
         : payload.action === "pan123" ? { pan123Url: payload.pan123Url }
         : { xunleiUrl: payload.xunleiUrl };
       await recordPackageMirror(existing, mirror, payload.packageHashes);
+      invalidateCatalogMetaCache();
       return c.json({ ok: true }, 200);
     },
   )
@@ -624,8 +633,11 @@ export const workerApi = new Hono()
             ...(payload.aiSummary ? { aiSummaryUpdatedAt: sql`now()` } : {}),
           })
           .returning();
-        if (created?.published) {
-          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [created.slug]);
+        if (created) {
+          invalidateCatalogMetaCache();
+          if (created.published) {
+            notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [created.slug]);
+          }
         }
         return c.json({ item: created }, 201);
       } catch (error) {
@@ -686,8 +698,11 @@ export const workerApi = new Hono()
             .where(and(eq(softwarePackages.softwareId, id), eq(softwarePackages.version, updated.version)));
         }
 
-        if (updated?.published) {
-          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [updated.slug]);
+        if (updated) {
+          invalidateCatalogMetaCache();
+          if (updated.published) {
+            notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [updated.slug]);
+          }
         }
         return c.json({ item: updated }, 200);
       } catch (error) {
@@ -711,6 +726,7 @@ export const workerApi = new Hono()
         .where(eq(software.id, id))
         .returning({ id: software.id, slug: software.slug });
       if (!deleted) return c.json({ error: "软件记录不存在" }, 404);
+      invalidateCatalogMetaCache();
       return c.json({ ok: true, id: deleted.id, slug: deleted.slug }, 200);
     },
   )
