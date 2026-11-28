@@ -61,8 +61,18 @@ export const DISCOVER_IDLE_COOLDOWN_MS = 3 * 60_000;
 export const DISCOVER_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 export const META_SYNC_COOLDOWN_MS = 6 * 3600_000;
 export const PACKAGE_NO_RELEASE_COOLDOWN_MS = 12 * 3600_000;
+export const MIRROR_NOT_FOUND_COOLDOWN_MS = 12 * 3600_000;
+export const MIRROR_TRANSIENT_COOLDOWN_MS = 30 * 60_000;
 export const PACKAGE_VERSION_CHECK_CONCURRENCY = 8;
 export const META_SYNC_CONCURRENCY = 4;
+
+/** 根据网盘镜像失败原因决定单软件冷却时长：404/410/超体积等硬错误冷却 12 小时，瞬时网络/超时失败冷却 30 分钟 */
+export function classifyMirrorFailureCooldownMs(errorMessage: string): number {
+  if (/(?:\((?:404|410)\)|HTTP\s*(?:404|410)|安装包体积超过|拒绝访问|拒绝保存|不安全的安装包)/i.test(errorMessage)) {
+    return MIRROR_NOT_FOUND_COOLDOWN_MS;
+  }
+  return MIRROR_TRANSIENT_COOLDOWN_MS;
+}
 
 /** 固定并发度异步执行器（任一条目抛错由调用方自行捕获，不阻塞其他并发槽位） */
 export async function runWithConcurrency<T>(
@@ -89,6 +99,8 @@ const discoverSlugCooldown = new Map<string, number>();
 const discoverRepoCooldown = new Map<string, number>();
 const metaSyncCooldown = new Map<string, number>();
 const packageNoReleaseCooldown = new Map<string, number>();
+const baiduFailureCooldown = new Map<string, number>();
+const pan123FailureCooldown = new Map<string, number>();
 let nextDiscoverAllowedAt = 0;
 
 export function isInCooldown(map: Map<string, number>, key: string, now = Date.now()): boolean {
@@ -606,6 +618,9 @@ export async function baiduSyncStage(
     .limit(Math.min(50, config.baiduLimit * 4));
 
   const targets = rawTargets.filter((item) => {
+    if (!config.once && !config.targetSlug && isInCooldown(baiduFailureCooldown, item.slug)) {
+      return false;
+    }
     if (!isRedistributableLicense(item.license)) {
       workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
         license: item.license,
@@ -639,6 +654,7 @@ export async function baiduSyncStage(
     try {
       const { baiduUrl, packageHashes } = await uploadAndSharePackagesToBaidu(item.slug, pkgs, runner, isStopping);
       await recordPackageMirror(item, { baiduUrl }, packageHashes);
+      baiduFailureCooldown.delete(item.slug.toLowerCase());
       synced++;
       workerLogger.info("baidu", `synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
     } catch (error) {
@@ -657,7 +673,12 @@ export async function baiduSyncStage(
         workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
         throw error;
       }
-      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, { error: msg });
+      const cooldownMs = classifyMirrorFailureCooldownMs(msg);
+      markCooldown(baiduFailureCooldown, item.slug, cooldownMs);
+      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
+        error: msg,
+        cooldownMinutes: Math.round(cooldownMs / 60_000),
+      });
     }
   }
   return synced;
@@ -695,6 +716,9 @@ export async function pan123SyncStage(
 
   const targets = rawTargets
     .filter((item) => {
+      if (!config.once && !config.targetSlug && isInCooldown(pan123FailureCooldown, item.slug)) {
+        return false;
+      }
       if (!isRedistributableLicense(item.license)) {
         workerLogger.warn("pan123", `skipping non-redistributable license for ${item.slug}`, {
           license: item.license,
@@ -745,6 +769,7 @@ export async function pan123SyncStage(
         },
       );
       await recordPackageMirror(item, { pan123Url }, packageHashes);
+      pan123FailureCooldown.delete(item.slug.toLowerCase());
       synced++;
       workerStatus.upsertQueueItem("pan123", item.slug, "done", pan123Url ? "已上传并分享" : "已上传");
       workerLogger.info("pan123", `synced 123pan for ${item.slug}`, { shared: Boolean(pan123Url) });
@@ -755,7 +780,12 @@ export async function pan123SyncStage(
         workerLogger.error("pan123", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
         throw error;
       }
-      workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, { error: msg });
+      const cooldownMs = classifyMirrorFailureCooldownMs(msg);
+      markCooldown(pan123FailureCooldown, item.slug, cooldownMs);
+      workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, {
+        error: msg,
+        cooldownMinutes: Math.round(cooldownMs / 60_000),
+      });
     } finally {
       workerStatus.clearCurrentTask("pan123");
     }
@@ -866,7 +896,14 @@ async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState
   url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
   url.searchParams.set("baiduLimit", String(config.baiduLimit));
   url.searchParams.set("pan123Limit", String(config.pan123Limit));
-  if (config.targetSlug) url.searchParams.set("slug", config.targetSlug);
+  if (config.targetSlug) {
+    url.searchParams.set("slug", config.targetSlug);
+  } else if (!config.once) {
+    const cooledBaidu = collectActiveCooldownKeys(baiduFailureCooldown).slice(0, 100);
+    const cooledPan123 = collectActiveCooldownKeys(pan123FailureCooldown).slice(0, 100);
+    if (cooledBaidu.length > 0) url.searchParams.set("excludeBaiduSlugs", cooledBaidu.join(","));
+    if (cooledPan123.length > 0) url.searchParams.set("excludePan123Slugs", cooledPan123.join(","));
+  }
   return fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
 }
 
@@ -1426,6 +1463,10 @@ async function runRemoteBaiduTargets(
   let fatalStopReason: string | undefined;
   for (const item of targets.slice(0, config.baiduLimit)) {
     if (isStopping() || !item.packages.length) continue;
+    if (!config.once && !config.targetSlug && isInCooldown(baiduFailureCooldown, item.slug)) {
+      workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "上次失败冷却中，自动跳过");
+      continue;
+    }
     if (item.license !== undefined && !isRedistributableLicense(item.license)) {
       workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `不可再分发协议: ${item.license}`);
       workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
@@ -1465,6 +1506,7 @@ async function runRemoteBaiduTargets(
         baiduUrl,
         packageHashes,
       });
+      baiduFailureCooldown.delete(item.slug.toLowerCase());
       synced++;
       workerStatus.upsertQueueItem("baidu", item.slug, "done", baiduUrl ? "已上传并分享" : "已上传（未分享）");
       workerLogger.info("baidu", `remote synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
@@ -1485,13 +1527,20 @@ async function runRemoteBaiduTargets(
         });
         continue;
       }
-      workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
       if (error instanceof ShareLinkError) {
+        workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
         fatalStopReason = msg;
         workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
         break;
       }
-      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, { error: msg });
+      const cooldownMs = classifyMirrorFailureCooldownMs(msg);
+      const cooldownLabel = cooldownMs >= 3600_000 ? `${Math.round(cooldownMs / 3600_000)} 小时` : `${Math.round(cooldownMs / 60_000)} 分钟`;
+      markCooldown(baiduFailureCooldown, item.slug, cooldownMs);
+      workerStatus.upsertQueueItem("baidu", item.slug, "failed", `${msg}（已冷却 ${cooldownLabel}，继续后续）`);
+      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
+        error: msg,
+        cooldownMinutes: Math.round(cooldownMs / 60_000),
+      });
     } finally {
       workerStatus.clearCurrentTask("baidu");
     }
@@ -1517,6 +1566,10 @@ async function runRemotePan123Targets(
   let fatalStopReason: string | undefined;
   for (const item of targets.slice(0, config.pan123Limit)) {
     if (isStopping() || !item.packages.length) continue;
+    if (!config.once && !config.targetSlug && isInCooldown(pan123FailureCooldown, item.slug)) {
+      workerStatus.upsertQueueItem("pan123", item.slug, "skipped", "上次失败冷却中，自动跳过");
+      continue;
+    }
     if (item.license !== undefined && !isRedistributableLicense(item.license)) {
       workerStatus.upsertQueueItem("pan123", item.slug, "skipped", `不可再分发协议: ${item.license}`);
       workerLogger.warn("pan123", `skipping non-redistributable license for ${item.slug}`, {
@@ -1550,18 +1603,26 @@ async function runRemotePan123Targets(
         pan123Url,
         packageHashes,
       });
+      pan123FailureCooldown.delete(item.slug.toLowerCase());
       synced++;
       workerStatus.upsertQueueItem("pan123", item.slug, "done", pan123Url ? "已上传并分享" : "已上传");
       workerLogger.info("pan123", `remote synced 123pan for ${item.slug}`, { shared: Boolean(pan123Url) });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      workerStatus.upsertQueueItem("pan123", item.slug, "failed", msg);
       if (error instanceof ShareLinkError) {
+        workerStatus.upsertQueueItem("pan123", item.slug, "failed", msg);
         fatalStopReason = msg;
         workerLogger.error("pan123", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
         break;
       }
-      workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, { error: msg });
+      const cooldownMs = classifyMirrorFailureCooldownMs(msg);
+      const cooldownLabel = cooldownMs >= 3600_000 ? `${Math.round(cooldownMs / 3600_000)} 小时` : `${Math.round(cooldownMs / 60_000)} 分钟`;
+      markCooldown(pan123FailureCooldown, item.slug, cooldownMs);
+      workerStatus.upsertQueueItem("pan123", item.slug, "failed", `${msg}（已冷却 ${cooldownLabel}，继续后续）`);
+      workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, {
+        error: msg,
+        cooldownMinutes: Math.round(cooldownMs / 60_000),
+      });
     } finally {
       workerStatus.clearCurrentTask("pan123");
     }

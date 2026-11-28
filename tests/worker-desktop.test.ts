@@ -1871,6 +1871,27 @@ test("isTransientPan123Error treats code=5206 login timeout and 5xx/network time
   assert.equal(isTransientPan123Error(5101, "账号或密码不正确", 200), false);
 });
 
+test("classifyMirrorFailureCooldownMs cools down 404/oversized errors for 12h and transient failures for 30m", async () => {
+  const {
+    classifyMirrorFailureCooldownMs,
+    MIRROR_NOT_FOUND_COOLDOWN_MS,
+    MIRROR_TRANSIENT_COOLDOWN_MS,
+  } = await import("@openpick/worker-core/tasks");
+
+  assert.equal(
+    classifyMirrorFailureCooldownMs("下载失败 (404): https://github.com/a/b/releases/download/v1/x.zip"),
+    MIRROR_NOT_FOUND_COOLDOWN_MS,
+  );
+  assert.equal(
+    classifyMirrorFailureCooldownMs("安装包体积超过 500 MB 上限 (620.0 MB)"),
+    MIRROR_NOT_FOUND_COOLDOWN_MS,
+  );
+  assert.equal(
+    classifyMirrorFailureCooldownMs("fetch failed"),
+    MIRROR_TRANSIENT_COOLDOWN_MS,
+  );
+});
+
 test("fetchSiteWithRetry retries Cloudflare 525 and transient timeouts, and does not retry 4xx", async () => {
   const { fetchSiteWithRetry, fetchSiteJsonWithRetry, shouldPersistDiscoverRejection } = await import(
     "@openpick/worker-core/remote-http"

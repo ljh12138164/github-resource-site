@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
@@ -43,7 +43,14 @@ const stateQuery = z.object({
   summarizeLimit: z.coerce.number().int().min(1).max(20).optional(),
   baiduLimit: z.coerce.number().int().min(1).max(10).optional(),
   pan123Limit: z.coerce.number().int().min(1).max(10).optional(),
+  excludeBaiduSlugs: z.string().trim().max(4000).optional(),
+  excludePan123Slugs: z.string().trim().max(4000).optional(),
 });
+
+function parseExcludedSlugs(raw?: string): string[] {
+  if (!raw) return [];
+  return [...new Set(raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 100);
+}
 
 const packageTargetsQuery = z.object({
   after: z.coerce.number().int().min(1).max(2_147_483_647),
@@ -132,7 +139,16 @@ export const workerApi = new Hono()
     return c.json({ items: await queryPackageTargets(after) }, 200);
   })
   .get("/state", zValidator("query", stateQuery), async (c) => {
-    const { slug, summarizeLimit = 5, baiduLimit = 2, pan123Limit = 2 } = c.req.valid("query");
+    const {
+      slug,
+      summarizeLimit = 5,
+      baiduLimit = 2,
+      pan123Limit = 2,
+      excludeBaiduSlugs,
+      excludePan123Slugs,
+    } = c.req.valid("query");
+    const excludedBaidu = slug ? [] : parseExcludedSlugs(excludeBaiduSlugs);
+    const excludedPan123 = slug ? [] : parseExcludedSlugs(excludePan123Slugs);
 
     const [allRows, tagPool, syncPackageTargets] = await Promise.all([
       db().select({ slug: software.slug, repositoryUrl: software.repositoryUrl }).from(software),
@@ -181,11 +197,13 @@ export const workerApi = new Hono()
       urlCol: typeof software.baiduUrl | typeof software.pan123Url,
       limit: number,
       isBaidu: boolean,
+      excludedSlugs: string[],
     ) => {
       const cond = and(
         eq(software.published, true),
         eq(urlCol, ""),
         ...(isBaidu ? [eq(software.baiduBlocked, false)] : []),
+        ...(excludedSlugs.length > 0 ? [notInArray(software.slug, excludedSlugs)] : []),
         hasCurrentVersionPkg,
       );
       const raw = await db()
@@ -239,8 +257,8 @@ export const workerApi = new Hono()
     };
 
     const [baiduTargets, pan123Targets] = await Promise.all([
-      queryMirrorTargets(software.baiduUrl, baiduLimit, true),
-      queryMirrorTargets(software.pan123Url, pan123Limit, false),
+      queryMirrorTargets(software.baiduUrl, baiduLimit, true, excludedBaidu),
+      queryMirrorTargets(software.pan123Url, pan123Limit, false, excludedPan123),
     ]);
 
     const r2PublicUrl = getR2PublicOrigin() ?? "";
