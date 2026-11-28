@@ -58,7 +58,8 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const html = await homeRes.text();
   assert.match(html, /<div id="root">.+<\/div>/s);
   assert.match(html, /id="__INITIAL_DATA__"/);
-  assert.match(html, /analytics\.ljhboard\.cn\/script\.js/);
+  assert.match(html, /src="\/stats\/script\.js" data-host-url="\/stats"/);
+  assert.match(html, /name="baidu-site-verification" content="codeva-iemohIq8PX"/);
   assert.match(html, /LocalSend/);
   assert.doesNotMatch(html, /资源管理/);
 
@@ -87,6 +88,20 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const llmsRes = await fetch(`${origin}/llms.txt`);
   assert.equal(llmsRes.status, 200);
   assert.match(await llmsRes.text(), /LocalSend/);
+
+  const llmsFullRes = await fetch(`${origin}/llms-full.txt`);
+  assert.equal(llmsFullRes.status, 200);
+  assert.match(await llmsFullRes.text(), /LocalSend/);
+
+  const rssRes = await fetch(`${origin}/rss.xml`);
+  assert.equal(rssRes.status, 200);
+  const rssXml = await rssRes.text();
+  assert.match(rssXml, /<rss version="2\.0"/);
+  assert.match(rssXml, /LocalSend/);
+
+  const manifestRes = await fetch(`${origin}/manifest.webmanifest`);
+  assert.equal(manifestRes.status, 200);
+  assert.equal((await manifestRes.json()).short_name, "OpenPick");
 
   const favRes = await fetch(`${origin}/favicon.svg`);
   assert.equal(favRes.status, 200);
