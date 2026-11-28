@@ -18,6 +18,7 @@ import {
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
 import type { SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
+import { DownloadGuide } from "../components/DownloadGuide.tsx";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
@@ -1006,21 +1007,9 @@ export default function Detail() {
                         </dd>
                       </div>
                       <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">最新版本</dt>
-                        <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 font-mono tabular-nums font-semibold text-ink shrink-0">
-                          {item.version}
-                        </dd>
-                      </div>
-                      <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">开源协议</dt>
                         <span className="leader-line" aria-hidden="true" />
                         <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">{item.license}</dd>
-                      </div>
-                      <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">安装包数</dt>
-                        <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 font-mono tabular-nums text-ink shrink-0">{packages.length} 个</dd>
                       </div>
                       <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">国内镜像</dt>
@@ -1037,6 +1026,18 @@ export default function Detail() {
                         </dd>
                       </div>
                     </dl>
+
+                    <DownloadGuide
+                      key={item.slug}
+                      slug={item.slug}
+                      version={item.version}
+                      officialUrl={item.officialUrl}
+                      packages={latestVersionPackages}
+                      device={device}
+                      onDownload={recordLocalClick}
+                      onCopy={copyText}
+                      copiedKey={copiedKey}
+                    />
 
                     <div className="flex flex-col gap-2 pt-1">
                       {primaryMirrorAction ? (
