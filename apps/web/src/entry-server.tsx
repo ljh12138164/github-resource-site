@@ -10,6 +10,9 @@ const StaticRouter =
 import {
   queryCatalogStats,
   queryCategoryCounts,
+  queryCollectionDetail,
+  queryCollections,
+  queryCompareSoftware,
   queryPublishedSoftware,
   queryPublishedSoftwarePage,
   queryRelatedSoftware,
@@ -18,10 +21,14 @@ import {
 } from "../server/catalog-queries.ts";
 import { resolvePublicOrigin } from "../server/public-origin.ts";
 import { AppShell } from "./App.tsx";
+import { CompareProvider, parseComparePairParam } from "./lib/compare.tsx";
 import {
   SITE_BRAND_NAME,
   SITE_SUBTITLE,
   buildCatalogSeo,
+  buildCollectionDetailSeo,
+  buildCollectionsIndexSeo,
+  buildCompareSeo,
   buildDetailSeo,
   buildNotFoundSeo,
   type SeoMetadata,
@@ -121,6 +128,7 @@ function buildHeadHtml(
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
     `<link rel="manifest" href="/manifest.webmanifest" />`,
     `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(`${SITE_BRAND_NAME} · ${SITE_SUBTITLE} RSS`)}" href="/rss.xml" />`,
+    `<link rel="alternate" type="application/atom+xml" title="${escapeHtml(`${SITE_BRAND_NAME} · ${SITE_SUBTITLE} Atom`)}" href="/atom.xml" />`,
     `<link rel="preconnect" href="https://avatars.githubusercontent.com" crossorigin />`,
     `<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />`,
     `<title>${escapeHtml(seo.title)}</title>`,
@@ -173,15 +181,17 @@ export default {
       if (url.searchParams.toString()) {
         return Response.redirect(`${origin}/catalog?${url.searchParams.toString()}`, 302);
       }
-      const [items, categories, stats] = await Promise.all([
+      const [items, categories, collectionsList, stats] = await Promise.all([
         queryPublishedSoftware({ sort: "default", limit: 30 }),
         queryCategoryCounts(),
+        queryCollections(),
         queryCatalogStats(),
       ]);
       initialData = {
         route: "home",
         items,
         categories,
+        collections: collectionsList,
         stats,
       };
       seo = buildCatalogSeo(items, "", "", origin, publicHref, { pathname: "/" });
@@ -197,7 +207,9 @@ export default {
           : "";
       const rawSort = url.searchParams.get("sort");
       const sort: CatalogSort =
-        rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
+        rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
+          ? rawSort
+          : "default";
       const parsedPage = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
       const requestedPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
@@ -228,6 +240,44 @@ export default {
         page: pageResult.page,
         totalPages: pageResult.totalPages,
       });
+    } else if (pathname === "/collections") {
+      const collectionsList = await queryCollections();
+      initialData = {
+        route: "collections",
+        collections: collectionsList,
+      };
+      seo = buildCollectionsIndexSeo(collectionsList, origin);
+    } else if (pathname.startsWith("/collections/")) {
+      const colSlug = decodeURIComponent(pathname.slice("/collections/".length)).replace(/\/+$/, "");
+      const [col, allCols] = colSlug
+        ? await Promise.all([queryCollectionDetail(colSlug), queryCollections()])
+        : [null, []];
+      if (col) {
+        initialData = {
+          route: "collection-detail",
+          collection: col,
+          otherCollections: allCols.filter((c) => c.slug !== col.slug).slice(0, 6),
+        };
+        seo = buildCollectionDetailSeo(col, origin);
+      } else {
+        status = 404;
+      }
+    } else if (pathname === "/compare" || pathname.startsWith("/compare/")) {
+      const pairParam = pathname.startsWith("/compare/")
+        ? pathname.slice("/compare/".length).replace(/\/+$/, "")
+        : "";
+      const slugs = parseComparePairParam(pairParam);
+      const [entries, suggestions] = await Promise.all([
+        slugs.length > 0 ? queryCompareSoftware(slugs) : Promise.resolve([]),
+        queryPublishedSoftware({ sort: "default", limit: 24 }),
+      ]);
+      initialData = {
+        route: "compare",
+        slugs,
+        entries,
+        suggestions,
+      };
+      seo = buildCompareSeo(entries, origin, slugs);
     } else if (pathname.startsWith("/software/")) {
       const slug = decodeURIComponent(pathname.slice("/software/".length)).replace(/\/+$/, "");
       const detail = slug ? await querySoftwareDetail(slug) : null;
@@ -235,11 +285,13 @@ export default {
         const related = await queryRelatedSoftware(detail.item, 6);
         initialData = {
           route: "detail",
-          item: { ...detail.item, readme: "", aiSummary: "" },
+          item: { ...detail.item, readme: "", aiSummary: "", releaseNotes: "", releaseNotesSummary: "" },
           packages: detail.packages,
           related,
           aiSummaryHtml: detail.aiSummaryHtml,
           readmeHtml: detail.readmeHtml,
+          releaseNotesSummaryHtml: detail.releaseNotesSummaryHtml,
+          releaseNotesHtml: detail.releaseNotesHtml,
         };
         seo = buildDetailSeo(detail.item, detail.packages, origin);
       } else {
@@ -252,9 +304,11 @@ export default {
     const appHtml = renderToString(
       <StrictMode>
         <InitialDataProvider value={initialData}>
-          <StaticRouter location={url.pathname + url.search}>
-            <AppShell />
-          </StaticRouter>
+          <CompareProvider>
+            <StaticRouter location={url.pathname + url.search}>
+              <AppShell />
+            </StaticRouter>
+          </CompareProvider>
         </InitialDataProvider>
       </StrictMode>,
     );

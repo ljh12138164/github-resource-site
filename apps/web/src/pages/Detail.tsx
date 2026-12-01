@@ -9,8 +9,10 @@ import {
   Copy,
   Download,
   ExternalLink,
+  History,
   Maximize2,
   Package,
+  Scale,
   ShieldCheck,
   Star,
   X,
@@ -27,6 +29,7 @@ import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { api } from "../lib/api.ts";
+import { useCompare } from "../lib/compare.tsx";
 import {
   detectClientDevice,
   matchPackagesForDevice,
@@ -86,6 +89,12 @@ export default function Detail() {
   const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
   const [aiSummaryHtml, setAiSummaryHtml] = useState<string>(() => matchedDetail?.aiSummaryHtml ?? "");
   const [readmeHtml, setReadmeHtml] = useState<string>(() => matchedDetail?.readmeHtml ?? "");
+  const [releaseNotesSummaryHtml, setReleaseNotesSummaryHtml] = useState<string>(
+    () => matchedDetail?.releaseNotesSummaryHtml ?? "",
+  );
+  const [releaseNotesHtml, setReleaseNotesHtml] = useState<string>(() => matchedDetail?.releaseNotesHtml ?? "");
+  const [rawReleaseNotesOpen, setRawReleaseNotesOpen] = useState(false);
+  const { isSelected: isCompareSelected, toggleItem: toggleCompareItem } = useCompare();
   const [contentTab, setContentTab] = useState<"summary" | "readme">(() =>
     matchedDetail?.aiSummaryHtml ? "summary" : "readme",
   );
@@ -170,6 +179,9 @@ export default function Detail() {
     setPackages([]);
     setAiSummaryHtml("");
     setReadmeHtml("");
+    setReleaseNotesSummaryHtml("");
+    setReleaseNotesHtml("");
+    setRawReleaseNotesOpen(false);
     setOsTab("all");
     setPackagesOpen(false);
     setRelated([]);
@@ -186,6 +198,8 @@ export default function Detail() {
           setPackages(loadedPkgs);
           setAiSummaryHtml(data.aiSummaryHtml ?? "");
           setReadmeHtml(data.readmeHtml ?? "");
+          setReleaseNotesSummaryHtml(data.releaseNotesSummaryHtml ?? "");
+          setReleaseNotesHtml(data.releaseNotesHtml ?? "");
           setContentTab(data.aiSummaryHtml ? "summary" : "readme");
           setPackagesOpen(getCurrentMirrors(data.item).length === 0);
           setRelated(data.related ?? []);
@@ -393,23 +407,47 @@ export default function Detail() {
           </div>
 
           {item && (
-            <button
-              type="button"
-              onClick={() => void copyText(window.location.href, "page-url")}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ink-faint bg-paper-dim text-xs font-medium text-ink-muted hover:border-border-hover hover:text-ink transition-colors cursor-pointer"
-            >
-              {copiedKey === "page-url" ? (
-                <>
-                  <Check size={13} className="text-verified-text" />
-                  <span className="text-verified-text">已复制链接</span>
-                </>
-              ) : (
-                <>
-                  <Copy size={13} />
-                  <span>复制链接</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  toggleCompareItem({
+                    slug: item.slug,
+                    name: item.name,
+                    category: item.category,
+                    repositoryUrl: item.repositoryUrl,
+                    avatarUrl: item.avatarUrl,
+                    avatarProxyUrl: item.avatarProxyUrl,
+                  })
+                }
+                aria-pressed={isCompareSelected(item.slug)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                  isCompareSelected(item.slug)
+                    ? "border-signal/45 bg-signal-bg text-signal-hover"
+                    : "border-ink-faint bg-paper-dim text-ink-muted hover:border-border-hover hover:text-ink"
+                }`}
+              >
+                {isCompareSelected(item.slug) ? <Check size={13} /> : <Scale size={13} />}
+                <span>{isCompareSelected(item.slug) ? "已加入对比" : "加入对比"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyText(window.location.href, "page-url")}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ink-faint bg-paper-dim text-xs font-medium text-ink-muted hover:border-border-hover hover:text-ink transition-colors cursor-pointer"
+              >
+                {copiedKey === "page-url" ? (
+                  <>
+                    <Check size={13} className="text-verified-text" />
+                    <span className="text-verified-text">已复制链接</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} />
+                    <span>复制链接</span>
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </nav>
 
@@ -686,6 +724,56 @@ export default function Detail() {
                           className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
                         />
                       </button>
+                    </Card>
+                  )}
+
+                  {/* Release Notes / Changelog Card (AI Chinese Highlights + Optional Original Notes) */}
+                  {(releaseNotesSummaryHtml || releaseNotesHtml) && (
+                    <Card className="p-6 max-[720px]:p-4 flex flex-col gap-4" aria-label="版本更新日志">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-ink-faint">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="m-0 text-base font-bold text-ink inline-flex items-center gap-2">
+                            <History size={16} className="text-signal-hover" />
+                            <span>版本更新日志</span>
+                          </h2>
+                          <Badge variant="mono">{item.releaseNotesVersion || item.version}</Badge>
+                          {releaseNotesSummaryHtml && (
+                            <Badge className="bg-signal-bg text-signal-hover border-signal/35 text-[11px]">
+                              中文亮点摘要
+                            </Badge>
+                          )}
+                        </div>
+                        {releaseNotesSummaryHtml && releaseNotesHtml && (
+                          <button
+                            type="button"
+                            onClick={() => setRawReleaseNotesOpen((prev) => !prev)}
+                            className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                          >
+                            <span>{rawReleaseNotesOpen ? "收起原版日志" : "查看原版 Release Notes"}</span>
+                            <ChevronDown
+                              size={14}
+                              className={`transition-transform duration-150 ${rawReleaseNotesOpen ? "rotate-180" : ""}`}
+                            />
+                          </button>
+                        )}
+                      </div>
+
+                      {releaseNotesSummaryHtml ? (
+                        <div className="max-w-[70ch]">
+                          <ReadmeViewer html={releaseNotesSummaryHtml} />
+                        </div>
+                      ) : (
+                        <div className="max-w-[70ch]">
+                          <ReadmeViewer html={releaseNotesHtml} />
+                        </div>
+                      )}
+
+                      {releaseNotesSummaryHtml && releaseNotesHtml && rawReleaseNotesOpen && (
+                        <div className="pt-4 border-t border-ink-faint max-w-[70ch]">
+                          <div className="mb-2 text-xs font-mono text-ink-muted">原版 GitHub Release Notes</div>
+                          <ReadmeViewer html={releaseNotesHtml} />
+                        </div>
+                      )}
                     </Card>
                   )}
 

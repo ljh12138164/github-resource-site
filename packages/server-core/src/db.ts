@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { boolean, integer, jsonb, pgTable, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { boolean, date, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 import postgres from "postgres";
 import type { MirrorVersions } from "@openpick/shared/software";
 
@@ -37,6 +37,10 @@ export const software = pgTable("software", {
   readmeUpdatedAt: timestamp("readmeUpdatedAt", { withTimezone: true, mode: "string" }),
   aiSummaryUpdatedAt: timestamp("aiSummaryUpdatedAt", { withTimezone: true, mode: "string" }),
   aiSummaryModel: text("aiSummaryModel").notNull().default(""),
+  releaseNotes: text("releaseNotes").notNull().default(""),
+  releaseNotesSummary: text("releaseNotesSummary").notNull().default(""),
+  releaseNotesVersion: text("releaseNotesVersion").notNull().default(""),
+  releaseNotesUpdatedAt: timestamp("releaseNotesUpdatedAt", { withTimezone: true, mode: "string" }),
   stars: integer("stars").notNull().default(0),
   pushedAt: timestamp("pushedAt", { withTimezone: true, mode: "string" }),
   previewImageUrl: text("previewImageUrl").notNull().default(""),
@@ -72,6 +76,34 @@ export const softwarePackages = pgTable(
   ],
 );
 
+export const softwareDailyClicks = pgTable(
+  "software_daily_clicks",
+  {
+    softwareId: integer("software_id")
+      .notNull()
+      .references(() => software.id, { onDelete: "cascade" }),
+    clickDate: date("click_date", { mode: "string" }).notNull().default(sql`CURRENT_DATE`),
+    clicks: integer("clicks").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.softwareId, table.clickDate] })],
+);
+
+export const collections = pgTable("collections", {
+  id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
+  slug: text("slug").notNull().unique(),
+  title: text("title").notNull(),
+  subtitle: text("subtitle").notNull().default(""),
+  description: text("description").notNull().default(""),
+  kind: text("kind").notNull().default("collection"),
+  replacesName: text("replaces_name").notNull().default(""),
+  filterCategory: text("filter_category").notNull().default(""),
+  filterTags: text("filter_tags").array().notNull().default(sql`'{}'::text[]`),
+  featuredSlugs: text("featured_slugs").array().notNull().default(sql`'{}'::text[]`),
+  sortOrder: integer("sort_order").notNull().default(100),
+  published: boolean("published").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+});
+
 let connection: ReturnType<typeof postgres> | undefined;
 let database:
   | ReturnType<
@@ -79,6 +111,8 @@ let database:
         tagsTable: typeof tagsTable;
         software: typeof software;
         softwarePackages: typeof softwarePackages;
+        softwareDailyClicks: typeof softwareDailyClicks;
+        collections: typeof collections;
       }>
     >
   | undefined;
@@ -90,7 +124,9 @@ export function pgClient() {
 }
 
 export function db() {
-  return (database ??= drizzle(pgClient(), { schema: { tagsTable, software, softwarePackages } }));
+  return (database ??= drizzle(pgClient(), {
+    schema: { tagsTable, software, softwarePackages, softwareDailyClicks, collections },
+  }));
 }
 
 export async function closeDb() {

@@ -91,6 +91,10 @@ export type Software = SoftwareInput & {
   readmeUpdatedAt?: string | null;
   aiSummaryUpdatedAt?: string | null;
   aiSummaryModel?: string;
+  releaseNotes?: string;
+  releaseNotesSummary?: string;
+  releaseNotesVersion?: string;
+  releaseNotesUpdatedAt?: string | null;
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
   mirrorVersions?: MirrorVersions;
@@ -135,9 +139,53 @@ export type SoftwareListItem = Pick<
   hasPan123: boolean;
   hasBaidu: boolean;
   hasXunlei: boolean;
+  weeklyClicks?: number;
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
 };
+
+export type CollectionKind = "alternative" | "collection";
+
+export interface CollectionSummary {
+  slug: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  kind: CollectionKind;
+  replacesName: string;
+  filterCategory: string;
+  filterTags: string[];
+  featuredSlugs: string[];
+  itemCount: number;
+  previewItems: Array<Pick<SoftwareListItem, "slug" | "name" | "repositoryUrl" | "avatarUrl" | "avatarProxyUrl">>;
+  updatedAt: string;
+}
+
+export interface CollectionDetail extends CollectionSummary {
+  items: SoftwareListItem[];
+}
+
+export const collectionInput = z.strictObject({
+  slug: slugSchema,
+  title: z.string().trim().min(1).max(120),
+  subtitle: z.string().trim().max(200).default(""),
+  description: z.string().trim().max(4000).default(""),
+  kind: z.enum(["alternative", "collection"]).default("collection"),
+  replacesName: z.string().trim().max(80).default(""),
+  filterCategory: z.string().trim().max(40).default(""),
+  filterTags: z.array(tagItemSchema).max(12).default([]),
+  featuredSlugs: z.array(slugSchema).max(30).default([]),
+  sortOrder: z.coerce.number().int().min(0).max(10000).default(100),
+  published: z.boolean().default(true),
+});
+
+export type CollectionInput = z.infer<typeof collectionInput>;
+
+export interface CompareSoftwareEntry {
+  item: Software;
+  packages: SoftwarePackage[];
+  weeklyClicks: number;
+}
 
 export interface CatalogStats {
   totalCount: number;
@@ -152,9 +200,28 @@ export const catalogQuery = z.object({
   tag: z.string().trim().max(24).optional(),
   platform: z.string().trim().max(40).optional(),
   mirror: z.enum(["baidu", "pan123", "xunlei", "any", ""]).optional(),
-  sort: z.enum(["default", "stars", "updated", "clicks"]).optional(),
+  sort: z.enum(["default", "stars", "updated", "clicks", "trending"]).optional(),
   page: z.coerce.number().int().min(1).max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+
+export const compareQuery = z.object({
+  slugs: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .transform((raw) =>
+      Array.from(
+        new Set(
+          raw
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ).slice(0, 4),
+    )
+    .refine((list) => list.length >= 1 && list.every((s) => slugSchema.safeParse(s).success), "软件标识格式不正确"),
 });
 
 export const slugParam = z.object({ slug: slugSchema });

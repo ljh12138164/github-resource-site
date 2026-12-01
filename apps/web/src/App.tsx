@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
-import { Monitor, Moon, Search, Sun } from "lucide-react";
+import { Monitor, Moon, Rss, Search, Sun } from "lucide-react";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import { CommandSearch } from "./components/CommandSearch.tsx";
+import { CompareBar } from "./components/CompareBar.tsx";
+import { CompareProvider } from "./lib/compare.tsx";
 import { SITE_BRAND_NAME, SITE_SUBTITLE } from "./lib/seo.ts";
 import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
 import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
+import CollectionDetail from "./pages/CollectionDetail.tsx";
+import Collections from "./pages/Collections.tsx";
+import Compare from "./pages/Compare.tsx";
 import Detail from "./pages/Detail.tsx";
 import Home from "./pages/Home.tsx";
 
@@ -109,9 +114,11 @@ export function AppShell() {
 
   const params = new URLSearchParams(search);
   const isHome = pathname === "/";
+  const isTrendingView = pathname === "/catalog" && params.get("sort") === "trending";
   const isStarsView = pathname === "/catalog" && params.get("sort") === "stars";
-  const isUpdatedView = pathname === "/catalog" && params.get("sort") === "updated";
-  const isCatalogMain = pathname === "/catalog" && !isStarsView && !isUpdatedView;
+  const isCollectionsView = pathname === "/collections" || pathname.startsWith("/collections/");
+  const isCompareView = pathname === "/compare" || pathname.startsWith("/compare/");
+  const isCatalogMain = pathname === "/catalog" && !isStarsView && !isTrendingView;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -164,20 +171,28 @@ export function AppShell() {
                 软件目录
               </Link>
               <Link
-                className={`hidden md:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isStarsView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  isCollectionsView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
-                to="/catalog?sort=stars"
+                to="/collections"
               >
-                高星排行
+                平替合集
               </Link>
               <Link
                 className={`hidden md:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isUpdatedView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                  isTrendingView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
-                to="/catalog?sort=updated"
+                to="/catalog?sort=trending"
               >
-                最近更新
+                本周热门
+              </Link>
+              <Link
+                className={`hidden lg:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  isCompareView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                }`}
+                to="/compare"
+              >
+                软件对比
               </Link>
             </nav>
           </div>
@@ -205,6 +220,10 @@ export function AppShell() {
         <Routes>
           <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
           <Route path="/catalog" element={<Catalog />} />
+          <Route path="/collections" element={<Collections />} />
+          <Route path="/collections/:slug" element={<CollectionDetail />} />
+          <Route path="/compare" element={<Compare />} />
+          <Route path="/compare/:pair" element={<Compare />} />
           <Route path="/software/:slug" element={<Detail />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
@@ -277,15 +296,41 @@ export function AppShell() {
             </div>
           </div>
 
-          <div className="pt-5 border-t border-ink-faint flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-            <span>
-              {SITE_BRAND_NAME} · {SITE_SUBTITLE}
-            </span>
+          <div className="pt-5 border-t border-ink-faint flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                {SITE_BRAND_NAME} · {SITE_SUBTITLE}
+              </span>
+              <Link to="/collections" className="hover:text-ink transition-colors">
+                平替合集
+              </Link>
+              <Link to="/compare" className="hover:text-ink transition-colors">
+                软件对比
+              </Link>
+              <a
+                href="/rss.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 hover:text-signal-hover transition-colors"
+              >
+                <Rss size={12} aria-hidden="true" />
+                <span>RSS</span>
+              </a>
+              <a
+                href="/atom.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-signal-hover transition-colors"
+              >
+                Atom
+              </a>
+            </div>
             <span>软件版权与许可归属各开源项目原作者，安装包直链源自 GitHub Releases</span>
           </div>
         </div>
       </footer>
 
+      <CompareBar />
       <CommandSearch open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   );
@@ -294,9 +339,11 @@ export function AppShell() {
 export default function App({ initialData = null }: { initialData?: InitialPageData | null }) {
   return (
     <InitialDataProvider value={initialData}>
-      <BrowserRouter>
-        <AppShell />
-      </BrowserRouter>
+      <CompareProvider>
+        <BrowserRouter>
+          <AppShell />
+        </BrowserRouter>
+      </CompareProvider>
     </InitialDataProvider>
   );
 }

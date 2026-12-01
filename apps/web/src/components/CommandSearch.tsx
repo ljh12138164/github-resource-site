@@ -12,10 +12,10 @@ interface CommandSearchProps {
 }
 
 const QUICK_LINKS = [
+  { label: "本周热门开源排行", hint: "7日飙升", to: "/catalog?sort=trending", icon: Flame },
+  { label: "开源平替与装机合集", hint: "专题推荐", to: "/collections", icon: Clock },
   { label: "按 GitHub Star 排行", hint: "热门精选", to: "/catalog?sort=stars", icon: Flame },
-  { label: "按最近活跃更新排序", hint: "持续维护", to: "/catalog?sort=updated", icon: Clock },
-  { label: "Windows 桌面软件", hint: "平台筛选", to: "/catalog?platform=Windows", icon: Monitor },
-  { label: "macOS 桌面软件", hint: "平台筛选", to: "/catalog?platform=macOS", icon: Monitor },
+  { label: "Windows / macOS 桌面软件", hint: "平台筛选", to: "/catalog?platform=Windows", icon: Monitor },
 ] as const;
 
 export function CommandSearch({ open, onClose }: CommandSearchProps) {

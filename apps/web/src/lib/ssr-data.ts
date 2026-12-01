@@ -1,7 +1,15 @@
 import { createContext, useContext } from "react";
-import type { CatalogStats, Software, SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
+import type {
+  CatalogStats,
+  CollectionDetail,
+  CollectionSummary,
+  CompareSoftwareEntry,
+  Software,
+  SoftwareListItem,
+  SoftwarePackage,
+} from "@openpick/shared/software";
 
-export type CatalogSort = "default" | "stars" | "updated" | "clicks";
+export type CatalogSort = "default" | "stars" | "updated" | "clicks" | "trending";
 export type CatalogMirror = "" | "any" | "pan123" | "baidu" | "xunlei";
 
 export type InitialPageData =
@@ -9,6 +17,7 @@ export type InitialPageData =
       route: "home";
       items: SoftwareListItem[];
       categories: Array<{ name: string; count: number }>;
+      collections: CollectionSummary[];
       stats: CatalogStats;
     }
   | {
@@ -30,6 +39,23 @@ export type InitialPageData =
       related: SoftwareListItem[];
       aiSummaryHtml: string;
       readmeHtml: string;
+      releaseNotesSummaryHtml: string;
+      releaseNotesHtml: string;
+    }
+  | {
+      route: "collections";
+      collections: CollectionSummary[];
+    }
+  | {
+      route: "collection-detail";
+      collection: CollectionDetail;
+      otherCollections: CollectionSummary[];
+    }
+  | {
+      route: "compare";
+      slugs: string[];
+      entries: CompareSoftwareEntry[];
+      suggestions: SoftwareListItem[];
     }
   | {
       route: "not-found";

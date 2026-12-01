@@ -5,6 +5,7 @@ import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import {
   catalogQuery,
+  compareQuery,
   downloadParam,
   downloadQuery,
   slugParam,
@@ -22,10 +23,14 @@ import { db, software, softwarePackages } from "@openpick/server-core/db";
 import {
   queryCatalogStats,
   queryCategoryCounts,
+  queryCollectionDetail,
+  queryCollections,
+  queryCompareSoftware,
   queryPublishedSoftwarePage,
   queryRelatedSoftware,
   querySoftwareDetail,
   queryTagCounts,
+  recordDailySoftwareClick,
 } from "./catalog-queries.ts";
 import { isLocalDirectRequest } from "./local-only.ts";
 import { handleMcpRequest } from "./mcp.ts";
@@ -65,6 +70,21 @@ export const catalog = new Hono()
   .get("/stats", async (c) => {
     const stats = await queryCatalogStats();
     return c.json(stats, 200);
+  })
+  .get("/collections", async (c) => {
+    const items = await queryCollections();
+    return c.json({ items }, 200);
+  })
+  .get("/collections/:slug", zValidator("param", slugParam), async (c) => {
+    const { slug } = c.req.valid("param");
+    const collection = await queryCollectionDetail(slug);
+    if (!collection) return c.json({ error: "专题合集不存在" }, 404);
+    return c.json({ collection }, 200);
+  })
+  .get("/compare", zValidator("query", compareQuery), async (c) => {
+    const { slugs } = c.req.valid("query");
+    const items = await queryCompareSoftware(slugs);
+    return c.json({ items }, 200);
   })
   .get("/software", zValidator("query", catalogQuery), async (c) => {
     const query = c.req.valid("query");
@@ -120,6 +140,7 @@ export const catalog = new Hono()
           .update(software)
           .set({ clickCount: sql`${software.clickCount} + 1` })
           .where(eq(software.id, item.id));
+        await recordDailySoftwareClick(item.id);
         if (pkgIdNum) {
           await db()
             .update(softwarePackages)

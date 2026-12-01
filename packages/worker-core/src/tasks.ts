@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { isBaiduSensitiveSoftware, loadBaiduWebCookie } from "@openpick/server-core/baidu";
 import {
   clearBaiduMirror,
@@ -12,6 +12,7 @@ import { db, software, softwarePackages } from "@openpick/server-core/db";
 import {
   extractReadmeSnapshotUrl,
   fetchGithubReadme,
+  fetchGithubReleaseNotes,
   fetchGithubReleasePackages,
   fetchGithubRepoHtmlMetadata,
   fetchLatestGithubReleaseTag,
@@ -20,7 +21,11 @@ import {
   resolveFreshSoftwareSnapshotUrl,
   type ParsedReleaseAsset,
 } from "@openpick/server-core/github";
-import { isLlmConfigured, summarizeReadmeWithLocalModel } from "@openpick/server-core/summarize";
+import {
+  isLlmConfigured,
+  summarizeReadmeWithLocalModel,
+  summarizeReleaseNotesWithLocalModel,
+} from "@openpick/server-core/summarize";
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "@openpick/shared/worker";
 import { MIRROR_PLATFORMS, selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import {
@@ -861,6 +866,15 @@ interface RemoteWorkerState {
     readmeUpdatedAt?: string | null;
     tags: string[];
   }>;
+  releaseNotesTargets?: Array<{
+    id: number;
+    slug: string;
+    name: string;
+    repositoryUrl: string;
+    version: string;
+    releaseNotes: string;
+    releaseNotesVersion: string;
+  }>;
   baiduTargets?: Array<{
     id: number;
     slug: string;
@@ -1248,6 +1262,48 @@ async function runRemoteAiStages(
         workerStatus.upsertQueueItem("summarize", item.slug, "failed", msg);
         workerLogger.warn("langchain", `summarization failed for ${item.slug}`, { error: msg });
         break;
+      } finally {
+        workerStatus.clearCurrentTask("summarize");
+      }
+    }
+
+    for (const item of state.releaseNotesTargets ?? []) {
+      if (isStopping()) break;
+      if (config.dryRun) continue;
+      workerStatus.setCurrentTask("summarize", item.slug, `抓取并提炼 ${item.version} 中文更新日志`);
+      try {
+        const rawNotes =
+          item.releaseNotesVersion === item.version && item.releaseNotes.trim()
+            ? item.releaseNotes
+            : await fetchGithubReleaseNotes(item.repositoryUrl, item.version);
+        if (rawNotes === null) {
+          workerLogger.warn("langchain", `release notes fetch failed transiently for ${item.slug}, will retry`);
+          continue;
+        }
+        let summary = "";
+        if (rawNotes.trim()) {
+          const res = await summarizeReleaseNotesWithLocalModel({
+            name: item.name,
+            version: item.version,
+            releaseNotes: rawNotes,
+          });
+          summary = res.summary;
+        }
+        await postRemoteIngest(config, {
+          action: "release-notes",
+          slug: item.slug,
+          version: item.version,
+          releaseNotes: rawNotes,
+          releaseNotesSummary: summary,
+        });
+        if (summary) summarized++;
+        workerLogger.info("langchain", `remote release notes synced for ${item.slug}`, {
+          version: item.version,
+          hasSummary: Boolean(summary),
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        workerLogger.warn("langchain", `release notes sync failed for ${item.slug}`, { error: msg });
       } finally {
         workerStatus.clearCurrentTask("summarize");
       }
@@ -1710,6 +1766,87 @@ async function runRemoteMirrorsParallel(
   };
 }
 
+/** 阶段 4b：为已发布软件拉取最新 Release Notes 并用本地大模型提炼中文更新亮点 */
+export async function syncReleaseNotesStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+): Promise<number> {
+  if (!isLlmConfigured() || config.dryRun) return 0;
+
+  const cond = and(
+    eq(software.published, true),
+    ne(software.version, ""),
+    ne(software.version, "latest"),
+    or(
+      ne(software.releaseNotesVersion, software.version),
+      and(eq(software.releaseNotesSummary, ""), ne(software.releaseNotes, "")),
+    ),
+    or(
+      isNull(software.releaseNotesUpdatedAt),
+      ne(software.releaseNotesVersion, software.version),
+      lt(software.releaseNotesUpdatedAt, sql`now() - interval '7 days'`),
+    ),
+    ...(config.targetSlug ? [eq(software.slug, config.targetSlug)] : []),
+  );
+
+  const targets = await db()
+    .select({
+      id: software.id,
+      slug: software.slug,
+      name: software.name,
+      repositoryUrl: software.repositoryUrl,
+      version: software.version,
+      releaseNotes: software.releaseNotes,
+      releaseNotesVersion: software.releaseNotesVersion,
+    })
+    .from(software)
+    .where(cond)
+    .orderBy(desc(software.stars), asc(software.id))
+    .limit(config.summarizeLimit);
+
+  let updated = 0;
+  for (const item of targets) {
+    if (isStopping()) break;
+    workerStatus.setCurrentTask("summarize", item.slug, `抓取并提炼 ${item.version} 中文更新日志`);
+    try {
+      const rawNotes =
+        item.releaseNotesVersion === item.version && item.releaseNotes.trim()
+          ? item.releaseNotes
+          : await fetchGithubReleaseNotes(item.repositoryUrl, item.version);
+      if (rawNotes === null) {
+        workerLogger.warn("langchain", `local release notes fetch failed transiently for ${item.slug}, will retry`);
+        continue;
+      }
+      let summary = "";
+      if (rawNotes.trim()) {
+        const res = await summarizeReleaseNotesWithLocalModel({
+          name: item.name,
+          version: item.version,
+          releaseNotes: rawNotes,
+        });
+        summary = res.summary;
+      }
+      await db()
+        .update(software)
+        .set({
+          releaseNotes: rawNotes,
+          releaseNotesSummary: summary,
+          releaseNotesVersion: item.version,
+          releaseNotesUpdatedAt: sql`now()`,
+          updatedAt: sql`now()`,
+        })
+        .where(and(eq(software.id, item.id), eq(software.version, item.version)));
+      if (summary) updated++;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      workerLogger.warn("langchain", `local release notes sync failed for ${item.slug}`, { error: msg });
+    } finally {
+      workerStatus.clearCurrentTask("summarize");
+    }
+  }
+  return updated;
+}
+
 /** 仅执行 AI 发现 + README 补全 + LangChain 总结（GPU 流水线，不被网盘上传和版本全库扫描阻塞） */
 export async function runAiPipelineSweep(
   config: WorkerConfig,
@@ -1730,7 +1867,8 @@ export async function runAiPipelineSweep(
   if (discovered > 0) hooks?.onNewMirrorTargets?.();
   const readmesSynced = await syncReadmesStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
-  return { discovered, readmesSynced, summarized, llmFailed: failed };
+  const notesSummarized = await syncReleaseNotesStage(config, isStopping);
+  return { discovered, readmesSynced, summarized: summarized + notesSummarized, llmFailed: failed };
 }
 
 /** 独立网盘镜像流水线（网络 IO 密集）：百度与 123 云盘并行上传，与 GPU 发现/总结解耦 */
@@ -1832,13 +1970,14 @@ export async function runWorkerSweep(
   const readmesSynced = await syncReadmesStage(config, isStopping);
   await syncMetaStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
+  const notesSummarized = await syncReleaseNotesStage(config, isStopping);
   const mirrorRes = await runMirrorPipelineOnce(config, isStopping);
 
   return {
     discovered,
     packagesSynced,
     readmesSynced,
-    summarized,
+    summarized: summarized + notesSummarized,
     baiduSynced: mirrorRes.baiduSynced,
     pan123Synced: mirrorRes.pan123Synced,
     llmFailed: failed,

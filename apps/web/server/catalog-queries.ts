@@ -1,16 +1,43 @@
-import { and, arrayOverlaps, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, asc, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import {
   PRESET_TAGS,
   type CatalogStats,
+  type CollectionDetail,
+  type CollectionKind,
+  type CollectionSummary,
+  type CompareSoftwareEntry,
   type Software,
   type SoftwareListItem,
   type SoftwarePackage,
 } from "@openpick/shared/software";
 import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
-import { db, software, softwarePackages, tagsTable } from "@openpick/server-core/db";
+import {
+  collections,
+  db,
+  software,
+  softwareDailyClicks,
+  softwarePackages,
+  tagsTable,
+} from "@openpick/server-core/db";
 import { createImageProxyUrl } from "./image-proxy.ts";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
 import { isManagedR2MediaUrl } from "./r2-media.ts";
+
+let pgTrgmAvailablePromise: Promise<boolean> | null = null;
+
+async function hasPgTrgmExtension(): Promise<boolean> {
+  if (!pgTrgmAvailablePromise) {
+    pgTrgmAvailablePromise = db()
+      .execute(sql`SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'`)
+      .then((rows) => Array.isArray(rows) && rows.length > 0)
+      .catch(() => false);
+  }
+  return pgTrgmAvailablePromise;
+}
+
+export function resetPgTrgmCache(): void {
+  pgTrgmAvailablePromise = null;
+}
 
 function isGithubHostedImageUrl(rawUrl: string): boolean {
   try {
@@ -159,7 +186,7 @@ export interface PublishedSoftwareFilters {
   tag?: string;
   platform?: string;
   mirror?: string;
-  sort?: "default" | "stars" | "updated" | "clicks";
+  sort?: "default" | "stars" | "updated" | "clicks" | "trending";
   page?: number;
   limit?: number;
 }
@@ -173,6 +200,13 @@ export interface PublishedSoftwarePage {
 }
 
 const hasMirror = sql<boolean>`(${software.xunleiUrl} <> '' OR ${software.baiduUrl} <> '' OR ${software.pan123Url} <> '')`;
+
+const weeklyClicksExpr = sql<number>`coalesce((
+  SELECT sum(${softwareDailyClicks.clicks})::int
+  FROM ${softwareDailyClicks}
+  WHERE ${softwareDailyClicks.softwareId} = ${software.id}
+    AND ${softwareDailyClicks.clickDate} >= CURRENT_DATE - interval '6 days'
+), 0)`;
 
 const softwareListFields = {
   slug: software.slug,
@@ -189,26 +223,36 @@ const softwareListFields = {
   previewImageUrl: software.previewImageUrl,
   avatarUrl: software.avatarUrl,
   clickCount: software.clickCount,
+  weeklyClicks: weeklyClicksExpr,
   hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
   hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
   hasPan123: sql<boolean>`(${software.pan123Url} <> '')`,
   hasMirror,
 };
 
-function buildCatalogConditions(filters: PublishedSoftwareFilters) {
+function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: boolean) {
   const { q = "", category = "", tag = "", platform = "", mirror = "" } = filters;
   const conditions = [eq(software.published, true)];
-  if (q) {
-    const pattern = `%${escapeLike(q)}%`;
-    conditions.push(
-      or(
-        ilike(software.name, pattern),
-        ilike(software.summary, pattern),
-        ilike(software.category, pattern),
-        ilike(software.platform, pattern),
-        sql`array_to_string(${software.tags}, ' ') ILIKE ${pattern}`,
-      )!,
-    );
+  const trimmedQ = q.trim();
+  if (trimmedQ) {
+    const pattern = `%${escapeLike(trimmedQ)}%`;
+    const ilikeClauses = [
+      ilike(software.name, pattern),
+      ilike(software.slug, pattern),
+      ilike(software.summary, pattern),
+      ilike(software.category, pattern),
+      ilike(software.platform, pattern),
+      ilike(software.repositoryUrl, pattern),
+      sql`array_to_string(${software.tags}, ' ') ILIKE ${pattern}`,
+    ];
+    if (useTrgm && trimmedQ.length >= 2) {
+      ilikeClauses.push(
+        sql`word_similarity(${trimmedQ}, ${software.name}) >= 0.35`,
+        sql`similarity(${software.slug}, ${trimmedQ.toLowerCase()}) >= 0.3`,
+        sql`word_similarity(${trimmedQ}, ${software.summary}) >= 0.38`,
+      );
+    }
+    conditions.push(or(...ilikeClauses)!);
   }
   if (category) conditions.push(eq(software.category, category));
   if (tag) conditions.push(sql`${software.tags} @> ARRAY[${tag}]::text[]`);
@@ -220,22 +264,53 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters) {
   return conditions;
 }
 
-function buildCatalogOrder(sort: PublishedSoftwareFilters["sort"] = "default") {
-  return sort === "stars"
-    ? [desc(software.stars), desc(software.clickCount), asc(software.id)]
-    : sort === "clicks"
-      ? [desc(software.clickCount), desc(software.stars), asc(software.id)]
-      : sort === "updated"
-        ? [desc(sql`coalesce(${software.pushedAt}, ${software.updatedAt})`), asc(software.id)]
-        : // 综合推荐默认优先展示带国内网盘镜像的高星软件，提升访客首次访问转化
-          [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)];
+function buildCatalogOrder(
+  sort: PublishedSoftwareFilters["sort"] = "default",
+  q = "",
+  useTrgm = false,
+) {
+  const trimmedQ = q.trim();
+  if (sort === "trending") {
+    return [desc(weeklyClicksExpr), desc(software.clickCount), desc(software.stars), asc(software.id)];
+  }
+  if (sort === "stars") {
+    return [desc(software.stars), desc(software.clickCount), asc(software.id)];
+  }
+  if (sort === "clicks") {
+    return [desc(software.clickCount), desc(software.stars), asc(software.id)];
+  }
+  if (sort === "updated") {
+    return [desc(sql`coalesce(${software.pushedAt}, ${software.updatedAt})`), asc(software.id)];
+  }
+
+  if (trimmedQ) {
+    const exactLower = trimmedQ.toLowerCase();
+    const prefixPattern = `${escapeLike(trimmedQ)}%`;
+    const containsPattern = `%${escapeLike(trimmedQ)}%`;
+    const matchTier = sql<number>`CASE
+      WHEN lower(${software.name}) = ${exactLower} OR lower(${software.slug}) = ${exactLower} THEN 4
+      WHEN ${software.name} ILIKE ${prefixPattern} OR ${software.slug} ILIKE ${prefixPattern} THEN 3
+      WHEN ${software.name} ILIKE ${containsPattern} OR ${software.slug} ILIKE ${containsPattern} OR ${software.repositoryUrl} ILIKE ${containsPattern} THEN 2
+      WHEN ${software.summary} ILIKE ${containsPattern} OR array_to_string(${software.tags}, ' ') ILIKE ${containsPattern} THEN 1
+      ELSE 0
+    END`;
+    if (useTrgm && trimmedQ.length >= 2) {
+      const trgmScore = sql<number>`greatest(word_similarity(${trimmedQ}, ${software.name}), similarity(${software.slug}, ${exactLower}), word_similarity(${trimmedQ}, ${software.summary}))`;
+      return [desc(matchTier), desc(trgmScore), desc(hasMirror), desc(software.stars), asc(software.id)];
+    }
+    return [desc(matchTier), desc(hasMirror), desc(software.stars), asc(software.id)];
+  }
+
+  // 综合推荐默认优先展示带国内网盘镜像的高星软件，提升访客首次访问转化
+  return [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)];
 }
 
 export async function queryPublishedSoftwarePage(
   filters: PublishedSoftwareFilters = {},
 ): Promise<PublishedSoftwarePage> {
-  const conditions = buildCatalogConditions(filters);
-  const orderBy = buildCatalogOrder(filters.sort);
+  const useTrgm = filters.q?.trim() ? await hasPgTrgmExtension() : false;
+  const conditions = buildCatalogConditions(filters, useTrgm);
+  const orderBy = buildCatalogOrder(filters.sort, filters.q, useTrgm);
   const pageSize = Math.min(500, Math.max(1, filters.limit ?? CATALOG_PAGE_SIZE));
   const requestedPage = Math.max(1, filters.page ?? 1);
 
@@ -273,6 +348,8 @@ export async function querySoftwareDetail(slug: string): Promise<{
   packages: SoftwarePackage[];
   aiSummaryHtml: string;
   readmeHtml: string;
+  releaseNotesSummaryHtml: string;
+  releaseNotesHtml: string;
 } | null> {
   const [item] = await db()
     .select()
@@ -290,6 +367,10 @@ export async function querySoftwareDetail(slug: string): Promise<{
     packages: selectPreferredPackages(packages),
     aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
     readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),
+    releaseNotesSummaryHtml: item.releaseNotesSummary
+      ? renderSafeMarkdownHtml(item.releaseNotesSummary, item.repositoryUrl)
+      : "",
+    releaseNotesHtml: item.releaseNotes ? renderSafeMarkdownHtml(item.releaseNotes, item.repositoryUrl) : "",
   };
 }
 
@@ -315,4 +396,197 @@ export async function queryRelatedSoftware(item: Software, limit = 6): Promise<S
     .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
     .slice(0, limit)
     .map((r) => attachImageProxyUrls(r.entry));
+}
+
+export async function queryCompareSoftware(slugs: readonly string[]): Promise<CompareSoftwareEntry[]> {
+  const uniqueSlugs = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))).slice(0, 4);
+  if (!uniqueSlugs.length) return [];
+
+  const rows = await db()
+    .select({
+      row: software,
+      weeklyClicks: weeklyClicksExpr,
+    })
+    .from(software)
+    .where(and(eq(software.published, true), inArray(software.slug, uniqueSlugs)));
+
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.row.id);
+  const allPackages = await db()
+    .select()
+    .from(softwarePackages)
+    .where(inArray(softwarePackages.softwareId, ids))
+    .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
+
+  const pkgMap = new Map<number, SoftwarePackage[]>();
+  for (const pkg of allPackages) {
+    const list = pkgMap.get(pkg.softwareId) ?? [];
+    list.push(pkg);
+    pkgMap.set(pkg.softwareId, list);
+  }
+
+  const bySlug = new Map<string, CompareSoftwareEntry>();
+  for (const { row, weeklyClicks } of rows) {
+    const {
+      mirrorFolders: _mf,
+      baiduRejectedVersion: _brv,
+      readme: _readme,
+      releaseNotes: _rn,
+      ...publicItem
+    } = row;
+    bySlug.set(row.slug, {
+      item: attachImageProxyUrls({ ...publicItem, readme: "", releaseNotes: "" }),
+      packages: selectPreferredPackages(pkgMap.get(row.id) ?? []),
+      weeklyClicks,
+    });
+  }
+
+  return uniqueSlugs.map((slug) => bySlug.get(slug)).filter((entry): entry is CompareSoftwareEntry => Boolean(entry));
+}
+
+function matchCollectionItems(
+  col: typeof collections.$inferSelect,
+  allPublished: SoftwareListItem[],
+): SoftwareListItem[] {
+  const bySlug = new Map(allPublished.map((item) => [item.slug, item]));
+  const picked: SoftwareListItem[] = [];
+  const seen = new Set<string>();
+
+  for (const slug of col.featuredSlugs ?? []) {
+    const found = bySlug.get(slug);
+    if (found && !seen.has(found.slug)) {
+      picked.push(found);
+      seen.add(found.slug);
+    }
+  }
+
+  const filterCat = (col.filterCategory ?? "").trim();
+  const filterTags = (col.filterTags ?? []).map((t) => t.trim()).filter(Boolean);
+  if (filterCat || filterTags.length > 0) {
+    const tagSet = new Set(filterTags);
+    for (const item of allPublished) {
+      if (seen.has(item.slug)) continue;
+      const catMatch = filterCat ? item.category === filterCat : false;
+      const tagMatch = filterTags.length > 0 ? (item.tags ?? []).some((t) => tagSet.has(t)) : false;
+      if (catMatch || tagMatch) {
+        picked.push(item);
+        seen.add(item.slug);
+      }
+      if (picked.length >= 48) break;
+    }
+  }
+
+  return picked;
+}
+
+export async function queryCollections(options: { includeEmpty?: boolean } = {}): Promise<CollectionSummary[]> {
+  const [colRows, allPublishedRows] = await Promise.all([
+    db()
+      .select()
+      .from(collections)
+      .where(eq(collections.published, true))
+      .orderBy(asc(collections.sortOrder), asc(collections.id)),
+    db()
+      .select(softwareListFields)
+      .from(software)
+      .where(eq(software.published, true))
+      .orderBy(desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)),
+  ]);
+  const allPublished = allPublishedRows.map(attachImageProxyUrls);
+
+  const summaries: CollectionSummary[] = [];
+  for (const col of colRows) {
+    const matched = matchCollectionItems(col, allPublished);
+    if (!options.includeEmpty && matched.length === 0) continue;
+    summaries.push({
+      slug: col.slug,
+      title: col.title,
+      subtitle: col.subtitle,
+      description: col.description,
+      kind: (col.kind === "alternative" ? "alternative" : "collection") as CollectionKind,
+      replacesName: col.replacesName,
+      filterCategory: col.filterCategory,
+      filterTags: col.filterTags ?? [],
+      featuredSlugs: col.featuredSlugs ?? [],
+      itemCount: matched.length,
+      previewItems: matched.slice(0, 4).map((item) => ({
+        slug: item.slug,
+        name: item.name,
+        repositoryUrl: item.repositoryUrl,
+        avatarUrl: item.avatarUrl,
+        avatarProxyUrl: item.avatarProxyUrl,
+      })),
+      updatedAt: col.updatedAt,
+    });
+  }
+  return summaries;
+}
+
+export async function queryCollectionDetail(slug: string): Promise<CollectionDetail | null> {
+  const [col] = await db()
+    .select()
+    .from(collections)
+    .where(and(eq(collections.slug, slug), eq(collections.published, true)))
+    .limit(1);
+  if (!col) return null;
+
+  const memberConditions = [];
+  if (col.featuredSlugs?.length) {
+    memberConditions.push(inArray(software.slug, col.featuredSlugs));
+  }
+  if (col.filterCategory?.trim()) {
+    memberConditions.push(eq(software.category, col.filterCategory.trim()));
+  }
+  const cleanTags = (col.filterTags ?? []).map((t) => t.trim()).filter(Boolean);
+  if (cleanTags.length > 0) {
+    memberConditions.push(
+      sql`${software.tags} && ARRAY[${sql.join(cleanTags.map((t) => sql`${t}`), sql`, `)}]::text[]`,
+    );
+  }
+
+  const candidateRows = memberConditions.length
+    ? await db()
+        .select(softwareListFields)
+        .from(software)
+        .where(and(eq(software.published, true), or(...memberConditions)!))
+        .orderBy(desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id))
+    : [];
+  const matched = matchCollectionItems(col, candidateRows.map(attachImageProxyUrls));
+  return {
+    slug: col.slug,
+    title: col.title,
+    subtitle: col.subtitle,
+    description: col.description,
+    kind: (col.kind === "alternative" ? "alternative" : "collection") as CollectionKind,
+    replacesName: col.replacesName,
+    filterCategory: col.filterCategory,
+    filterTags: col.filterTags ?? [],
+    featuredSlugs: col.featuredSlugs ?? [],
+    itemCount: matched.length,
+    previewItems: matched.slice(0, 4).map((item) => ({
+      slug: item.slug,
+      name: item.name,
+      repositoryUrl: item.repositoryUrl,
+      avatarUrl: item.avatarUrl,
+      avatarProxyUrl: item.avatarProxyUrl,
+    })),
+    updatedAt: col.updatedAt,
+    items: matched,
+  };
+}
+
+export async function recordDailySoftwareClick(softwareId: number): Promise<void> {
+  await db()
+    .insert(softwareDailyClicks)
+    .values({
+      softwareId,
+      clickDate: sql`CURRENT_DATE`,
+      clicks: 1,
+    })
+    .onConflictDoUpdate({
+      target: [softwareDailyClicks.softwareId, softwareDailyClicks.clickDate],
+      set: {
+        clicks: sql`${softwareDailyClicks.clicks} + 1`,
+      },
+    });
 }

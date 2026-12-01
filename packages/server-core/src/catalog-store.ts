@@ -138,7 +138,12 @@ export async function storeReleasePackages(
   item: Pick<typeof software.$inferSelect, "id" | "version">,
   version: string,
   packages: CatalogPackage[],
-  update: Partial<Pick<typeof software.$inferInsert, "officialUrl" | "sha256" | "readme" | "previewImageUrl">>,
+  update: Partial<
+    Pick<
+      typeof software.$inferInsert,
+      "officialUrl" | "sha256" | "readme" | "previewImageUrl" | "releaseNotes" | "releaseNotesSummary" | "releaseNotesVersion"
+    >
+  >,
   options?: { releaseChanged?: boolean; replaceAll?: boolean },
 ): Promise<boolean> {
   if (!packages.length) return false;
@@ -156,6 +161,9 @@ export async function storeReleasePackages(
         version,
         mirrorVersions,
         ...(update.readme !== undefined ? { readmeUpdatedAt: sql`now()` } : {}),
+        ...(update.releaseNotes !== undefined || update.releaseNotesSummary !== undefined
+          ? { releaseNotesVersion: version, releaseNotesUpdatedAt: sql`now()` }
+          : {}),
         updatedAt: sql`now()`,
       }).where(eq(software.id, item.id));
     } else if (!current.sha256 && update.sha256) {

@@ -397,3 +397,132 @@ test("local and remote workers check releases beyond the first 50 records", asyn
   await runWorkerSweep({ ...config, siteUrl: "http://worker-test.local" }, () => false);
   assert.deepEqual(records.map(({ slug }) => slug).filter((slug) => !checked.has(slug)), []);
 });
+
+test("PostgreSQL enhancements: daily clicks trending, fuzzy/repo search, collections, compare and release notes", async (t) => {
+  const previousToken = process.env.WORKER_TOKEN;
+  process.env.WORKER_TOKEN = "test-worker-token";
+  const suffix = Date.now();
+  const slugA = `cmp-alpha-${suffix}`;
+  const slugB = `cmp-beta-${suffix}`;
+  const colSlug = `col-test-${suffix}`;
+  const { collections } = await import("@openpick/server-core/db");
+
+  t.after(async () => {
+    if (previousToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = previousToken;
+    await db().delete(software).where(eq(software.slug, slugA));
+    await db().delete(software).where(eq(software.slug, slugB));
+    await db().delete(collections).where(eq(collections.slug, colSlug));
+    await closeDb();
+  });
+
+  await db().insert(software).values([
+    {
+      slug: slugA,
+      name: "AlphaSync Tool",
+      summary: "跨端加密文件同步工具",
+      description: "AlphaSync",
+      category: "文件传输",
+      tags: ["文件传输"],
+      repositoryUrl: "https://github.com/alphacorp/alphasync",
+      license: "MIT",
+      platform: "Windows / macOS",
+      version: "v2.0.0",
+      officialUrl: "https://github.com/alphacorp/alphasync/releases",
+      stars: 1200,
+      published: true,
+    },
+    {
+      slug: slugB,
+      name: "BetaShare",
+      summary: "轻量级局域网传输软件",
+      description: "BetaShare",
+      category: "文件传输",
+      tags: ["文件传输"],
+      repositoryUrl: "https://github.com/betacorp/betashare",
+      license: "Apache-2.0",
+      platform: "Windows / Linux",
+      version: "v1.5.0",
+      officialUrl: "https://github.com/betacorp/betashare/releases",
+      stars: 800,
+      published: true,
+    },
+  ]);
+
+  // 1. Download click increments daily clicks & reflects in sort=trending
+  assert.equal((await app.request(`/api/software/${slugA}/download/official`)).status, 302);
+  assert.equal((await app.request(`/api/software/${slugA}/download/official`)).status, 302);
+  const trendingRes = await client.api.software.$get({ query: { sort: "trending", q: "alphacorp" } });
+  assert.equal(trendingRes.status, 200);
+  if (trendingRes.status !== 200) throw new Error("trending failed");
+  const trendingData = await trendingRes.json();
+  assert.equal(trendingData.items[0]?.slug, slugA);
+  assert.ok((trendingData.items[0]?.weeklyClicks ?? 0) >= 2);
+
+  // 2. Compare endpoint returns both apps with packages & weeklyClicks
+  const compareRes = await client.api.compare.$get({ query: { slugs: `${slugA},${slugB}` } });
+  assert.equal(compareRes.status, 200);
+  if (compareRes.status !== 200) throw new Error("compare failed");
+  const compareData = await compareRes.json();
+  assert.deepEqual(compareData.items.map((e) => e.item.slug), [slugA, slugB]);
+  assert.ok(compareData.items[0]!.weeklyClicks >= 2);
+
+  // 3. Worker release-notes ingest updates versioned release notes & renders HTML in detail endpoint
+  const notesRes = await app.request("/api/worker/ingest", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-worker-token", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "release-notes",
+      slug: slugA,
+      version: "v2.0.0",
+      releaseNotes: "## What's New\n- Faster LAN transfer",
+      releaseNotesSummary: "- 局域网传输速度提升",
+    }),
+  });
+  assert.equal(notesRes.status, 200);
+  const detailRes = await client.api.software[":slug"].$get({ param: { slug: slugA } });
+  assert.equal(detailRes.status, 200);
+  if (detailRes.status !== 200) throw new Error("detail failed");
+  const detailJson = await detailRes.json();
+  assert.match(detailJson.releaseNotesSummaryHtml, /局域网传输速度提升/);
+  assert.match(detailJson.releaseNotesHtml, /Faster LAN transfer/);
+
+  // 4. Collections API & MCP upsert_collection
+  const token = process.env.ADMIN_TOKEN;
+  assert.ok(token);
+  const mcpRes = await app.request("/api/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: {
+        name: "upsert_collection",
+        arguments: {
+          slug: colSlug,
+          title: "测试传输合集",
+          subtitle: "测试副标题",
+          description: "测试专题说明",
+          kind: "alternative",
+          replacesName: "AirDrop",
+          filterCategory: "",
+          filterTags: [],
+          featuredSlugs: [slugA, slugB],
+          sortOrder: 5,
+          published: true,
+        },
+      },
+    }),
+  });
+  assert.equal(mcpRes.status, 200);
+  const colDetailRes = await client.api.collections[":slug"].$get({ param: { slug: colSlug } });
+  assert.equal(colDetailRes.status, 200);
+  if (colDetailRes.status !== 200) throw new Error("collection detail failed");
+  const colDetail = (await colDetailRes.json()).collection;
+  assert.deepEqual(colDetail.items.map((i) => i.slug), [slugA, slugB]);
+});

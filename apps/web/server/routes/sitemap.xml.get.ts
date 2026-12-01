@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { defineHandler } from "nitro";
 import { db, software } from "@openpick/server-core/db";
+import { queryCollections } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
 
 const SITEMAP_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
@@ -21,17 +22,23 @@ function urlNode(loc: string, lastmod: string, changefreq: string, priority: str
 export default defineHandler(async (event) => {
   const origin = resolvePublicOrigin(event.req, event.url);
   let rows: Array<{ slug: string; category: string; platform: string; updatedAt: string }> = [];
+  let collectionRows: Array<{ slug: string; updatedAt: string }> = [];
   try {
-    rows = await db()
-      .select({
-        slug: software.slug,
-        category: software.category,
-        platform: software.platform,
-        updatedAt: software.updatedAt,
-      })
-      .from(software)
-      .where(eq(software.published, true))
-      .orderBy(asc(software.id));
+    const [softwareRows, cols] = await Promise.all([
+      db()
+        .select({
+          slug: software.slug,
+          category: software.category,
+          platform: software.platform,
+          updatedAt: software.updatedAt,
+        })
+        .from(software)
+        .where(eq(software.published, true))
+        .orderBy(asc(software.id)),
+      queryCollections(),
+    ]);
+    rows = softwareRows;
+    collectionRows = cols.map((col) => ({ slug: col.slug, updatedAt: col.updatedAt }));
   } catch {
     // Fallback to homepage-only sitemap if DB is temporarily unavailable.
   }
@@ -63,6 +70,12 @@ export default defineHandler(async (event) => {
   const urls = [
     urlNode(`${origin}/`, latestMod, "daily", "1.0"),
     urlNode(`${origin}/catalog`, latestMod, "daily", "0.9"),
+    urlNode(`${origin}/collections`, latestMod, "weekly", "0.85"),
+    urlNode(`${origin}/compare`, latestMod, "weekly", "0.6"),
+    ...collectionRows.map((col) => {
+      const mod = col.updatedAt ? new Date(col.updatedAt).toISOString() : latestMod;
+      return urlNode(`${origin}/collections/${encodeURIComponent(col.slug)}`, mod, "weekly", "0.8");
+    }),
     ...Array.from(categoryLatest.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([cat, mod]) => urlNode(`${origin}/catalog?category=${encodeURIComponent(cat)}`, mod, "weekly", "0.7")),

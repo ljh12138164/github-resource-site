@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --env-file-if-exists=../../.env ../../node_modules/vite/bin/vite.js",
     "typecheck": "tsc --noEmit",
-    "build": "pnpm typecheck && vite build",
+    "build": "pnpm typecheck && vite build && node -e \"const fs=require('node:fs');fs.copyFileSync(require.resolve('@resvg/resvg-wasm/index_bg.wasm'),'.output/server/resvg.wasm')\"",
     "preview": "vite preview",
     "start": "bun run .output/server/index.mjs"
   },
@@ -22,6 +22,7 @@
     "@radix-ui/react-separator": "^1.2.0",
     "@radix-ui/react-slot": "^1.5.0",
     "@radix-ui/react-tabs": "^1.2.1",
+    "@resvg/resvg-wasm": "^2.6.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",

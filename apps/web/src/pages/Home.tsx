@@ -3,7 +3,7 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { ArrowRight, ArrowUpRight, Cpu, FileCheck2, Search, Sparkles, Star } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type { CatalogStats, SoftwareListItem } from "@openpick/shared/software";
+import type { CatalogStats, CollectionSummary, SoftwareListItem } from "@openpick/shared/software";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -51,6 +51,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   const [categories, setCategories] = useState<Array<{ name: string; count: number }>>(
     () => matchedHome?.categories ?? [],
   );
+  const [collections, setCollections] = useState<CollectionSummary[]>(() => matchedHome?.collections ?? []);
   const [stats, setStats] = useState<CatalogStats | null>(() => matchedHome?.stats ?? null);
   const [showcaseIndex, setShowcaseIndex] = useState(0);
   const [showcasePaused, setShowcasePaused] = useState(false);
@@ -96,6 +97,14 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.items)) setCategories(data.items);
+      })
+      .catch(() => {});
+
+    api.api.collections
+      .$get({}, { init: { signal: controller.signal } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.items)) setCollections(data.items);
       })
       .catch(() => {});
 
@@ -523,6 +532,74 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                 ))}
               </div>
             )}
+          </div>
+        </section>
+      )}
+
+      {/* Band 4: Curated Alternatives & Collections */}
+      {collections.length > 0 && (
+        <section className="home-scroll-section border-t border-ink-faint bg-paper-dim/30" aria-label="开源平替与装机合集">
+          <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">开源平替与装机合集</h2>
+                <p className="mt-1.5 mb-0 text-sm text-ink-muted">
+                  按商业软件平替与高频装机场景整理的主题清单，支持一键横向对比
+                </p>
+              </div>
+              <Link
+                to="/collections"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-signal hover:underline underline-offset-4"
+              >
+                <span>查看全部专题</span>
+                <ArrowRight size={15} />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {collections.slice(0, 3).map((col) => (
+                <Link
+                  key={col.slug}
+                  to={`/collections/${encodeURIComponent(col.slug)}`}
+                  className="surface-card group rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-border-hover transition-colors"
+                >
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono text-signal-hover font-semibold">
+                        {col.kind === "alternative"
+                          ? col.replacesName
+                            ? `替代 ${col.replacesName}`
+                            : "开源平替"
+                          : "场景合集"}
+                      </span>
+                      <span className="font-mono text-ink-muted">{col.itemCount} 款</span>
+                    </div>
+                    <h3 className="m-0 text-base font-bold text-ink group-hover:text-signal-hover transition-colors">
+                      {col.title}
+                    </h3>
+                    <p className="m-0 text-xs leading-relaxed text-ink-muted line-clamp-2">{col.subtitle}</p>
+                  </div>
+                  <div className="pt-3 border-t border-ink-faint flex items-center justify-between">
+                    <div className="flex items-center -space-x-2">
+                      {col.previewItems.slice(0, 3).map((entry) => (
+                        <ProjectAvatar
+                          key={entry.slug}
+                          repositoryUrl={entry.repositoryUrl}
+                          avatarUrl={entry.avatarUrl}
+                          avatarProxyUrl={entry.avatarProxyUrl}
+                          name={entry.name}
+                          className="w-7 h-7 p-0.5 rounded-md ring-2 ring-paper-dim"
+                        />
+                      ))}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted group-hover:text-signal-hover">
+                      <span>进入专题</span>
+                      <ArrowRight size={13} />
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
           </div>
         </section>
       )}

@@ -232,6 +232,72 @@ export async function fetchGithubReleasePackages(
 }
 
 /**
+ * 获取指定 Release tag 的官方更新日志（Markdown 原文）。
+ * 返回 `""` 表示该 Release 确实无更新说明；返回 `null` 表示网络/限流临时失败，应留待下轮重试。
+ */
+export async function fetchGithubReleaseNotes(repositoryUrl: string, tag: string): Promise<string | null> {
+  const parsed = parseGithubRepo(repositoryUrl);
+  const cleanTag = tag.trim();
+  if (!parsed || !cleanTag) return "";
+  const { owner, repo } = parsed;
+  const token = process.env.GITHUB_TOKEN?.trim();
+
+  try {
+    const apiRes = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tags/${encodeURIComponent(cleanTag)}`,
+      {
+        headers: {
+          "User-Agent": "oss-index",
+          Accept: "application/vnd.github+json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (apiRes.ok) {
+      const json = (await apiRes.json()) as { body?: unknown };
+      if (typeof json.body === "string" && json.body.trim()) {
+        return json.body.trim().slice(0, 20_000);
+      }
+      return "";
+    }
+    if (apiRes.status === 404) return "";
+  } catch {
+    // Fall back to HTML release page below.
+  }
+
+  try {
+    const pageRes = await fetch(
+      `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tag/${encodeURIComponent(cleanTag)}`,
+      {
+        headers: { "User-Agent": "oss-index" },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (pageRes.status === 404) return "";
+    if (!pageRes.ok) return null;
+    const html = await pageRes.text();
+    const match = html.match(/<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    if (!match?.[1]) return "";
+    const text = match[1]
+      .replace(/<li[^>]*>/gi, "\n- ")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|h[1-6]|div|ul|ol)>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    return text.slice(0, 20_000);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * OpenAlternative-inspired candidate filter for automated GitHub software ingestion:
  * ensures high-star repos are real, active, licensed end-user software with downloadable release packages.
  */

@@ -88,6 +88,8 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     pushedAt: z.string().trim().max(64).nullable().optional(),
     previewImageUrl: z.string().trim().max(2000).optional(),
     avatarUrl: z.string().trim().max(2000).optional(),
+    releaseNotes: z.string().max(40_000).optional(),
+    releaseNotesSummary: z.string().max(8_000).optional(),
     packages: z.array(workerPackageInput).max(200),
   }),
   z.object({
@@ -107,9 +109,18 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     officialUrl: z.string().trim().url().max(500),
     sha256: z.string().trim().max(128).default(""),
     readme: z.string().max(MAX_README_LENGTH).optional(),
+    releaseNotes: z.string().max(40_000).optional(),
+    releaseNotesSummary: z.string().max(8_000).optional(),
     isNewLatestRelease: z.boolean(),
     previousVersion: z.string().trim().min(1).max(80).optional(),
     packages: z.array(workerPackageInput).max(200),
+  }),
+  z.object({
+    action: z.literal("release-notes"),
+    slug: slugSchema,
+    version: z.string().trim().min(1).max(80),
+    releaseNotes: z.string().max(40_000),
+    releaseNotesSummary: z.string().max(8_000).default(""),
   }),
   z.object({
     action: z.literal("readme"),

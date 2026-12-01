@@ -49,6 +49,41 @@ export default defineConfig({
         "cache-control": "public, max-age=0, s-maxage=1800, stale-while-revalidate=86400",
       },
     },
+    "/collections": {
+      cache: false,
+      headers: {
+        ...SECURITY_HEADERS,
+        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
+      },
+    },
+    "/collections/**": {
+      cache: false,
+      headers: {
+        ...SECURITY_HEADERS,
+        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
+      },
+    },
+    "/compare": {
+      cache: false,
+      headers: {
+        ...SECURITY_HEADERS,
+        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
+      },
+    },
+    "/compare/**": {
+      cache: false,
+      headers: {
+        ...SECURITY_HEADERS,
+        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
+      },
+    },
+    "/og/**": {
+      cache: false,
+      headers: {
+        ...SECURITY_HEADERS,
+        "cache-control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
+      },
+    },
     "/api/**": {
       cache: false,
       headers: SECURITY_HEADERS,

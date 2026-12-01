@@ -1,7 +1,7 @@
 import { asc, desc, eq } from "drizzle-orm";
 import { defineHandler } from "nitro";
 import { db, software } from "@openpick/server-core/db";
-import { queryCatalogStats, queryCategoryCounts } from "../catalog-queries.ts";
+import { queryCatalogStats, queryCategoryCounts, queryCollections } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
 
 export default defineHandler(async (event) => {
@@ -16,11 +16,12 @@ export default defineHandler(async (event) => {
     stars: number;
   }> = [];
   let categories: Array<{ name: string; count: number }> = [];
+  let collectionItems: Array<{ slug: string; title: string; subtitle: string; itemCount: number }> = [];
   let totalCount = 0;
   let mirrorCount = 0;
 
   try {
-    const [topRows, catRows, stats] = await Promise.all([
+    const [topRows, catRows, stats, cols] = await Promise.all([
       db()
         .select({
           slug: software.slug,
@@ -37,11 +38,18 @@ export default defineHandler(async (event) => {
         .limit(30),
       queryCategoryCounts(),
       queryCatalogStats(),
+      queryCollections(),
     ]);
     featured = topRows;
     categories = [...catRows].sort((a, b) => b.count - a.count);
     totalCount = stats.totalCount;
     mirrorCount = stats.mirrorCount;
+    collectionItems = cols.map((c) => ({
+      slug: c.slug,
+      title: c.title,
+      subtitle: c.subtitle,
+      itemCount: c.itemCount,
+    }));
   } catch {
     // Fallback to static overview if DB is temporarily unavailable.
   }
@@ -61,10 +69,24 @@ export default defineHandler(async (event) => {
     "",
     `- [首页精选](${origin}/): 热门高星开源软件推荐与系统平台导航`,
     `- [全部开源软件目录](${origin}/catalog): 支持按分类、平台、标签筛选的完整软件库`,
+    `- [开源平替与装机合集](${origin}/collections): 按商业软件平替与装机场景整理的精选专题`,
+    `- [软件横向对比工具](${origin}/compare): 任选 2–3 款开源软件并排对比核心指标`,
     `- [完整目录纯文本（LLMs Full）](${origin}/llms-full.txt): 包含全部已收录开源软件名称、版本、平台、协议与仓库链接的完整清单`,
-    `- [RSS 更新订阅](${origin}/rss.xml): 最新收录与版本更新的 30 款开源软件 RSS 2.0 订阅源`,
+    `- [RSS 更新订阅](${origin}/rss.xml): 最新收录与版本更新的开源软件 RSS 2.0 订阅源`,
+    `- [Atom 更新订阅](${origin}/atom.xml): 最新收录与版本更新的开源软件 Atom 1.0 订阅源`,
     `- [XML Sitemap](${origin}/sitemap.xml): 搜索引擎站点地图`,
     "",
+    ...(collectionItems.length > 0
+      ? [
+          "## 开源平替与装机合集",
+          "",
+          ...collectionItems.map(
+            (col) =>
+              `- [${col.title}（${col.itemCount} 款）](${origin}/collections/${encodeURIComponent(col.slug)}): ${col.subtitle}`,
+          ),
+          "",
+        ]
+      : []),
     ...(categories.length > 0
       ? [
           "## 主要分类",

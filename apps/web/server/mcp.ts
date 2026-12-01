@@ -3,9 +3,9 @@ import { StreamableHTTPTransport } from "@hono/mcp";
 import { and, asc, desc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { z } from "zod";
-import { slugSchema, softwareInput, type MirrorProvider } from "@openpick/shared/software";
+import { collectionInput, slugSchema, softwareInput, type MirrorProvider } from "@openpick/shared/software";
 import { mirrorUrlColumns } from "@openpick/server-core/catalog-store";
-import { db, software } from "@openpick/server-core/db";
+import { collections, db, software } from "@openpick/server-core/db";
 
 const bindBaiduInput = z.strictObject({
   slug: slugSchema,
@@ -151,6 +151,49 @@ export function createCatalogMcpServer() {
         .returning();
       if (!item) return toolError(`未找到 slug 为 "${slug}" 的软件记录，请先使用 upsert_software 创建。`);
       return jsonResult({ item });
+    },
+  );
+
+  server.registerTool(
+    "list_collections",
+    {
+      title: "列出专题合集与开源平替",
+      description: "列出所有专题合集与商业软件开源平替配置（含未发布条目）。",
+      inputSchema: z.strictObject({}),
+    },
+    async () => {
+      const items = await db()
+        .select()
+        .from(collections)
+        .orderBy(asc(collections.sortOrder), asc(collections.id));
+      return jsonResult({ items });
+    },
+  );
+
+  server.registerTool(
+    "upsert_collection",
+    {
+      title: "新增或更新专题合集 / 开源平替",
+      description: "按 slug 新增或更新一个场景合集或商业软件开源平替专题。",
+      inputSchema: collectionInput,
+    },
+    async (args) => {
+      const [row] = await db()
+        .insert(collections)
+        .values(args)
+        .onConflictDoUpdate({
+          target: collections.slug,
+          set: {
+            ...args,
+            updatedAt: sql`now()`,
+          },
+        })
+        .returning({
+          ...getTableColumns(collections),
+          created: sql<boolean>`(xmax = 0)`,
+        });
+      const { created, ...item } = row!;
+      return jsonResult({ action: created ? "created" : "updated", item });
     },
   );
 

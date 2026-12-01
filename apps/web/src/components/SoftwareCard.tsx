@@ -1,7 +1,8 @@
 import type { MouseEvent } from "react";
-import { Star } from "lucide-react";
+import { Check, Scale, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { SoftwareListItem } from "@openpick/shared/software";
+import { useCompare } from "../lib/compare.tsx";
 import { cleanLicense, formatRelativeTime, formatStarCount, parsePlatforms } from "../lib/format.ts";
 import { ProjectAvatar } from "./ProjectAvatar.tsx";
 
@@ -15,11 +16,26 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
   const platforms = parsePlatforms(item.platform);
   const licenseLabel = cleanLicense(item.license);
   const pushedLabel = formatRelativeTime(item.pushedAt);
+  const { isSelected, toggleItem } = useCompare();
+  const inCompare = isSelected(item.slug);
 
   const handleMouseMove = (event: MouseEvent<HTMLAnchorElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     event.currentTarget.style.setProperty("--card-x", `${event.clientX - rect.left}px`);
     event.currentTarget.style.setProperty("--card-y", `${event.clientY - rect.top}px`);
+  };
+
+  const handleToggleCompare = (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleItem({
+      slug: item.slug,
+      name: item.name,
+      category: item.category,
+      repositoryUrl: item.repositoryUrl,
+      avatarUrl: item.avatarUrl,
+      avatarProxyUrl: item.avatarProxyUrl,
+    });
   };
 
   return (
@@ -44,14 +60,33 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
               <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-ink truncate group-hover:text-signal-hover transition-colors">
                 {item.name}
               </h2>
-              <span className="shrink-0 text-xs text-ink-muted">{item.category}</span>
+              <button
+                type="button"
+                onClick={handleToggleCompare}
+                aria-pressed={inCompare}
+                title={inCompare ? "从对比列表移除" : "加入横向对比"}
+                className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                  inCompare
+                    ? "border-signal/45 bg-signal-bg text-signal-hover"
+                    : "border-ink-faint bg-well text-ink-muted hover:border-border-hover hover:text-ink"
+                }`}
+              >
+                {inCompare ? <Check size={11} /> : <Scale size={11} />}
+                <span>{inCompare ? "已对比" : "对比"}</span>
+              </button>
             </div>
 
-            {platforms.length > 0 && (
-              <div className="mt-1 font-mono text-xs text-ink-muted truncate">
-                {platforms.map((p) => p.short).join(" / ")}
-              </div>
-            )}
+            <div className="mt-1 flex items-center gap-2 font-mono text-xs text-ink-muted truncate">
+              <span className="font-sans text-ink-muted shrink-0">{item.category}</span>
+              {platforms.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="opacity-40">
+                    ·
+                  </span>
+                  <span className="truncate">{platforms.map((p) => p.short).join(" / ")}</span>
+                </>
+              )}
+            </div>
           </div>
         </div>
 

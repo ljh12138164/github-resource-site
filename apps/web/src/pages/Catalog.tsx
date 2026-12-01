@@ -17,9 +17,10 @@ const CATALOG_PAGE_SIZE = 48;
 
 const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
   { value: "default", label: "综合推荐" },
+  { value: "trending", label: "本周热门" },
   { value: "stars", label: "Star 最多" },
   { value: "updated", label: "最近活跃" },
-  { value: "clicks", label: "点击最多" },
+  { value: "clicks", label: "累计点击" },
 ];
 
 const PLATFORM_OPTIONS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
@@ -58,7 +59,9 @@ export default function Catalog() {
       : "";
   const rawSort = searchParams.get("sort");
   const sort: CatalogSort =
-    rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" ? rawSort : "default";
+    rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
+      ? rawSort
+      : "default";
   const parsedPage = Number.parseInt(searchParams.get("page") ?? "1", 10);
   const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
@@ -369,7 +372,13 @@ export default function Catalog() {
     category ||
     (activeTag ? `#${activeTag}` : "") ||
     (platform ? `${platform} 开源软件` : "") ||
-    (sort === "stars" ? "高星开源排行" : sort === "updated" ? "最近活跃更新" : "全部开源软件");
+    (sort === "trending"
+      ? "本周热门开源软件"
+      : sort === "stars"
+        ? "高星开源排行"
+        : sort === "updated"
+          ? "最近活跃更新"
+          : "全部开源软件");
 
   const pageNumbers = useMemo(() => {
     if (totalPages <= 1) return [];

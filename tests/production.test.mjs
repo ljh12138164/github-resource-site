@@ -95,6 +95,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
 
   const rssRes = await fetch(`${origin}/rss.xml`);
   assert.equal(rssRes.status, 200);
+  assert.match(rssRes.headers.get("content-type") ?? "", /application\/rss\+xml/);
   const rssXml = await rssRes.text();
   assert.match(rssXml, /<rss version="2\.0"/);
   assert.match(rssXml, /LocalSend/);
@@ -102,6 +103,37 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const manifestRes = await fetch(`${origin}/manifest.webmanifest`);
   assert.equal(manifestRes.status, 200);
   assert.equal((await manifestRes.json()).short_name, "OpenPick");
+
+  const atomRes = await fetch(`${origin}/atom.xml`);
+  assert.equal(atomRes.status, 200);
+  assert.match(atomRes.headers.get("content-type") ?? "", /application\/atom\+xml/);
+  assert.match(await atomRes.text(), /<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/);
+
+  const ogSiteRes = await fetch(`${origin}/og/site.png`);
+  assert.equal(ogSiteRes.status, 200);
+  assert.equal(ogSiteRes.headers.get("content-type"), "image/png");
+  const ogBytes = new Uint8Array(await ogSiteRes.arrayBuffer());
+  assert.deepEqual(Array.from(ogBytes.slice(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
+
+  const ogSoftwareRes = await fetch(`${origin}/og/localsend.png`);
+  assert.equal(ogSoftwareRes.status, 200);
+  assert.equal(ogSoftwareRes.headers.get("content-type"), "image/png");
+
+  const collectionsRes = await fetch(`${origin}/collections`);
+  assert.equal(collectionsRes.status, 200);
+  assert.match(await collectionsRes.text(), /开源平替与场景装机合集/);
+
+  const colDetailRes = await fetch(`${origin}/collections/airdrop-alternatives`);
+  assert.equal(colDetailRes.status, 200);
+  assert.match(await colDetailRes.text(), /AirDrop 跨平台开源平替/);
+
+  const comparePageRes = await fetch(`${origin}/compare/localsend-vs-notepad4`);
+  assert.equal(comparePageRes.status, 200);
+  const compareHtml = await comparePageRes.text();
+  assert.match(compareHtml, /LocalSend vs Notepad4/);
+
+  const trendingApiRes = await fetch(`${origin}/api/software?sort=trending`);
+  assert.equal(trendingApiRes.status, 200);
 
   const favRes = await fetch(`${origin}/favicon.svg`);
   assert.equal(favRes.status, 200);

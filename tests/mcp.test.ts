@@ -46,7 +46,14 @@ test("MCP endpoint requires admin bearer token and advertises catalog tools", as
   assert.equal(listed.status, 200);
   const listedJson = await listed.json();
   const names = (listedJson.result.tools as { name: string }[]).map((tool) => tool.name);
-  assert.deepEqual(names.sort(), ["bind_baidu_link", "get_software", "list_software", "upsert_software"]);
+  assert.deepEqual(names.sort(), [
+    "bind_baidu_link",
+    "get_software",
+    "list_collections",
+    "list_software",
+    "upsert_collection",
+    "upsert_software",
+  ]);
 
   const badBaidu = await mcpRequest(
     {

@@ -308,6 +308,35 @@ export const workerApi = new Hono()
       .orderBy(asc(software.updatedAt), asc(software.id))
       .limit(20);
 
+    const needsReleaseNotesCond = and(
+      eq(software.published, true),
+      ne(software.version, ""),
+      ne(software.version, "latest"),
+      or(
+        ne(software.releaseNotesVersion, software.version),
+        and(eq(software.releaseNotesSummary, ""), ne(software.releaseNotes, "")),
+      ),
+      or(
+        isNull(software.releaseNotesUpdatedAt),
+        ne(software.releaseNotesVersion, software.version),
+        lt(software.releaseNotesUpdatedAt, sql`now() - interval '7 days'`),
+      ),
+    );
+    const releaseNotesTargets = await db()
+      .select({
+        id: software.id,
+        slug: software.slug,
+        name: software.name,
+        repositoryUrl: software.repositoryUrl,
+        version: software.version,
+        releaseNotes: software.releaseNotes,
+        releaseNotesVersion: software.releaseNotesVersion,
+      })
+      .from(software)
+      .where(slug ? and(needsReleaseNotesCond, eq(software.slug, slug)) : needsReleaseNotesCond)
+      .orderBy(desc(software.stars), asc(software.id))
+      .limit(summarizeLimit);
+
     return c.json(
       {
         r2PublicUrl,
@@ -317,6 +346,7 @@ export const workerApi = new Hono()
         syncPackageTargets,
         missingReadmeTargets,
         summarizeTargets,
+        releaseNotesTargets,
         baiduTargets,
         pan123Targets,
         metaTargets,
@@ -357,6 +387,11 @@ export const workerApi = new Hono()
             aiSummary: payload.aiSummary,
             aiSummaryModel: payload.aiSummaryModel,
             aiSummaryUpdatedAt: sql`now()`,
+            ...(payload.releaseNotes ? { releaseNotes: payload.releaseNotes } : {}),
+            ...(payload.releaseNotesSummary ? { releaseNotesSummary: payload.releaseNotesSummary } : {}),
+            ...(payload.releaseNotes || payload.releaseNotesSummary
+              ? { releaseNotesVersion: payload.version, releaseNotesUpdatedAt: sql`now()` }
+              : {}),
             stars: payload.stars ?? 0,
             ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
             previewImageUrl: snapshotUrl,
@@ -417,6 +452,8 @@ export const workerApi = new Hono()
           officialUrl: payload.officialUrl,
           sha256: payload.sha256,
           ...(payload.readme !== undefined ? { readme: payload.readme } : {}),
+          ...(payload.releaseNotes !== undefined ? { releaseNotes: payload.releaseNotes } : {}),
+          ...(payload.releaseNotesSummary !== undefined ? { releaseNotesSummary: payload.releaseNotesSummary } : {}),
           ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
         }, { releaseChanged, replaceAll: true });
         if (!stored) return c.json({ error: "软件版本已变化，请重新巡检" }, 409);
@@ -472,6 +509,23 @@ export const workerApi = new Hono()
         if (existing.published) {
           notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
         }
+        return c.json({ ok: true }, 200);
+      }
+
+      if (payload.action === "release-notes") {
+        if (existing.version !== payload.version) {
+          return c.json({ error: "软件版本已变化，忽略旧版本更新日志" }, 409);
+        }
+        await db()
+          .update(software)
+          .set({
+            releaseNotes: payload.releaseNotes,
+            releaseNotesSummary: payload.releaseNotesSummary,
+            releaseNotesVersion: payload.version,
+            releaseNotesUpdatedAt: sql`now()`,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(software.id, existing.id));
         return c.json({ ok: true }, 200);
       }
 

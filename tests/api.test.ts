@@ -960,10 +960,10 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     origin,
   );
   assert.equal(detailSeo.canonicalUrl, `${origin}/software/localsend`);
-  assert.equal(detailSeo.image, "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png");
+  assert.equal(detailSeo.image, `${origin}/og/localsend.png`);
   const appSchema = detailSeo.jsonLd[0] as Record<string, unknown>;
   assert.equal(appSchema.url, `${origin}/software/localsend`);
-  assert.equal(appSchema.screenshot, detailSeo.image);
+  assert.equal(appSchema.screenshot, "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png");
   assert.equal(appSchema.dateModified, "2026-11-22T04:48:16.224Z");
   const breadcrumb = detailSeo.jsonLd[1] as { itemListElement: Array<{ item: string }> };
   assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`);
@@ -1023,7 +1023,8 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   );
   assert.match(mirroredDetailSeo.title, /迅雷\/百度网盘/);
   assert.match(mirroredDetailSeo.description, /迅雷网盘、百度网盘、123云盘/);
-  assert.equal(mirroredDetailSeo.image, undefined);
+  assert.equal(mirroredDetailSeo.image, `${origin}/og/localsend.png`);
+  assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).screenshot, undefined);
   assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).applicationCategory, "DeveloperApplication");
 
   const { buildSoftwarePushUrls, pushUrlsToSearchEngines } = await import("../apps/web/server/search-push.ts");
@@ -2267,4 +2268,79 @@ test("R2 storage quota guard enforces 9.5 GB hard cap with HTTP 507 and skips re
   });
   assert.equal(disabled.status, 200);
   assert.equal(r2PutCalls, 2);
+});
+
+test("RSS & Atom feed builders emit valid XML with release notes and mirrors", async () => {
+  const { buildRssXml, buildAtomXml } = await import("../apps/web/server/feeds.ts");
+  const sample = [
+    {
+      slug: "localsend",
+      name: "LocalSend",
+      summary: "跨平台局域网文件互传工具",
+      category: "文件传输",
+      tags: ["文件传输", "网络工具"],
+      platform: "Windows / macOS / Linux",
+      version: "v1.18.2",
+      license: "Apache-2.0",
+      stars: 58200,
+      repositoryUrl: "https://github.com/localsend/localsend",
+      releaseNotesSummary: "- 新增断点续传\n- 修复 macOS 发现设备偶发延迟",
+      releaseNotesVersion: "v1.18.2",
+      xunleiUrl: "https://pan.xunlei.com/s/test",
+      baiduUrl: "",
+      pan123Url: "",
+      updatedAt: "2026-12-01T08:00:00.000Z",
+    },
+  ];
+  const rss = buildRssXml("https://software.ljhboard.cn", sample);
+  assert.match(rss, /<rss version="2\.0"/);
+  assert.match(rss, /https:\/\/software\.ljhboard\.cn\/rss\.xml/);
+  assert.match(rss, /LocalSend v1\.18\.2/);
+  assert.match(rss, /迅雷网盘/);
+  assert.match(rss, /新增断点续传/);
+
+  // Stale release notes from an older version must not be emitted under the new version
+  const staleRss = buildRssXml("https://software.ljhboard.cn", [{ ...sample[0]!, version: "v1.19.0" }]);
+  assert.doesNotMatch(staleRss, /新增断点续传/);
+
+  const atom = buildAtomXml("https://software.ljhboard.cn", sample);
+  assert.match(atom, /<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/);
+  assert.match(atom, /https:\/\/software\.ljhboard\.cn\/atom\.xml/);
+  assert.match(atom, /<entry>/);
+  assert.match(atom, /LocalSend v1\.18\.2/);
+});
+
+test("Dynamic branded OG card renders crisp 1200x630 PNG with CJK text", async () => {
+  const { renderOgCardPng, wrapTextLines } = await import("../apps/web/server/og-image.ts");
+  assert.equal(wrapTextLines("一个非常长的开源软件描述文本用来验证中文自动换行截断行为是否正常工作", 14, 2).length, 2);
+  const png = await renderOgCardPng("unit-test-og", {
+    title: "LocalSend 开源局域网传输",
+    subtitle: "跨平台局域网文件与文本互传工具，免登录不限速。",
+    badge: "开源免费",
+    version: "v1.18.2",
+    category: "文件传输",
+    statusText: "国内网盘高速下载",
+    statusVerified: true,
+    metrics: [
+      { label: "GitHub Stars", value: "★ 58.2k", accent: "star" },
+      { label: "适用平台", value: "Win / Mac / Linux" },
+      { label: "开源协议", value: "Apache-2.0" },
+      { label: "高速网盘", value: "迅雷 / 百度", accent: "verified" },
+    ],
+  });
+  assert.ok(png.byteLength > 5_000);
+  // PNG magic header: 89 50 4E 47
+  assert.deepEqual(Array.from(png.slice(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
+});
+
+test("Compare URL helpers and query schema validate slugs cleanly", async () => {
+  const { buildCompareHref, parseComparePairParam } = await import("../apps/web/src/lib/compare-url.ts");
+  assert.equal(buildCompareHref(["localsend", "notepad4"]), "/compare/localsend-vs-notepad4");
+  assert.deepEqual(parseComparePairParam("localsend-vs-notepad4-vs-flow-launcher"), [
+    "localsend",
+    "notepad4",
+    "flow-launcher",
+  ]);
+  const bad = await app.request("/api/compare?slugs=INVALID!SLUG");
+  assert.equal(bad.status, 400);
 });

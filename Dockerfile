@@ -34,7 +34,7 @@ WORKDIR /app
 COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=bun-bin /usr/local/bin/bunx /usr/local/bin/bunx
 
-RUN apk add --no-cache vips-tools && vipsthumbnail --version \
+RUN apk add --no-cache vips-tools font-wqy-zenhei && vipsthumbnail --version \
     && npm install --global pm2@latest && pm2 --version && bun --version
 
 ENV NODE_ENV=production \

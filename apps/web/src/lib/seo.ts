@@ -1,4 +1,11 @@
-import type { Software, SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
+import type {
+  CollectionDetail,
+  CollectionSummary,
+  CompareSoftwareEntry,
+  Software,
+  SoftwareListItem,
+  SoftwarePackage,
+} from "@openpick/shared/software";
 import { getAvailableMirrors, getCurrentMirrors } from "./download.ts";
 
 export const SITE_BRAND_NAME = "OpenPick";
@@ -186,6 +193,7 @@ export function buildCatalogSeo(
     canonicalUrl,
     prevUrl,
     nextUrl,
+    image: origin ? `${origin}/og/site.png` : undefined,
     robots,
     jsonLd: [
       {
@@ -280,7 +288,6 @@ export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[])
     },
   ];
 }
-
 export function buildDetailSeo(item: Software, packages: SoftwarePackage[], origin = ""): SeoMetadata {
   const canonicalUrl = `${origin}/software/${encodeURIComponent(item.slug)}`;
   const current = getCurrentMirrors(item);
@@ -307,7 +314,8 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
     0,
     160,
   );
-  const image = isRasterOgImage(item.previewImageUrl) ? item.previewImageUrl : undefined;
+  const screenshotImage = isRasterOgImage(item.previewImageUrl) ? item.previewImageUrl : undefined;
+  const ogCardImage = origin ? `${origin}/og/${encodeURIComponent(item.slug)}.png` : screenshotImage;
   const dateModified =
     item.updatedAt && !Number.isNaN(Date.parse(item.updatedAt))
       ? new Date(item.updatedAt).toISOString()
@@ -336,9 +344,11 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
       priceCurrency: "CNY",
     },
   };
-  if (image) {
-    softwareAppSchema.image = image;
-    softwareAppSchema.screenshot = image;
+  if (screenshotImage) {
+    softwareAppSchema.image = screenshotImage;
+    softwareAppSchema.screenshot = screenshotImage;
+  } else if (ogCardImage) {
+    softwareAppSchema.image = ogCardImage;
   }
   if (dateModified) {
     softwareAppSchema.dateModified = dateModified;
@@ -354,7 +364,7 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
     title,
     description,
     canonicalUrl,
-    image,
+    image: ogCardImage,
     robots: "index, follow",
     jsonLd: [
       softwareAppSchema,
@@ -393,6 +403,148 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
             text: faq.answer,
           },
         })),
+      },
+    ],
+  };
+}
+
+export function buildCollectionsIndexSeo(
+  collectionsList: CollectionSummary[],
+  origin = "",
+): SeoMetadata {
+  const canonicalUrl = `${origin}/collections`;
+  return {
+    title: `开源平替与装机合集专题 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
+    description:
+      "按场景与商业软件平替整理的 GitHub 开源软件专题：涵盖 AirDrop、Notion、Alfred、TeamViewer、1Password 等开源替代方案与新机装机必备清单。",
+    canonicalUrl,
+    image: origin ? `${origin}/og/site.png` : undefined,
+    robots: "index, follow",
+    jsonLd: [
+      {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: `${SITE_BRAND_NAME} 开源平替与装机合集`,
+        url: canonicalUrl,
+        inLanguage: "zh-CN",
+        publisher: buildPublisherSchema(origin),
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: "开源平替与场景合集",
+        numberOfItems: collectionsList.length,
+        itemListElement: collectionsList.map((col, idx) => ({
+          "@type": "ListItem",
+          position: idx + 1,
+          name: col.title,
+          url: `${origin}/collections/${encodeURIComponent(col.slug)}`,
+        })),
+      },
+    ],
+  };
+}
+
+export function buildCollectionDetailSeo(collection: CollectionDetail, origin = ""): SeoMetadata {
+  const canonicalUrl = `${origin}/collections/${encodeURIComponent(collection.slug)}`;
+  const ogImage = origin ? `${origin}/og/collection-${encodeURIComponent(collection.slug)}.png` : undefined;
+  const desc = (
+    collection.description ||
+    collection.subtitle ||
+    `${collection.title}：精选 ${collection.itemCount} 款 GitHub 开源免费软件，提供中文导读与国内网盘高速下载。`
+  ).slice(0, 160);
+  return {
+    title: `${collection.title}（${collection.itemCount} 款开源推荐） — ${SITE_BRAND_NAME}`,
+    description: desc,
+    canonicalUrl,
+    image: ogImage,
+    robots: "index, follow",
+    jsonLd: [
+      {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: collection.title,
+        description: desc,
+        url: canonicalUrl,
+        inLanguage: "zh-CN",
+        publisher: buildPublisherSchema(origin),
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: collection.title,
+        numberOfItems: collection.items.length,
+        itemListElement: collection.items.slice(0, 48).map((item, idx) => ({
+          "@type": "ListItem",
+          position: idx + 1,
+          name: item.name,
+          url: `${origin}/software/${encodeURIComponent(item.slug)}`,
+        })),
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: `${SITE_BRAND_NAME} 首页`, item: `${origin}/` },
+          { "@type": "ListItem", position: 2, name: "平替与合集", item: `${origin}/collections` },
+          { "@type": "ListItem", position: 3, name: collection.title, item: canonicalUrl },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildCompareSeo(entries: CompareSoftwareEntry[], origin = "", slugs: string[] = []): SeoMetadata {
+  const resolvedSlugs = entries.length >= 2 ? entries.map((e) => e.item.slug) : slugs;
+  if (entries.length >= 2) {
+    const names = entries.map((e) => e.item.name);
+    const pairSlug = resolvedSlugs.join("-vs-");
+    const canonicalUrl = `${origin}/compare/${encodeURIComponent(pairSlug)}`;
+    return {
+      title: `${names.join(" vs ")} 开源软件横向对比 — ${SITE_BRAND_NAME}`,
+      description: `客观对比 ${names.join("、")} 的 GitHub Star、最近活跃度、支持平台、开源协议与安装包格式。`,
+      canonicalUrl,
+      image: origin ? `${origin}/og/compare-${encodeURIComponent(pairSlug)}.png` : undefined,
+      robots: "index, follow",
+      jsonLd: [
+        {
+          "@context": "https://schema.org",
+          "@type": "WebPage",
+          name: `${names.join(" vs ")} 对比`,
+          url: canonicalUrl,
+          inLanguage: "zh-CN",
+          publisher: buildPublisherSchema(origin),
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "ItemList",
+          name: `${names.join(" vs ")} 对比列表`,
+          numberOfItems: entries.length,
+          itemListElement: entries.map((e, idx) => ({
+            "@type": "ListItem",
+            position: idx + 1,
+            name: e.item.name,
+            url: `${origin}/software/${encodeURIComponent(e.item.slug)}`,
+          })),
+        },
+      ],
+    };
+  }
+  return {
+    title: `开源软件横向对比工具 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
+    description:
+      "任选 2 至 3 款 GitHub 开源软件并排对比：Star 热度、更新频率、适用平台、开源协议与安装包格式一目了然。",
+    canonicalUrl: `${origin}/compare`,
+    image: origin ? `${origin}/og/compare.png` : undefined,
+    robots: "index, follow",
+    jsonLd: [
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        name: `${SITE_BRAND_NAME} 开源软件对比`,
+        url: `${origin}/compare`,
+        inLanguage: "zh-CN",
+        publisher: buildPublisherSchema(origin),
       },
     ],
   };
@@ -494,4 +646,19 @@ export function applyCatalogSeo(
 export function applyDetailSeo(item: Software, packages: SoftwarePackage[]) {
   if (typeof window === "undefined") return;
   applySeoMetadata(buildDetailSeo(item, packages, window.location.origin));
+}
+
+export function applyCollectionsIndexSeo(collectionsList: CollectionSummary[]) {
+  if (typeof window === "undefined") return;
+  applySeoMetadata(buildCollectionsIndexSeo(collectionsList, window.location.origin));
+}
+
+export function applyCollectionDetailSeo(collection: CollectionDetail) {
+  if (typeof window === "undefined") return;
+  applySeoMetadata(buildCollectionDetailSeo(collection, window.location.origin));
+}
+
+export function applyCompareSeo(entries: CompareSoftwareEntry[], slugs: string[] = []) {
+  if (typeof window === "undefined") return;
+  applySeoMetadata(buildCompareSeo(entries, window.location.origin, slugs));
 }
