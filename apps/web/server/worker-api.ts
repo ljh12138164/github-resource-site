@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
@@ -97,6 +100,8 @@ function queryPackageTargets(after: number, slug?: string) {
     .orderBy(asc(software.id))
     .limit(slug ? 1 : PACKAGE_SYNC_BATCH_SIZE);
 }
+
+let mediaInventoryRunning = false;
 
 export const workerApi = new Hono()
   .use("*", workerAuth)
@@ -496,7 +501,20 @@ export const workerApi = new Hono()
       WHERE bucket_id = ${config.accountId + "/" + config.bucket}` : [];
     const mirrorQueue = await client`
       SELECT provider, count(*)::int AS pending FROM retired_mirror_folders GROUP BY provider`;
-    return c.json({ r2: r2 ?? null, mirrorQueue }, 200);
+    return c.json({ r2: r2 ?? null, mirrorQueue, mediaInventoryRunning }, 200);
+  })
+  .post("/storage-cleanup/preview", (c) => {
+    if (!getR2MediaConfig()) return c.json({ error: "R2 媒体存储未配置" }, 503);
+    if (mediaInventoryRunning) return c.json({ error: "R2 盘点正在运行" }, 409);
+    const script = resolve("scripts/cleanup-r2-media.js");
+    if (!existsSync(script)) return c.json({ error: "R2 盘点脚本未打包" }, 503);
+
+    mediaInventoryRunning = true;
+    execFile(process.execPath, [script, "--summary-only"], { timeout: 180_000, maxBuffer: 64 * 1024 }, (error) => {
+      mediaInventoryRunning = false;
+      if (error) console.error("R2 inventory process exited", error.code ?? error.signal ?? error.name);
+    });
+    return c.json({ running: true }, 202);
   })
   .get(
     "/software",

@@ -31,7 +31,14 @@ let pending = 0;
 let deleted = 0;
 let candidateBytes = 0;
 
+let phase = "references";
+const saveReport = (report: Record<string, unknown>) => client`
+  INSERT INTO r2_media_cleanup_status (bucket_id, last_run_at, last_run)
+  VALUES (${bucketId}, now(), ${JSON.stringify(report)}::jsonb)
+  ON CONFLICT (bucket_id) DO UPDATE SET last_run_at = excluded.last_run_at, last_run = excluded.last_run`;
+
 try {
+  await saveReport({ status: "running" });
   const references = await client<{ content: string }[]>`SELECT ${referencesExpression} AS content FROM software`;
   if (!references.some((row) => row.content.includes(`${config.publicUrl}/openpick/`))) {
     throw new Error("目录数据库与 R2 媒体域名没有匹配的有效引用，无法核对旧图");
@@ -39,7 +46,9 @@ try {
   const liveKeys = new Set(references.flatMap((row) =>
     row.content.match(/openpick\/(?:snapshots|readme|avatars)\/[a-z0-9-]{1,48}-[a-f0-9]{16}\.(?:webp|png|jpg|gif|avif)/g) ?? []));
   do {
+    phase = "list_objects";
     const page = await s3.list({ prefix: "openpick/", continuationToken: cursor });
+    phase = "check_references";
     for (const item of page.contents ?? []) {
       if (!managedKey.test(item.key)) continue;
       const modifiedAt = new Date(item.lastModified);
@@ -98,11 +107,14 @@ try {
     if (page.isTruncated && (!next || next === cursor)) throw new Error("R2 返回了无效的分页游标");
     cursor = page.isTruncated ? next : undefined;
   } while (cursor);
-  const report = { graceDays, referencedOrRecent, pending, ready, deleted, candidateBytes };
-  await client`INSERT INTO r2_media_cleanup_status (bucket_id, last_run_at, last_run)
-    VALUES (${bucketId}, now(), ${JSON.stringify(report)}::jsonb)
-    ON CONFLICT (bucket_id) DO UPDATE SET last_run_at = excluded.last_run_at, last_run = excluded.last_run`;
+  const report = { status: "completed", graceDays, referencedOrRecent, pending, ready, deleted, candidateBytes };
+  await saveReport(report);
   console.log(JSON.stringify(report));
+} catch (error) {
+  const rawCode = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  const code = /^[a-zA-Z0-9_:-]{1,60}$/.test(rawCode) ? rawCode : undefined;
+  await saveReport({ status: "failed", phase, code, pending, ready, deleted, candidateBytes });
+  throw error;
 } finally {
   await closeDb();
 }

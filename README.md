@@ -88,7 +88,7 @@ API：
 
 GitHub 新版的安装包入库后，官网入口立即跟进。百度网盘、123 云盘、迅雷网盘分别在各自上传并创建新分享后切换。上传或分享失败时，详情页继续提供该网盘的旧版链接，并标明版本。
 
-生产 Web 容器启动后会盘点 R2 候选图片，授权 Worker 可通过 `GET /api/worker/storage-cleanup` 查看汇总。以下命令也可手动盘点，默认列出候选，不删除文件。
+授权 Worker 可通过 `POST /api/worker/storage-cleanup/preview` 盘点 R2 候选图片，通过 `GET /api/worker/storage-cleanup` 查看汇总。以下命令也可手动盘点，默认列出候选，不删除文件。
 
 ```sh
 pnpm media:cleanup
