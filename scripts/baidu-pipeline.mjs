@@ -134,13 +134,18 @@ async function runSync() {
   if (recentNum > 0) {
     const tags = await fetchRecentGithubReleaseTags(item.repositoryUrl, recentNum);
     console.log(`[baidu:sync] 探测到 ${item.slug} 最近 ${tags.length} 个正式版: ${tags.join(", ")}`);
+    let current = item;
     for (let i = 0; i < tags.length; i++) {
       const tag = tags[i];
       syncedVersionSet.add(tag);
-      packages = await syncPackagesForSoftware(item, {
+      packages = await syncPackagesForSoftware(current, {
         targetTag: i === 0 ? undefined : tag,
         checkLatest: i === 0,
       });
+      if (i === 0) {
+        const [refreshed] = await db().select().from(software).where(eq(software.id, item.id));
+        if (refreshed) current = refreshed;
+      }
     }
   } else if (tagArg) {
     syncedVersionSet.add(tagArg);
@@ -205,14 +210,20 @@ async function runSync() {
     }
 
     const [current] = uploaded.length ? await db().select().from(software).where(eq(software.id, item.id)) : [];
-    if (current && !current.baiduUrl) {
-      const autoShare = await createBaiduShareLinkDetailed(`/apps/bypy/oss-index/${item.slug}`);
+    if (current && (!current.baiduUrl || (current.mirrorVersions.baidu ?? current.version) !== current.version)) {
+      const completeCurrentVersion = uploaded.every((pkg) => pkg.version === current.version) &&
+        !osFilter && !archFilter && !fileFilter && !limitNum;
+      const root = `/apps/bypy/oss-index/${item.slug}`;
+      const managedFolder = completeCurrentVersion ? `${root}/${current.version}` : undefined;
+      const autoShare = await createBaiduShareLinkDetailed(managedFolder ?? root);
       if (autoShare.ok) {
-        await recordPackageMirror(current, { baiduUrl: autoShare.shareUrl }, uploaded);
-        console.log(`[baidu:sync] 已自动创建百度网盘分享链接并回填数据库: ${autoShare.shareUrl}`);
+        const saved = await recordPackageMirror(current, { baiduUrl: autoShare.shareUrl }, uploaded, {
+          managedFolder, allowHistorical: true,
+        });
+        if (saved) console.log(`[baidu:sync] 已自动创建百度网盘分享链接并回填数据库: ${autoShare.shareUrl}`);
       } else if (autoShare.reason === "violation") {
-        await clearBaiduMirror(current.id, { block: true });
-        console.warn(`[baidu:sync] 百度网盘判定资源违规，已标记 baiduBlocked=true: ${autoShare.message}`);
+        if (completeCurrentVersion) await clearBaiduMirror(current.id, { failedVersion: current.version });
+        console.warn(`[baidu:sync] 百度网盘判定资源违规: ${autoShare.message}`);
       } else {
         console.warn(`[baidu:sync] 自动创建分享链接失败 (${autoShare.reason}): ${autoShare.message}`);
       }
@@ -262,7 +273,13 @@ async function runBackfill() {
     if (matchedSoftware) {
       await db()
         .update(software)
-        .set({ baiduUrl: share.normalizedUrl, updatedAt: sql`now()` })
+        .set({
+          baiduUrl: share.normalizedUrl,
+          mirrorVersions: sql`${software.mirrorVersions} || jsonb_build_object('baidu', ${software.version})`,
+          mirrorFolders: sql`${software.mirrorFolders} - 'baidu'`,
+          baiduRejectedVersion: null,
+          updatedAt: sql`now()`,
+        })
         .where(eq(software.id, matchedSoftware.id));
       console.log(`[baidu:backfill] 已绑定软件 ${matchedSoftware.slug} => ${share.normalizedUrl}`);
     } else {
@@ -320,12 +337,12 @@ async function runCheck() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason }),
+            body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason, checkedUrl: item.baiduUrl }),
             signal: AbortSignal.timeout(15_000),
           });
           if (!ingestRes.ok) throw new Error(`远程清理 ${item.slug} 失败: HTTP ${ingestRes.status}`);
         } else {
-          await clearBaiduMirror(item.id, { block: true });
+          await clearBaiduMirror(item.id, { block: true, checkedUrl: item.baiduUrl });
         }
         console.log(`  -> 已清空 ${item.slug} 的百度网盘链接并标记 baiduBlocked=true`);
       }

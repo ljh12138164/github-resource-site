@@ -193,10 +193,9 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
     return data.captcha_token;
   }
 
-  async function request<T>(route: string, body?: object): Promise<T> {
+  async function request<T>(route: string, body?: object, method = body ? "POST" : "GET"): Promise<T> {
     const url = new URL(route, drive);
     if (url.origin !== new URL(drive).origin) throw new Error("迅雷 API 域名不匹配");
-    const method = body ? "POST" : "GET";
     const action = `${method}:${url.pathname}`;
 
     const run = async () => {
@@ -217,7 +216,8 @@ export async function openXunleiSession(sessionPath: string, fetchImpl: typeof f
         signal: AbortSignal.timeout(30_000),
         redirect: "error",
       });
-      const data = await response.json().catch(() => null) as (T & { error?: string; error_code?: number }) | null;
+      const data = (response.status === 204 ? {} : await response.json().catch(() => null)) as
+        (T & { error?: string; error_code?: number }) | null;
       return { response, data, authorization };
     };
     const needsAuth = (result: Awaited<ReturnType<typeof run>>) =>

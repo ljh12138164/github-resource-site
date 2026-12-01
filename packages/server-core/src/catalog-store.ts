@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, ne, notInArray, or, sql } from "drizzle-orm";
-import { PRESET_TAGS } from "@openpick/shared/software";
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { PRESET_TAGS, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
+import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
   extractReadmeSnapshotUrl,
@@ -8,6 +9,7 @@ import {
   fetchGithubReleasePackages,
   fetchLatestGithubReleaseTag,
   parseGithubRepo,
+  type ParsedReleaseAsset,
 } from "./github.ts";
 
 export function verifyBearerToken(token: string, expected: string | undefined): boolean {
@@ -38,60 +40,128 @@ export async function ensureTagsInDictionary(tagNames: string[]) {
   }
 }
 
+type CatalogTransaction = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
+type CatalogPackage = Pick<ParsedReleaseAsset, "os" | "arch" | "format" | "fileName" | "sizeLabel" | "officialUrl" | "sha256">;
+
+export const mirrorUrlColumns = {
+  baidu: software.baiduUrl,
+  pan123: software.pan123Url,
+  xunlei: software.xunleiUrl,
+};
+
+export function mirrorNeedsSync(provider: MirrorProvider) {
+  const outdated = or(
+    eq(mirrorUrlColumns[provider], ""),
+    sql`coalesce(${software.mirrorVersions}->>${provider}::text, ${software.version}) <> ${software.version}`,
+  );
+  if (provider !== "baidu") return outdated;
+  return and(
+    outdated,
+    eq(software.baiduBlocked, false),
+    or(isNull(software.baiduRejectedVersion), ne(software.baiduRejectedVersion, software.version)),
+  );
+}
+
+export function parseManagedMirrorFolder(provider: MirrorProvider, folder: string) {
+  const base = provider === "baidu" ? "/apps/bypy/" : "/";
+  if (!folder.startsWith(base)) return null;
+  const [root, slug, version, extra] = folder.slice(base.length).split("/");
+  if (extra !== undefined || !root || !slug || !version ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(root) ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(version) ||
+      (provider !== "pan123" && root !== "oss-index")) {
+    return null;
+  }
+  return { root, slug, version };
+}
+
 export async function upsertPackagesList(
   softwareId: number,
   version: string,
-  packages: Array<{
-    os: string;
-    arch: string;
-    format: string;
-    fileName: string;
-    sizeLabel: string;
-    officialUrl: string;
-    sha256: string;
-  }>,
+  packages: CatalogPackage[],
   options?: { replaceAll?: boolean },
 ) {
   if (!packages.length) return;
-  await db().transaction(async (tx) => {
-    for (const pkg of packages) {
-      await tx
-        .insert(softwarePackages)
-        .values({
-          softwareId,
-          version,
+  await db().transaction((tx) => writePackages(tx, softwareId, version, packages, options?.replaceAll));
+}
+
+async function writePackages(
+  tx: CatalogTransaction,
+  softwareId: number,
+  version: string,
+  packages: CatalogPackage[],
+  replaceAll?: boolean,
+) {
+  if (!packages.length) return;
+  for (const pkg of packages) {
+    await tx
+      .insert(softwarePackages)
+      .values({
+        softwareId,
+        version,
+        os: pkg.os,
+        arch: pkg.arch,
+        format: pkg.format,
+        fileName: pkg.fileName,
+        sizeLabel: pkg.sizeLabel,
+        officialUrl: pkg.officialUrl,
+        sha256: pkg.sha256,
+      })
+      .onConflictDoUpdate({
+        target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
+        set: {
           os: pkg.os,
           arch: pkg.arch,
           format: pkg.format,
-          fileName: pkg.fileName,
           sizeLabel: pkg.sizeLabel,
           officialUrl: pkg.officialUrl,
-          sha256: pkg.sha256,
-        })
-        .onConflictDoUpdate({
-          target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
-          set: {
-            os: pkg.os,
-            arch: pkg.arch,
-            format: pkg.format,
-            sizeLabel: pkg.sizeLabel,
-            officialUrl: pkg.officialUrl,
-            ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
-            updatedAt: sql`now()`,
-          },
-        });
+          ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
+          updatedAt: sql`now()`,
+        },
+      });
+  }
+  if (replaceAll) {
+    const keepFileNames = packages.map((pkg) => pkg.fileName);
+    await tx
+      .delete(softwarePackages)
+      .where(
+        and(
+          eq(softwarePackages.softwareId, softwareId),
+          or(ne(softwarePackages.version, version), notInArray(softwarePackages.fileName, keepFileNames)),
+        ),
+      );
+  }
+}
+
+export async function storeReleasePackages(
+  item: Pick<typeof software.$inferSelect, "id" | "version">,
+  version: string,
+  packages: CatalogPackage[],
+  update: Partial<Pick<typeof software.$inferInsert, "officialUrl" | "sha256" | "readme" | "previewImageUrl">>,
+  options?: { releaseChanged?: boolean; replaceAll?: boolean },
+): Promise<boolean> {
+  if (!packages.length) return false;
+  return db().transaction(async (tx) => {
+    const [current] = await tx.select().from(software).where(eq(software.id, item.id)).for("update");
+    if (!current || current.version !== item.version) return false;
+    await writePackages(tx, item.id, version, packages, options?.replaceAll);
+    if (options?.releaseChanged && version !== current.version) {
+      const mirrorVersions: MirrorVersions = { ...current.mirrorVersions };
+      if (current.baiduUrl) mirrorVersions.baidu ??= current.version;
+      if (current.pan123Url) mirrorVersions.pan123 ??= current.version;
+      if (current.xunleiUrl) mirrorVersions.xunlei ??= current.version;
+      await tx.update(software).set({
+        ...update,
+        version,
+        mirrorVersions,
+        ...(update.readme !== undefined ? { readmeUpdatedAt: sql`now()` } : {}),
+        updatedAt: sql`now()`,
+      }).where(eq(software.id, item.id));
+    } else if (!current.sha256 && update.sha256) {
+      await tx.update(software).set({ sha256: update.sha256, updatedAt: sql`now()` }).where(eq(software.id, item.id));
     }
-    if (options?.replaceAll) {
-      const keepFileNames = packages.map((pkg) => pkg.fileName);
-      await tx
-        .delete(softwarePackages)
-        .where(
-          and(
-            eq(softwarePackages.softwareId, softwareId),
-            or(ne(softwarePackages.version, version), notInArray(softwarePackages.fileName, keepFileNames)),
-          ),
-        );
-    }
+    return true;
   });
 }
 
@@ -99,24 +169,72 @@ export async function recordPackageMirror(
   item: Pick<typeof software.$inferSelect, "id" | "version">,
   urls: { baiduUrl?: string; pan123Url?: string; xunleiUrl?: string },
   packages: ReadonlyArray<{ version: string; fileName: string; sha256: string }>,
+  options?: { managedFolder?: string; allowHistorical?: boolean },
 ) {
+  const managedFolder = options?.managedFolder;
   const links = {
     ...(urls.baiduUrl ? { baiduUrl: urls.baiduUrl } : {}),
     ...(urls.pan123Url ? { pan123Url: urls.pan123Url } : {}),
     ...(urls.xunleiUrl ? { xunleiUrl: urls.xunleiUrl } : {}),
   };
-  const latest = packages.filter((pkg) => pkg.version === item.version);
-  const primaryHash = latest.find((pkg) => pkg.sha256)?.sha256;
-  await db().transaction(async (tx) => {
-    if (latest.length) {
-      await tx
-        .update(software)
-        .set({
-          ...links,
-          ...(primaryHash ? { sha256: sql`coalesce(nullif(${software.sha256}, ''), ${primaryHash})` } : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(and(eq(software.id, item.id), eq(software.version, item.version)));
+  if (Object.keys(links).length === 0 || packages.length === 0 ||
+      (!options?.allowHistorical && packages.some((pkg) => pkg.version !== item.version))) {
+    return false;
+  }
+  const mirrorVersions: MirrorVersions = {
+    ...(urls.baiduUrl ? { baidu: item.version } : {}),
+    ...(urls.pan123Url ? { pan123: item.version } : {}),
+    ...(urls.xunleiUrl ? { xunlei: item.version } : {}),
+  };
+  const primaryHash = packages.find((pkg) => pkg.version === item.version && pkg.sha256)?.sha256;
+  return db().transaction(async (tx) => {
+    const [current] = await tx.select().from(software)
+      .where(and(eq(software.id, item.id), eq(software.version, item.version))).for("update");
+    if (!current) return false;
+    const currentPackages = await tx.select({
+      fileName: softwarePackages.fileName, sha256: softwarePackages.sha256, os: softwarePackages.os,
+      arch: softwarePackages.arch, version: softwarePackages.version, sizeLabel: softwarePackages.sizeLabel,
+    })
+      .from(softwarePackages).where(and(eq(softwarePackages.softwareId, item.id),
+        inArray(softwarePackages.version, [...new Set(packages.map((pkg) => pkg.version))])));
+    const packageHashes = new Map(currentPackages.map((pkg) => [JSON.stringify([pkg.version, pkg.fileName]), pkg.sha256]));
+    const uploadedNames = new Set(packages.map((pkg) => pkg.fileName));
+    if (packages.some((pkg) => {
+      const expected = packageHashes.get(JSON.stringify([pkg.version, pkg.fileName]));
+      return expected === undefined || Boolean(expected && expected.toLowerCase() !== pkg.sha256.toLowerCase());
+    }) || (managedFolder && selectMirrorPackages(currentPackages).some((pkg) => !uploadedNames.has(pkg.fileName)))) {
+      return false;
+    }
+    const mirrorFolders = { ...current.mirrorFolders };
+    for (const [provider, version] of Object.entries(mirrorVersions) as [MirrorProvider, string][]) {
+      const folder = managedFolder ? parseManagedMirrorFolder(provider, managedFolder) : null;
+      const oldPath = mirrorFolders[provider];
+      const oldVersion = current.mirrorVersions[provider];
+      if (managedFolder && folder?.slug === current.slug && folder.version === version) {
+        if (oldPath && oldVersion && oldVersion !== version && oldPath !== managedFolder) {
+          await tx.execute(sql`
+            INSERT INTO retired_mirror_folders (software_id, provider, path, version)
+            VALUES (${item.id}, ${provider}, ${oldPath}, ${oldVersion})
+            ON CONFLICT (provider, path) DO UPDATE SET retired_at = now()
+            WHERE retired_mirror_folders.software_id = excluded.software_id
+          `);
+        }
+        await tx.execute(sql`DELETE FROM retired_mirror_folders WHERE software_id = ${item.id}
+          AND provider = ${provider} AND path = ${managedFolder}`);
+        mirrorFolders[provider] = managedFolder;
+      } else if (current.mirrorVersions[provider] !== version) {
+        delete mirrorFolders[provider];
+      }
+    }
+    if (packages.some((pkg) => pkg.version === item.version)) {
+      await tx.update(software).set({
+        ...links,
+        ...(links.baiduUrl ? { baiduRejectedVersion: null } : {}),
+        mirrorFolders,
+        mirrorVersions: sql`${software.mirrorVersions} || ${JSON.stringify(mirrorVersions)}::jsonb`,
+        ...(primaryHash ? { sha256: sql`coalesce(nullif(${software.sha256}, ''), ${primaryHash})` } : {}),
+        updatedAt: sql`now()`,
+      }).where(eq(software.id, item.id));
     }
     for (const pkg of packages) {
       await tx
@@ -130,16 +248,32 @@ export async function recordPackageMirror(
           ),
         );
     }
+    return true;
   });
 }
 
-export async function clearBaiduMirror(softwareId: number, options?: { block?: boolean }) {
+export async function clearBaiduMirror(
+  softwareId: number,
+  options?: { block?: boolean; failedVersion?: string; checkedUrl?: string },
+) {
   await db().transaction(async (tx) => {
+    const [current] = await tx.select().from(software).where(eq(software.id, softwareId)).for("update");
+    if (!current || (options?.checkedUrl && options.checkedUrl !== current.baiduUrl)) return;
+    if (options?.failedVersion) {
+      if (current.version !== options.failedVersion) return;
+      if (current.baiduUrl && (current.mirrorVersions.baidu ?? current.version) === current.version) return;
+      await tx.update(software).set({ baiduRejectedVersion: options.failedVersion, updatedAt: sql`now()` })
+        .where(eq(software.id, softwareId));
+      return;
+    }
     await tx
       .update(software)
       .set({
         baiduUrl: "",
-        ...(options?.block ? { baiduBlocked: true } : {}),
+        mirrorVersions: sql`${software.mirrorVersions} - 'baidu'`,
+        mirrorFolders: sql`${software.mirrorFolders} - 'baidu'`,
+        ...(options?.block && (current.mirrorVersions.baidu ?? current.version) === current.version
+          ? { baiduBlocked: true } : {}),
         updatedAt: sql`now()`,
       })
       .where(eq(software.id, softwareId));
@@ -152,7 +286,11 @@ export async function clearBaiduMirror(softwareId: number, options?: { block?: b
 
 export async function syncPackagesForSoftware(
   item: typeof software.$inferSelect,
-  options?: { targetTag?: string; checkLatest?: boolean },
+  options?: {
+    targetTag?: string;
+    checkLatest?: boolean;
+    acceptPackages?: (tag: string, packages: ParsedReleaseAsset[]) => boolean;
+  },
 ) {
   let targetVersion = options?.targetTag?.trim() || "";
   let isNewLatestRelease = false;
@@ -171,8 +309,7 @@ export async function syncPackagesForSoftware(
   if (!targetVersion) targetVersion = item.version;
 
   const { tag, packages } = await fetchGithubReleasePackages(item.repositoryUrl, targetVersion, item.platform);
-  await upsertPackagesList(item.id, tag, packages, { replaceAll: !options?.targetTag });
-
+  if (options?.acceptPackages && !options.acceptPackages(tag, packages)) return [];
   const primaryPkg =
     packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256) ??
     packages.find((p) => Boolean(p.sha256));
@@ -189,26 +326,14 @@ export async function syncPackagesForSoftware(
       // Preserve existing README if transient GitHub error occurs.
     }
     const refreshedSnapshot = extractReadmeSnapshotUrl(nextReadme, item.repositoryUrl);
-    await db()
-      .update(software)
-      .set({
-        version: tag,
-        officialUrl: nextOfficialUrl,
-        sha256: primaryPkg?.sha256 ?? "",
-        baiduUrl: "",
-        pan123Url: "",
-        xunleiUrl: "",
-        readme: nextReadme,
-        readmeUpdatedAt: sql`now()`,
-        ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
-        updatedAt: sql`now()`,
-      })
-      .where(eq(software.id, item.id));
-  } else if (!item.sha256 && primaryPkg?.sha256) {
-    await db()
-      .update(software)
-      .set({ sha256: primaryPkg.sha256, updatedAt: sql`now()` })
-      .where(eq(software.id, item.id));
+    await storeReleasePackages(item, tag, packages, {
+      officialUrl: nextOfficialUrl,
+      sha256: primaryPkg?.sha256 ?? "",
+      readme: nextReadme,
+      ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
+    }, { releaseChanged: true, replaceAll: true });
+  } else {
+    await storeReleasePackages(item, tag, packages, { sha256: primaryPkg?.sha256 }, { replaceAll: !options?.targetTag });
   }
 
   return db()

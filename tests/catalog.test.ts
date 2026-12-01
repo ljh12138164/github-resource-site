@@ -4,7 +4,7 @@ import { eq, like } from "drizzle-orm";
 import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
-import { db, software, softwarePackages, closeDb } from "@openpick/server-core/db";
+import { db, software, softwarePackages, closeDb, pgClient } from "@openpick/server-core/db";
 import { loadWorkerConfig } from "@openpick/worker-core/config";
 import { runWorkerSweep, syncPackagesStage } from "@openpick/worker-core/tasks";
 
@@ -244,6 +244,103 @@ test("remote worker accepts long READMEs, skips stale summaries and picks eligib
     afterUpgrade.packages.map((p: { version: string; fileName: string }) => `${p.version}/${p.fileName}`),
     ["v3/test-v3.exe"],
   );
+});
+
+test("a release keeps working mirrors until each provider completes its own upload", async (t) => {
+  const slug = `mirror-cutover-${Date.now()}`;
+  const key = `openpick/snapshots/${slug}-0123456789abcdef.webp`;
+  const previousToken = process.env.WORKER_TOKEN;
+  process.env.WORKER_TOKEN = "mirror-cutover-worker";
+  const headers = { Authorization: "Bearer mirror-cutover-worker", "Content-Type": "application/json" };
+  const [item] = await db().insert(software).values({
+    slug, name: "Mirror cutover", summary: "Test mirror cutover", description: "", category: "Test",
+    repositoryUrl: "https://github.com/example/tool", license: "MIT", platform: "Windows",
+    version: "v1", officialUrl: "https://github.com/example/tool/releases/tag/v1",
+  }).returning();
+  assert.ok(item);
+  t.after(async () => {
+    if (previousToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = previousToken;
+    await pgClient()`DELETE FROM r2_media_cleanup_candidates WHERE bucket_id = 'test/cutover' AND object_key = ${key}`;
+    await db().delete(software).where(eq(software.id, item.id));
+    await closeDb();
+  });
+  const post = (body: object) => app.request("/api/worker/ingest", {
+    method: "POST", headers, body: JSON.stringify({ slug, ...body }),
+  });
+  const packageInfo = (version: string) => ({
+    fileName: `tool-${version}.exe`, os: "Windows", arch: "x64", format: "EXE", sizeLabel: "10 MB",
+    officialUrl: `https://github.com/example/tool/releases/download/${version}/tool-${version}.exe`,
+    sha256: (version === "v1" ? "a" : "b").repeat(64),
+  });
+  const release = (version: string, previousVersion: string) => ({
+    action: "packages", version, previousVersion, isNewLatestRelease: version !== previousVersion,
+    officialUrl: `https://github.com/example/tool/releases/tag/${version}`, packages: [packageInfo(version)],
+  });
+  const firstLinks = {
+    baidu: "https://pan.baidu.com/s/1cutover-old",
+    pan123: "https://www.123pan.com/s/cutover-old",
+    xunlei: "https://pan.xunlei.com/s/cutover-old",
+  };
+  const folder = (kind: keyof typeof firstLinks, version: string) =>
+    `${kind === "baidu" ? "/apps/bypy" : ""}/oss-index/${slug}/${version}`;
+  const upload = (action: keyof typeof firstLinks, version: string, url = firstLinks[action]) => {
+    const { fileName, sha256 } = packageInfo(version);
+    return { action, [`${action}Url`]: url, packageHashes: [{ version, fileName, sha256 }], managedFolder: folder(action, version) };
+  };
+  const readCatalog = async () => (await db().select().from(software).where(eq(software.id, item.id)))[0]!;
+  const retired = () => pgClient()`SELECT provider, path, version FROM retired_mirror_folders WHERE software_id = ${item.id}`;
+
+  assert.equal((await post(release("v1", "v1"))).status, 200);
+  for (const provider of ["baidu", "pan123", "xunlei"] as const) {
+    assert.equal((await post(upload(provider, "v1"))).status, 200);
+  }
+  assert.equal((await post(release("v2", "v1"))).status, 200);
+  assert.deepEqual((await readCatalog()).mirrorVersions, { baidu: "v1", pan123: "v1", xunlei: "v1" });
+  assert.equal((await retired()).length, 0);
+
+  const pending = await app.request(`/api/worker/software?q=${slug}&mirror=missing_pan123`, { headers });
+  assert.equal(pending.status, 200);
+  assert.equal((await pending.json()).items[0]?.slug, slug);
+  assert.equal((await post(release("v3", "v1"))).status, 409);
+  assert.equal((await post(upload("pan123", "v1"))).status, 409);
+  assert.equal((await post({ ...upload("pan123", "v2"), packageHashes: [{ version: "v2",
+    fileName: packageInfo("v2").fileName, sha256: "c".repeat(64) }] })).status, 409);
+  assert.equal((await post({ action: "baidu-block", failedVersion: "v2" })).status, 200);
+  const failed = await readCatalog();
+  assert.equal(failed.baiduUrl, firstLinks.baidu);
+  assert.equal(failed.pan123Url, firstLinks.pan123);
+  assert.equal(failed.baiduRejectedVersion, "v2");
+  assert.equal((await retired()).length, 0);
+  const edited = await app.request(`/api/worker/software/${item.id}`, {
+    method: "PATCH", headers, body: JSON.stringify({ summary: "Edited mirror cutover",
+      baiduUrl: firstLinks.baidu, pan123Url: firstLinks.pan123, xunleiUrl: firstLinks.xunlei, baiduBlocked: false }),
+  });
+  assert.equal(edited.status, 200);
+  const [pendingPackage] = await db().select().from(softwarePackages).where(eq(softwarePackages.softwareId, item.id));
+  assert.equal(pendingPackage?.version, "v2");
+  assert.equal(pendingPackage.pan123Url, "");
+  assert.equal((await readCatalog()).baiduRejectedVersion, "v2");
+
+  const nextPan123 = "https://www.123pan.com/s/cutover-new";
+  assert.equal((await post(upload("pan123", "v2", nextPan123))).status, 200);
+  const cutover = await readCatalog();
+  assert.equal(cutover.baiduUrl, firstLinks.baidu);
+  assert.equal(cutover.xunleiUrl, firstLinks.xunlei);
+  assert.equal(cutover.pan123Url, nextPan123);
+  assert.deepEqual(cutover.mirrorVersions, { baidu: "v1", pan123: "v2", xunlei: "v1" });
+  assert.deepEqual([...(await retired())], [{ provider: "pan123", path: folder("pan123", "v1"), version: "v1" }]);
+  assert.equal((await post(release("v3", "v2"))).status, 200);
+  const nextBaidu = await app.request(`/api/worker/software?q=${slug}&mirror=missing_baidu`, { headers });
+  assert.equal(nextBaidu.status, 200);
+  assert.equal((await nextBaidu.json()).items[0]?.slug, slug);
+
+  await pgClient()`INSERT INTO r2_media_cleanup_candidates (bucket_id, object_key, object_modified_at, first_unreferenced_at)
+    VALUES ('test/cutover', ${key}, now() - interval '30 days', now() - interval '8 days')`;
+  await db().update(software).set({ readme: `![preview](https://media.example.test/${key})` })
+    .where(eq(software.id, item.id));
+  assert.equal((await pgClient()`SELECT 1 FROM r2_media_cleanup_candidates
+    WHERE bucket_id = 'test/cutover' AND object_key = ${key}`).length, 0);
 });
 
 test("local and remote workers check releases beyond the first 50 records", async (t) => {

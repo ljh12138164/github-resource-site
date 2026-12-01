@@ -36,6 +36,7 @@ import {
 import {
   buildDownloadHref,
   getAvailableMirrors,
+  getCurrentMirrors,
   umamiDownloadProps,
   type DownloadChannelKind,
 } from "../lib/download.ts";
@@ -91,7 +92,7 @@ export default function Detail() {
   const [osTab, setOsTab] = useState<string>("all");
   const [packagesOpen, setPackagesOpen] = useState<boolean>(() => {
     if (!matchedDetail) return false;
-    return getAvailableMirrors(matchedDetail.item).length === 0;
+    return getCurrentMirrors(matchedDetail.item).length === 0;
   });
   const [related, setRelated] = useState<SoftwareListItem[]>(() => matchedDetail?.related ?? []);
   const [device, setDevice] = useState<DetectedDevice | null>(null);
@@ -186,7 +187,7 @@ export default function Detail() {
           setAiSummaryHtml(data.aiSummaryHtml ?? "");
           setReadmeHtml(data.readmeHtml ?? "");
           setContentTab(data.aiSummaryHtml ? "summary" : "readme");
-          setPackagesOpen(getAvailableMirrors(data.item).length === 0);
+          setPackagesOpen(getCurrentMirrors(data.item).length === 0);
           setRelated(data.related ?? []);
           applyDetailSeo(data.item, loadedPkgs);
         }
@@ -262,7 +263,11 @@ export default function Detail() {
     });
   }, [latestVersionPackages, osTab, recommendedIdSet]);
 
-  const itemMirrors = useMemo(() => getAvailableMirrors(item), [item]);
+  const itemMirrors = useMemo(() => getCurrentMirrors(item), [item]);
+  const previousMirrors = useMemo(() => getAvailableMirrors(item).flatMap((mirror) => {
+    const version = item?.mirrorVersions?.[mirror.kind];
+    return version && version !== item?.version ? [{ ...mirror, version }] : [];
+  }), [item]);
 
   /** 首屏/吸顶条/侧边栏主推下载目标：严格按 迅雷网盘 > 百度网盘 > 123云盘 优先，有适配包优先带 packageId */
   const primaryMirrorAction = useMemo(() => {
@@ -707,6 +712,25 @@ export default function Detail() {
                           <ExternalLink size={12} />
                         </a>
                       </div>
+
+                      {previousMirrors.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="text-ink-muted">旧版网盘下载</span>
+                          {previousMirrors.map((mirror) => (
+                            <a
+                              key={mirror.kind}
+                              href={buildDownloadHref(item.slug, mirror.kind)}
+                              target="_blank"
+                              rel="nofollow noopener noreferrer"
+                              onClick={recordLocalClick}
+                              {...umamiDownloadProps(item.slug, mirror.kind, "list")}
+                              className="rounded-md border border-ink-faint px-2 py-1 text-ink hover:text-signal-hover"
+                            >
+                              {mirror.label} · {mirror.version}
+                            </a>
+                          ))}
+                        </div>
+                      )}
 
                       {itemMirrors.length > 0 ? (
                         <div className="flex flex-col gap-3">

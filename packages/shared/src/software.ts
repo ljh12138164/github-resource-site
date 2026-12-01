@@ -80,6 +80,9 @@ export const softwareInput = z.strictObject({
 });
 
 export type SoftwareInput = z.infer<typeof softwareInput>;
+export type MirrorProvider = "baidu" | "pan123" | "xunlei";
+export type MirrorVersions = Partial<Record<MirrorProvider, string>>;
+
 export type Software = SoftwareInput & {
   id: number;
   clickCount: number;
@@ -90,6 +93,7 @@ export type Software = SoftwareInput & {
   aiSummaryModel?: string;
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
+  mirrorVersions?: MirrorVersions;
 };
 
 export interface SoftwarePackage {

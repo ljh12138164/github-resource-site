@@ -279,13 +279,14 @@ export async function querySoftwareDetail(slug: string): Promise<{
     .from(software)
     .where(and(eq(software.slug, slug), eq(software.published, true)));
   if (!item) return null;
+  const { mirrorFolders: _managedFolders, baiduRejectedVersion: _baiduRejectedVersion, ...publicItem } = item;
   const packages = await db()
     .select()
     .from(softwarePackages)
     .where(eq(softwarePackages.softwareId, item.id))
     .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
   return {
-    item: attachImageProxyUrls(item),
+    item: attachImageProxyUrls(publicItem),
     packages: selectPreferredPackages(packages),
     aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
     readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),

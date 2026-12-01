@@ -208,7 +208,14 @@ async function pan123WebRequest<T>(
   throw new ShareLinkError(`123云盘鉴权续期失败 (${apiPath})`);
 }
 
-async function findWebChildDir(parentFileId: number, dirName: string): Promise<number | null> {
+interface Pan123WebEntry {
+  FileId?: number;
+  FileName?: string;
+  Type?: number;
+  Trashed?: boolean;
+}
+
+async function findWebEntry(parentFileId: number, matches: (item: Pan123WebEntry) => boolean): Promise<Pan123WebEntry | null> {
   for (let page = 1; page <= 20; page++) {
     const query = new URLSearchParams({
       driveId: "0",
@@ -224,15 +231,60 @@ async function findWebChildDir(parentFileId: number, dirName: string): Promise<n
     });
     const data = await pan123WebRequest<{
       Next?: string | number;
-      InfoList?: Array<{ FileId?: number; FileName?: string; Type?: number; Trashed?: boolean }>;
+      InfoList?: Pan123WebEntry[];
     }>(`file/list/new?${query.toString()}`, undefined, { method: "GET" });
 
     const list = data.InfoList ?? [];
-    const hit = list.find((item) => item.Type === 1 && !item.Trashed && item.FileName === dirName);
-    if (hit?.FileId) return hit.FileId;
+    const hit = list.find((item) => item.FileId && !item.Trashed && matches(item));
+    if (hit) return hit;
     if (!list.length || String(data.Next ?? "-1") === "-1") break;
   }
   return null;
+}
+
+async function findWebChildDir(parentFileId: number, dirName: string): Promise<number | null> {
+  return (await findWebEntry(parentFileId, (item) => item.Type === 1 && item.FileName === dirName))?.FileId ?? null;
+}
+
+export async function trashRetiredPan123Folder(root: string, slug: string, oldVersion: string, currentVersion: string) {
+  if (oldVersion === currentVersion) throw new Error("当前 123 云盘目录仍在使用");
+  const web = isWebAuthMode();
+  const findDir = web ? findWebChildDir : findOpenChildDir;
+  const rootId = await findDir(0, root);
+  const parentId = rootId === null ? null : await findDir(rootId, slug);
+  if (parentId === null) throw new Error("123 云盘缺少已登记的应用目录");
+  const currentId = await findDir(parentId, currentVersion);
+  if (currentId === null) throw new Error("123 云盘当前版本目录不存在");
+  if (web) {
+    const currentFile = await findWebEntry(currentId, (item) => item.Type === 0);
+    if (!currentFile) throw new Error("123 云盘当前版本目录没有安装包");
+    const old = await findWebEntry(parentId, (item) => item.Type === 1 && item.FileName === oldVersion);
+    if (!old?.FileId) return;
+    const { token, cookie } = await ensureWebSession();
+    const base = process.env.PAN123_WEB_BASE?.trim();
+    const endpoint = new URL("/a/api/file/trash", base || "https://www.123pan.com");
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { ...WEB_COMMON_HEADERS, authorization: `Bearer ${token}`, cookie, "content-type": "application/json" },
+      body: JSON.stringify({ driveId: 0, fileTrashInfoList: [old], operation: true }),
+      signal: AbortSignal.timeout(20_000),
+      redirect: "error",
+    });
+    const result = await res.json() as { code?: number };
+    if (!res.ok || (result.code !== 0 && result.code !== 200)) {
+      throw new Error(`123 云盘移动至回收站失败 (HTTP ${res.status}, code=${result.code ?? "unknown"})`);
+    }
+  } else {
+    const current = await pan123OpenRequest<{ fileList?: Array<{ type?: number; trashed?: number }> }>(
+      `/api/v2/file/list?parentFileId=${currentId}&limit=100`);
+    if (!current.fileList?.some((entry) => entry.type === 0 && !entry.trashed)) {
+      throw new Error("123 云盘当前版本目录没有安装包");
+    }
+    const oldId = await findDir(parentId, oldVersion);
+    if (oldId === null) return;
+    await pan123OpenRequest("/api/v1/file/trash", { method: "POST", body: { fileIDs: [oldId] } });
+  }
+  if (await findDir(parentId, oldVersion) !== null) throw new Error("123 云盘旧目录仍可见，稍后复核");
 }
 
 async function ensurePan123WebDir(parentFileId: number, name: string): Promise<number> {
@@ -685,7 +737,7 @@ async function createPan123OpenShareLink(slug: string, dirId: number): Promise<s
 
 /**
  * 将选定的安装包流式下载、校验 SHA-256、上传至 123云盘 `/oss-index/<slug>/<version>/`，
- * 并对整软件目录 `/oss-index/<slug>` 生成永久免提取码分享链接（天然兼容多版本与 App 转存 ≥100MB 分佣）。
+ * 单版本同步分享对应版本目录，多版本同步共享软件目录。
  */
 export async function uploadAndSharePackagesToPan123(
   slug: string,
@@ -695,6 +747,7 @@ export async function uploadAndSharePackagesToPan123(
 ): Promise<{
   pan123Url: string;
   packageHashes: Array<{ version: string; fileName: string; sha256: string }>;
+  managedFolder?: string;
 }> {
   const useWebMode = isWebAuthMode();
   const ensureDir = useWebMode ? ensurePan123WebDir : ensurePan123OpenDir;
@@ -774,5 +827,5 @@ export async function uploadAndSharePackagesToPan123(
   const sharePath = onlyVersion ? `/${rootDirName}/${slug}/${onlyVersion[0]}` : `/${rootDirName}/${slug}`;
   onProgress?.(`正在生成 123云盘永久分享链接 ${sharePath}`);
   const pan123Url = await createShare(shareLabel, shareDirId);
-  return { pan123Url, packageHashes };
+  return { pan123Url, packageHashes, managedFolder: onlyVersion && rootParentId === 0 ? sharePath : undefined };
 }

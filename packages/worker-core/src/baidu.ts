@@ -12,6 +12,7 @@ import {
 import { MAX_MIRROR_PACKAGE_BYTES } from "@openpick/shared/mirror-packages";
 import { isAllowedPackageDownloadUrl, SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
+import { PackageDownloadHttpError } from "./mirror-source.ts";
 import { acquireCachedPackage } from "./package-cache.ts";
 
 const MAX_REDIRECT_HOPS = 5;
@@ -244,7 +245,8 @@ async function streamDownloadAndVerify(
   try {
     const res = await fetchReleaseResponse(downloadUrl, allowedProxyOrigin, ctrl.signal, headerTimeoutMs);
     if (!res.ok) {
-      throw new Error(`下载失败 (${res.status}): ${downloadUrl}`);
+      void res.body?.cancel().catch(() => {});
+      throw new PackageDownloadHttpError(res.status, downloadUrl);
     }
     const contentType = res.headers.get("content-type") ?? "";
     if (contentType.includes("text/html")) {
@@ -363,7 +365,7 @@ export async function downloadAndHashPackage(
         msg.includes("SHA-256") ||
         msg.includes("拒绝访问") ||
         msg.includes("拒绝保存") ||
-        /\(404\)|\(403\)|\(401\)|\(410\)/.test(msg);
+        (error instanceof PackageDownloadHttpError && [401, 403, 404, 410].includes(error.status));
       if (isNonRetryable || attempt >= directMaxAttempts) {
         throw error;
       }
@@ -711,6 +713,7 @@ export async function uploadAndSharePackagesToBaidu(
 ): Promise<{
   baiduUrl: string;
   packageHashes: Array<{ version: string; fileName: string; sha256: string }>;
+  managedFolder?: string;
 }> {
   // 上传大体积安装包前先做服务端登录态校验与滚动 Cookie 刷新，杜绝传完几百 MB 后才发现 Cookie 失效
   onProgress?.("前置校验百度网盘 Cookie 登录态与保活");
@@ -800,6 +803,7 @@ export async function uploadAndSharePackagesToBaidu(
   return {
     baiduUrl: share.shareUrl,
     packageHashes,
+    managedFolder: versions.size === 1 ? shareRemotePath : undefined,
   };
 }
 

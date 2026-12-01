@@ -1654,6 +1654,87 @@ test("500MB package size filter parses size labels, excludes oversized mirror pa
   assert.equal(fetchCalls, 1);
 });
 
+test("confirmed download 404s cool down both mirror queues and trigger a rescan of the same tag", async (t) => {
+  const { downloadAndHashPackage } = await import("@openpick/worker-core/baidu");
+  const { loadWorkerConfig } = await import("@openpick/worker-core/config");
+  const { runBackgroundMaintenanceOnce } = await import("@openpick/worker-core/tasks");
+  const {
+    clearMissingPackageSource, getMissingPackageSource, PackageDownloadHttpError, recordMissingPackageSource,
+  } = await import("../packages/worker-core/src/mirror-source.ts");
+  const dir = await mkdtemp(path.join(tmpdir(), "openpick-dead-download-"));
+  const items = ["same-tag-repair", "still-missing"].map((slug, i) => ({
+    id: i + 1, slug, version: "v1", hasPackages: true, platform: "Windows",
+    repositoryUrl: `https://github.com/example/${slug}`,
+    officialUrl: `https://github.com/example/${slug}/releases/tag/v1`,
+  }));
+  const originalFetch = globalThis.fetch;
+  const originalProxy = process.env.GITHUB_DOWNLOAD_PROXY;
+  process.env.GITHUB_DOWNLOAD_PROXY = "https://proxy.invalid/";
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    if (originalProxy === undefined) delete process.env.GITHUB_DOWNLOAD_PROXY;
+    else process.env.GITHUB_DOWNLOAD_PROXY = originalProxy;
+    for (const { slug } of items) {
+      const source = getMissingPackageSource(slug);
+      if (source) clearMissingPackageSource(slug, source);
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const requestedDownloads: string[] = [];
+  const stateUrls: URL[] = [];
+  const ingests: Array<{ slug: string; version: string; isNewLatestRelease: boolean; packages: Array<{ fileName: string }> }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/download/") || url.hostname === "proxy.invalid") {
+      requestedDownloads.push(url.hostname);
+      return new Response(null, { status: 404 });
+    }
+    if (url.pathname === "/api/worker/state") {
+      stateUrls.push(url);
+      return Response.json({ syncPackageTargets: items });
+    }
+    if (url.pathname === "/api/worker/ingest") {
+      ingests.push(JSON.parse(String(init?.body)));
+      return Response.json({ ok: true });
+    }
+    if (url.pathname.endsWith("/releases/latest")) {
+      const response = new Response("");
+      Object.defineProperty(response, "url", { value: url.href.replace(/\/latest$/, "/tag/v1") });
+      return response;
+    }
+    const slug = items.find((item) => url.pathname === `/example/${item.slug}/releases/expanded_assets/v1`)?.slug;
+    assert.ok(slug, url.href);
+    const fileName = slug === "same-tag-repair" ? "replacement-x64.exe" : "removed-x64.exe";
+    return new Response(`<li class="Box-row"><a href="/example/${slug}/releases/download/v1/${fileName}">asset</a></li>`);
+  };
+
+  for (const item of items) {
+    const deadUrl = `${item.repositoryUrl}/releases/download/v1/removed-x64.exe`;
+    await assert.rejects(downloadAndHashPackage(deadUrl, "", path.join(dir, "asset.exe")), (error) => {
+      assert.ok(error instanceof PackageDownloadHttpError);
+      assert.equal(error.url, deadUrl);
+      assert.equal(recordMissingPackageSource(item.slug, item.version, error), 24 * 3600_000);
+      return true;
+    });
+  }
+  assert.deepEqual(requestedDownloads, ["proxy.invalid", "github.com", "proxy.invalid", "github.com"]);
+  const config = loadWorkerConfig(["--site-url=https://worker.invalid", "--token=test-token"]);
+  assert.equal((await runBackgroundMaintenanceOnce(config, () => false)).packagesSynced, 1);
+  assert.equal(ingests.length, 1);
+  assert.equal(ingests[0]?.slug, "same-tag-repair");
+  assert.equal(ingests[0]?.version, "v1");
+  assert.equal(ingests[0]?.isNewLatestRelease, false);
+  assert.equal(ingests[0]?.packages[0]?.fileName, "replacement-x64.exe");
+
+  await runBackgroundMaintenanceOnce(config, () => false);
+  for (const param of ["excludeBaiduSlugs", "excludePan123Slugs"]) {
+    assert.equal(stateUrls[0]?.searchParams.get(param), "same-tag-repair,still-missing");
+    assert.equal(stateUrls[1]?.searchParams.get(param), "still-missing");
+  }
+  assert.equal(ingests.length, 1);
+});
+
 test("image proxy signs safe URLs, proxies WebP through imgproxy, and rejects invalid or tampered requests", async (t) => {
   const {
     createImageProxyUrl,

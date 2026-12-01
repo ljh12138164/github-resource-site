@@ -21,9 +21,11 @@ COPY packages/server-core ./packages/server-core
 COPY packages/typescript-config ./packages/typescript-config
 COPY db ./db
 COPY scripts/db.mjs ./scripts/db.mjs
+COPY scripts/cleanup-r2-media.ts ./scripts/cleanup-r2-media.ts
 COPY ecosystem.config.cjs ./ecosystem.config.cjs
 RUN pnpm --filter @openpick/web build
-RUN bun build scripts/db.mjs --target=bun --outfile=/app/release/scripts/db.mjs
+RUN bun build scripts/db.mjs --target=bun --outfile=/app/release/scripts/db.mjs \
+    && bun build scripts/cleanup-r2-media.ts --target=bun --outfile=/app/release/scripts/cleanup-r2-media.js
 
 # 运行阶段：保留 Node 供 PM2 守护进程驱动，实际 SSR Web 服务由 Bun 运行
 FROM node:24-alpine AS runtime
@@ -45,7 +47,7 @@ COPY --from=builder --chown=node:node /app/apps/web/.output/public ./.output/pub
 COPY --from=builder --chown=node:node /app/apps/web/.output/server ./.output/server
 COPY --from=builder --chown=node:node /app/apps/web/.output/nitro.json ./.output/nitro.json
 COPY --from=builder --chown=node:node /app/ecosystem.config.cjs ./ecosystem.config.cjs
-COPY --from=builder --chown=node:node /app/release/scripts/db.mjs ./scripts/db.mjs
+COPY --from=builder --chown=node:node /app/release/scripts/ ./scripts/
 COPY --from=builder --chown=node:node /app/db ./db
 
 RUN mkdir -p /home/node/.pm2 && chown -R node:node /home/node/.pm2

@@ -108,6 +108,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     sha256: z.string().trim().max(128).default(""),
     readme: z.string().max(MAX_README_LENGTH).optional(),
     isNewLatestRelease: z.boolean(),
+    previousVersion: z.string().trim().min(1).max(80).optional(),
     packages: z.array(workerPackageInput).max(200),
   }),
   z.object({
@@ -128,23 +129,28 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     action: z.literal("baidu"),
     slug: slugSchema,
     baiduUrl: z.string().trim().url().max(500).or(z.literal("")),
+    managedFolder: z.string().max(400).optional(),
     packageHashes: mirrorPackageHashes,
   }),
   z.object({
     action: z.literal("baidu-block"),
     slug: slugSchema,
+    failedVersion: z.string().trim().min(1).max(80).optional(),
+    checkedUrl: z.string().url().max(500).optional(),
     reason: z.string().trim().max(300).optional(),
   }),
   z.object({
     action: z.literal("pan123"),
     slug: slugSchema,
     pan123Url: pan123ShareUrlSchema,
+    managedFolder: z.string().max(400).optional(),
     packageHashes: mirrorPackageHashes,
   }),
   z.object({
     action: z.literal("xunlei"),
     slug: slugSchema,
     xunleiUrl: xunleiShareUrlSchema,
+    managedFolder: z.string().max(400).optional(),
     packageHashes: mirrorPackageHashes.min(1),
   }),
 ]);

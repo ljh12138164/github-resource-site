@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { idParam } from "@openpick/shared/software";
+import { idParam, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
 import {
   PACKAGE_SYNC_BATCH_SIZE,
   workerIngestInput,
@@ -20,8 +20,9 @@ import {
   upsertPackagesList,
   verifyBearerToken,
 } from "./catalog.ts";
+import { mirrorNeedsSync, storeReleasePackages } from "@openpick/server-core/catalog-store";
 import { isBaiduSensitiveSoftware } from "@openpick/server-core/baidu";
-import { db, software, softwarePackages } from "@openpick/server-core/db";
+import { db, pgClient, software, softwarePackages } from "@openpick/server-core/db";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "@openpick/server-core/github";
 import { resolvePublicOrigin } from "./public-origin.ts";
 import {
@@ -120,7 +121,13 @@ export const workerApi = new Hono()
         return c.json({ error: "图片大小必须在 1B 到 12MB 之间" }, raw.byteLength > MAX_UPLOAD_IMAGE_BYTES ? 413 : 400);
       }
       try {
-        const uploaded = await rehostImageBufferToR2({ buffer: raw, kind, keyHint, config });
+        const uploaded = await rehostImageBufferToR2({
+          buffer: raw, kind, keyHint, config,
+          withObjectLock: process.env.DATABASE_URL ? (key, put) => db().transaction(async (tx) => {
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${config.accountId}/${config.bucket}/${key}`}, 0))`);
+            return put();
+          }) : undefined,
+        });
         return c.json(uploaded, 200);
       } catch (error) {
         if (error instanceof R2StorageQuotaExceededError) {
@@ -195,15 +202,14 @@ export const workerApi = new Hono()
     )`;
 
     const queryMirrorTargets = async (
-      urlCol: typeof software.baiduUrl | typeof software.pan123Url,
+      provider: "baidu" | "pan123",
       limit: number,
-      isBaidu: boolean,
       excludedSlugs: string[],
     ) => {
+      const isBaidu = provider === "baidu";
       const cond = and(
         eq(software.published, true),
-        eq(urlCol, ""),
-        ...(isBaidu ? [eq(software.baiduBlocked, false)] : []),
+        mirrorNeedsSync(provider),
         ...(excludedSlugs.length > 0 ? [notInArray(software.slug, excludedSlugs)] : []),
         hasCurrentVersionPkg,
       );
@@ -258,8 +264,8 @@ export const workerApi = new Hono()
     };
 
     const [baiduTargets, pan123Targets] = await Promise.all([
-      queryMirrorTargets(software.baiduUrl, baiduLimit, true, excludedBaidu),
-      queryMirrorTargets(software.pan123Url, pan123Limit, false, excludedPan123),
+      queryMirrorTargets("baidu", baiduLimit, excludedBaidu),
+      queryMirrorTargets("pan123", pan123Limit, excludedPan123),
     ]);
 
     const r2PublicUrl = getR2PublicOrigin() ?? "";
@@ -390,36 +396,28 @@ export const workerApi = new Hono()
       }
 
       if (payload.action === "packages") {
-        await upsertPackagesList(existing.id, payload.version, payload.packages, { replaceAll: true });
-        if (payload.isNewLatestRelease) {
-          const refreshedSnapshot =
-            payload.readme !== undefined ? extractReadmeSnapshotUrl(payload.readme, existing.repositoryUrl) : "";
-          // 升版时用新版本校验值覆盖（若无则清空），并清空旧版网盘总链以便为新版本重新排队镜像；若新 README 有快照则一并刷新
-          await db()
-            .update(software)
-            .set({
-              version: payload.version,
-              officialUrl: payload.officialUrl,
-              sha256: payload.sha256,
-              baiduUrl: "",
-              pan123Url: "",
-              xunleiUrl: "",
-              ...(payload.readme !== undefined ? { readme: payload.readme, readmeUpdatedAt: sql`now()` } : {}),
-              ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
-              updatedAt: sql`now()`,
-            })
-            .where(eq(software.id, existing.id));
-        } else if (!existing.sha256 && payload.sha256) {
-          await db()
-            .update(software)
-            .set({ sha256: payload.sha256, updatedAt: sql`now()` })
-            .where(eq(software.id, existing.id));
+        if (payload.previousVersion && existing.version !== payload.previousVersion) {
+          if (existing.version === payload.version) return c.json({ ok: true, count: payload.packages.length }, 200);
+          return c.json({ error: "软件版本已变化，请重新巡检" }, 409);
         }
-        if (payload.isNewLatestRelease) {
+        if (!payload.packages.length) return c.json({ error: "发行版本没有可用安装包" }, 422);
+        if (!payload.isNewLatestRelease && payload.version !== existing.version) {
+          return c.json({ error: "安装包版本已过期" }, 409);
+        }
+        const releaseChanged = payload.isNewLatestRelease && payload.version !== existing.version;
+        const refreshedSnapshot = releaseChanged && payload.readme !== undefined
+          ? extractReadmeSnapshotUrl(payload.readme, existing.repositoryUrl)
+          : "";
+        const stored = await storeReleasePackages(existing, payload.version, payload.packages, {
+          officialUrl: payload.officialUrl,
+          sha256: payload.sha256,
+          ...(payload.readme !== undefined ? { readme: payload.readme } : {}),
+          ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
+        }, { releaseChanged, replaceAll: true });
+        if (!stored) return c.json({ error: "软件版本已变化，请重新巡检" }, 409);
+        if (releaseChanged) {
           invalidateCatalogMetaCache();
-          if (existing.published) {
-            notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
-          }
+          if (existing.published) notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
         }
         return c.json({ ok: true, count: payload.packages.length }, 200);
       }
@@ -473,7 +471,9 @@ export const workerApi = new Hono()
       }
 
       if (payload.action === "baidu-block") {
-        await clearBaiduMirror(existing.id, { block: true });
+        await clearBaiduMirror(existing.id, {
+          block: true, failedVersion: payload.failedVersion, checkedUrl: payload.checkedUrl,
+        });
         invalidateCatalogMetaCache();
         return c.json({ ok: true }, 200);
       }
@@ -481,11 +481,23 @@ export const workerApi = new Hono()
       const mirror = payload.action === "baidu" ? { baiduUrl: payload.baiduUrl }
         : payload.action === "pan123" ? { pan123Url: payload.pan123Url }
         : { xunleiUrl: payload.xunleiUrl };
-      await recordPackageMirror(existing, mirror, payload.packageHashes);
+      if (!await recordPackageMirror(existing, mirror, payload.packageHashes, { managedFolder: payload.managedFolder })) {
+        return c.json({ error: "镜像安装包已过期或分享链接未生成" }, 409);
+      }
       invalidateCatalogMetaCache();
       return c.json({ ok: true }, 200);
     },
   )
+  .get("/storage-cleanup", async (c) => {
+    const config = getR2MediaConfig();
+    const client = pgClient();
+    const [r2] = config ? await client`
+      SELECT last_run_at, last_run FROM r2_media_cleanup_status
+      WHERE bucket_id = ${config.accountId + "/" + config.bucket}` : [];
+    const mirrorQueue = await client`
+      SELECT provider, count(*)::int AS pending FROM retired_mirror_folders GROUP BY provider`;
+    return c.json({ r2: r2 ?? null, mirrorQueue }, 200);
+  })
   .get(
     "/software",
     zValidator("query", workerSoftwareListQuery, (result, c) => {
@@ -499,9 +511,9 @@ export const workerApi = new Hono()
       if (published === "true") conds.push(eq(software.published, true));
       else if (published === "false") conds.push(eq(software.published, false));
 
-      if (mirror === "missing_baidu") conds.push(and(eq(software.baiduUrl, ""), eq(software.baiduBlocked, false)));
-      else if (mirror === "missing_pan123") conds.push(eq(software.pan123Url, ""));
-      else if (mirror === "missing_xunlei") conds.push(eq(software.xunleiUrl, ""));
+      if (mirror === "missing_baidu") conds.push(mirrorNeedsSync("baidu"));
+      else if (mirror === "missing_pan123") conds.push(mirrorNeedsSync("pan123"));
+      else if (mirror === "missing_xunlei") conds.push(mirrorNeedsSync("xunlei"));
       else if (mirror === "has_any") {
         conds.push(or(ne(software.baiduUrl, ""), ne(software.pan123Url, ""), ne(software.xunleiUrl, "")));
       }
@@ -570,9 +582,9 @@ export const workerApi = new Hono()
             total: sql<number>`count(*)::int`,
             published: sql<number>`count(*) filter (where ${software.published} = true)::int`,
             draft: sql<number>`count(*) filter (where ${software.published} = false)::int`,
-            missingBaidu: sql<number>`count(*) filter (where ${software.baiduUrl} = '' and ${software.baiduBlocked} = false)::int`,
-            missingPan123: sql<number>`count(*) filter (where ${software.pan123Url} = '')::int`,
-            missingXunlei: sql<number>`count(*) filter (where ${software.xunleiUrl} = '')::int`,
+            missingBaidu: sql<number>`count(*) filter (where ${mirrorNeedsSync("baidu")})::int`,
+            missingPan123: sql<number>`count(*) filter (where ${mirrorNeedsSync("pan123")})::int`,
+            missingXunlei: sql<number>`count(*) filter (where ${mirrorNeedsSync("xunlei")})::int`,
           })
           .from(software),
         getDictionaryTagNames(),
@@ -669,8 +681,30 @@ export const workerApi = new Hono()
       }
 
       const nextBaiduUrl = patch.baiduBlocked ? "" : patch.baiduUrl;
+      const versions: MirrorVersions = { ...existing.mirrorVersions };
+      const folders = { ...existing.mirrorFolders };
+      const version = patch.version ?? existing.version;
+      const changedLinks: Partial<Pick<typeof software.$inferInsert, "baiduUrl" | "pan123Url" | "xunleiUrl">> = {};
+      for (const [provider, url, currentUrl] of [
+        ["baidu", nextBaiduUrl, existing.baiduUrl],
+        ["pan123", patch.pan123Url, existing.pan123Url],
+        ["xunlei", patch.xunleiUrl, existing.xunleiUrl],
+      ] as const satisfies ReadonlyArray<readonly [MirrorProvider, string | undefined, string]>) {
+        if (url !== undefined && url !== currentUrl) {
+          changedLinks[`${provider}Url`] = url;
+          delete folders[provider];
+          if (url) versions[provider] = version;
+          else delete versions[provider];
+        } else if (currentUrl) {
+          versions[provider] ??= existing.version;
+        }
+      }
       const updateValues: Record<string, unknown> = {
         ...patch,
+        mirrorVersions: versions,
+        mirrorFolders: folders,
+        ...((patch.baiduBlocked === false && existing.baiduBlocked) || changedLinks.baiduUrl !== undefined
+          ? { baiduRejectedVersion: null } : {}),
         ...(nextBaiduUrl !== undefined ? { baiduUrl: nextBaiduUrl } : {}),
         ...(patch.readme !== undefined && patch.readme !== existing.readme ? { readmeUpdatedAt: sql`now()` } : {}),
         ...(patch.aiSummary !== undefined && patch.aiSummary !== existing.aiSummary
@@ -680,29 +714,25 @@ export const workerApi = new Hono()
       };
 
       try {
-        const [updated] = await db()
-          .update(software)
-          .set(updateValues)
-          .where(eq(software.id, id))
-          .returning();
-
-        // 若编辑了网盘链接或百度屏蔽状态，同步更新当前版本所有安装包的对应网盘链接
-        const pkgMirrorPatch: Record<string, unknown> = {};
-        if (nextBaiduUrl !== undefined) pkgMirrorPatch.baiduUrl = nextBaiduUrl;
-        if (patch.pan123Url !== undefined) pkgMirrorPatch.pan123Url = patch.pan123Url;
-        if (patch.xunleiUrl !== undefined) pkgMirrorPatch.xunleiUrl = patch.xunleiUrl;
-        if (Object.keys(pkgMirrorPatch).length > 0 && updated) {
-          await db()
-            .update(softwarePackages)
-            .set({ ...pkgMirrorPatch, updatedAt: sql`now()` })
-            .where(and(eq(softwarePackages.softwareId, id), eq(softwarePackages.version, updated.version)));
-        }
-
-        if (updated) {
-          invalidateCatalogMetaCache();
-          if (updated.published) {
-            notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [updated.slug]);
+        const updated = await db().transaction(async (tx) => {
+          const [item] = await tx
+            .update(software)
+            .set(updateValues)
+            .where(and(eq(software.id, id), eq(software.updatedAt, existing.updatedAt)))
+            .returning();
+          if (item && Object.keys(changedLinks).length > 0) {
+            await tx
+              .update(softwarePackages)
+              .set({ ...changedLinks, updatedAt: sql`now()` })
+              .where(and(eq(softwarePackages.softwareId, id), eq(softwarePackages.version, item.version)));
           }
+          return item;
+        });
+        if (!updated) return c.json({ error: "软件记录已变化，请重新加载" }, 409);
+        invalidateCatalogMetaCache();
+
+        if (updated.published) {
+          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [updated.slug]);
         }
         return c.json({ item: updated }, 200);
       } catch (error) {

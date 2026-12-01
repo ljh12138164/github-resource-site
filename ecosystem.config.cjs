@@ -3,6 +3,7 @@ const path = require("node:path");
 
 const dockerEntry = path.resolve(__dirname, ".output/server/index.mjs");
 const monorepoEntry = path.resolve(__dirname, "apps/web/.output/server/index.mjs");
+const r2InventoryScript = path.resolve(__dirname, "scripts/cleanup-r2-media.js");
 const webServerScript = fs.existsSync(dockerEntry)
   ? ".output/server/index.mjs"
   : fs.existsSync(monorepoEntry)
@@ -32,5 +33,14 @@ module.exports = {
         PORT: "3000",
       },
     },
+    ...(fs.existsSync(r2InventoryScript) && process.env.R2_BUCKET ? [{
+      name: "openpick-r2-inventory",
+      script: r2InventoryScript,
+      interpreter: "bun",
+      args: "--summary-only",
+      exec_mode: "fork",
+      instances: 1,
+      autorestart: false,
+    }] : []),
   ],
 };

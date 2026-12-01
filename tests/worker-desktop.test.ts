@@ -690,7 +690,7 @@ test("ecosystem.config.cjs points to a valid web server path for both Docker and
   }
 });
 
-test("runXunleiBrowserSweep executes upload, share capture, and same-window auth recovery purely via electron-embedded adapter", async (t) => {
+test("runXunleiBrowserSweep finds a stale folder after reload and uploads through the same embedded browser", async (t) => {
   const origFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = origFetch;
@@ -739,6 +739,8 @@ test("runXunleiBrowserSweep executes upload, share capture, and same-window auth
   let uploadedFiles: string[] = [];
   let connectCount = 0;
   let releaseCount = 0;
+  let folderSubmissions = 0;
+  let parentReloads = 0;
 
   const adapter: XunleiBrowserAdapter = {
     mode: "electron-embedded",
@@ -753,6 +755,10 @@ test("runXunleiBrowserSweep executes upload, share capture, and same-window auth
       const transport: CdpTransport = {
         label: "electron:persist:xunlei-pan",
         async sendCommand(method, params) {
+          if (method === "Page.reload") {
+            parentReloads++;
+            return {};
+          }
           if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
           if (method === "DOM.querySelector") return { nodeId: 2 };
           if (method === "DOM.setFileInputFiles") {
@@ -770,6 +776,21 @@ test("runXunleiBrowserSweep executes upload, share capture, and same-window auth
           }
           if (method === "Runtime.evaluate") {
             const expr = String(params?.expression ?? "");
+            if (expr === "performance.timeOrigin") return { result: { value: 100 } };
+            if (expr === "performance.timeOrigin !== 100") return { result: { value: parentReloads === 1 } };
+            if (expr.includes('getAttribute("title") === "demo-app"') && expr.includes(".some(")) {
+              return { result: { value: parentReloads > 0 } };
+            }
+            if (expr.includes("const scrollable") || expr.includes("return { scrollable:")) {
+              return { result: { value: { scrollable: false } } };
+            }
+            if (expr.includes("yes.click()") && expr.includes('setter.call(input, "demo-app")')) {
+              folderSubmissions++;
+              return { result: { value: undefined } };
+            }
+            if (expr.includes("el.closest")) {
+              return { result: { value: folderSubmissions > 0 ? "同名目录已存在" : "" } };
+            }
             // Auth state check in xunlei-auto-login.ts
             if (expr.includes("challengeReason")) {
               if (!loggedIn) {
@@ -897,6 +918,8 @@ test("runXunleiBrowserSweep executes upload, share capture, and same-window auth
   );
 
   assert.equal(result.completed, 1);
+  assert.equal(folderSubmissions, 1);
+  assert.equal(parentReloads, 1);
   assert.equal(uploadedFiles.length, 1);
   assert.ok(uploadedFiles[0]?.endsWith("Demo-1.0.0-arm64.dmg"));
   assert.equal(publishedXunleiUrl, "https://pan.xunlei.com/s/V1234567890?pwd=ab12");
@@ -1234,6 +1257,7 @@ test("runXunleiBrowserSweep skips failed single item in daemon mode, cools it do
   }) as typeof fetch;
 
   let uploadedFiles: string[] = [];
+  let submittedBadFolder = false;
   const adapter: XunleiBrowserAdapter = {
     mode: "electron-embedded",
     sessionLocation: "/tmp/openpick-test/Partitions/xunlei-pan",
@@ -1289,8 +1313,12 @@ test("runXunleiBrowserSweep skips failed single item in daemon mode, cools it do
             if (expr.includes('"bad-app"') && expr.includes("li.normal-item a[title]")) {
               return { result: { value: false } };
             }
+            if (expr.includes('setter.call(input, "bad-app")')) {
+              submittedBadFolder = true;
+              return { result: { value: undefined } };
+            }
             if (expr.includes("td-message") && expr.includes("敏感")) {
-              return { result: { value: "文件名包含敏感字符，创建失败" } };
+              return { result: { value: submittedBadFolder ? "文件名包含敏感字符，创建失败" : "" } };
             }
             if (expr.includes('map((a) => a.getAttribute("title")')) return { result: { value: [] } };
             if (expr.includes("readyNames")) return { result: { value: uploadedFiles.length > 0 } };
@@ -1353,7 +1381,7 @@ test("runXunleiBrowserSweep skips failed single item in daemon mode, cools it do
   assert.equal(published.get("good-app"), "https://pan.xunlei.com/s/V9999999999?pwd=cd34");
   assert.ok(getXunleiSlugCooldown("bad-app") !== null);
   assert.equal(getXunleiSlugCooldown("good-app"), null);
-  assert.ok(statuses.some((s) => s.slug === "bad-app" && s.status === "failed"));
+  assert.ok(statuses.some((s) => s.slug === "bad-app" && s.status === "failed" && /敏感字符/.test(s.detail ?? "")));
   assert.ok(statuses.some((s) => s.slug === "good-app" && s.status === "done"));
 
   // Second daemon sweep skips bad-app immediately via cooldown without retrying it

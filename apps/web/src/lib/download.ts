@@ -1,4 +1,6 @@
-export type MirrorChannelKind = "xunlei" | "baidu" | "pan123";
+import type { MirrorProvider, MirrorVersions } from "@openpick/shared/software";
+
+export type MirrorChannelKind = MirrorProvider;
 export type DownloadChannelKind = MirrorChannelKind | "official";
 export type DownloadPlacement = "hero" | "sticky" | "recommend" | "list" | "sidebar" | "header";
 
@@ -42,6 +44,11 @@ export function getAvailableMirrors(source: MirrorSource | null | undefined): Av
     }
   }
   return result;
+}
+
+export function getCurrentMirrors(source: (MirrorSource & { version: string; mirrorVersions?: MirrorVersions }) | null) {
+  return getAvailableMirrors(source).filter(({ kind }) =>
+    !source?.mirrorVersions?.[kind] || source.mirrorVersions[kind] === source.version);
 }
 
 export function buildDownloadHref(slug: string, kind: DownloadChannelKind, packageId?: number): string {

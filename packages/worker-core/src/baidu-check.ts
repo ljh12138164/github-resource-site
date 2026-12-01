@@ -107,7 +107,7 @@ export async function runBaiduCheckInProcess(
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${token}`,
               },
-              body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason }),
+              body: JSON.stringify({ action: "baidu-block", slug: item.slug, reason: res.reason, checkedUrl: item.baiduUrl }),
             },
             {
               label: `/api/worker/ingest (baidu-block:${item.slug})`,
@@ -118,7 +118,7 @@ export async function runBaiduCheckInProcess(
           );
           if (!ingestRes.ok) throw new Error(`远程清理 ${item.slug} 失败: HTTP ${ingestRes.status}`);
         } else {
-          await clearBaiduMirror(item.id, { block: true });
+          await clearBaiduMirror(item.id, { block: true, checkedUrl: item.baiduUrl });
         }
         workerLogger.info("baidu-check", `已清空 ${item.slug} 的百度网盘链接并标记跳过同步`);
       }

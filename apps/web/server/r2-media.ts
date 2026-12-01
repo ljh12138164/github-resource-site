@@ -498,6 +498,7 @@ export async function rehostImageBufferToR2(options: {
   config?: R2MediaConfig | null;
   fetchImpl?: typeof fetch;
   transcode?: (input: Buffer, detected: DetectedImageType, kind: R2MediaKind) => Promise<TranscodedImage>;
+  withObjectLock?: (key: string, put: () => Promise<Response>) => Promise<Response>;
 }): Promise<{ url: string; key: string; contentType: string; bytes: number }> {
   const config = options.config === undefined ? getR2MediaConfig() : options.config;
   if (!config) {
@@ -529,12 +530,13 @@ export async function rehostImageBufferToR2(options: {
     contentType: processed.contentType,
   });
 
-  const response = await fetchImpl(signed.url, {
+  const put = () => fetchImpl(signed.url, {
     method: "PUT",
     headers: signed.headers,
     body: new Uint8Array(processed.body),
     signal: AbortSignal.timeout(20_000),
   });
+  const response = options.withObjectLock ? await options.withObjectLock(key, put) : await put();
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
     throw new Error(`上传 R2 失败 (HTTP ${response.status})${errText ? `: ${errText.slice(0, 160)}` : ""}`);

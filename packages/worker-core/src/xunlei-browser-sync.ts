@@ -8,6 +8,7 @@ import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import { slugSchema, xunleiShareUrlSchema, type Software, type SoftwarePackage } from "@openpick/shared/software";
 import { SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
 import { downloadAndHashPackage } from "./baidu.ts";
+import { getMissingPackageSource, recordMissingPackageSource } from "./mirror-source.ts";
 import {
   acquireCachedPackage,
   materializeCachedFileToPath,
@@ -89,6 +90,8 @@ export class XunleiUploadFailedError extends Error {
     this.name = "XunleiUploadFailedError";
   }
 }
+
+class XunleiFolderVisibilityError extends Error {}
 
 export class XunleiAuthRequiredError extends Error {
   constructor(message: string) {
@@ -649,12 +652,7 @@ async function assertLoggedInAndNoChallenge(cdp: XunleiCdpClient, ctx?: Challeng
   }
 }
 
-async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Promise<void> {
-  const href = await cdp.eval<string>("location.href");
-  if (!href.startsWith("https://pan.xunlei.com/")) {
-    await cdp.call("Page.navigate", { url: "https://pan.xunlei.com/" });
-    await sleepAbortable(2_000, () => Boolean(ctx?.isStopping?.()));
-  }
+async function waitForPanWorkspace(cdp: XunleiCdpClient, ctx?: ChallengeContext): Promise<void> {
   const timeoutMsg = "等待迅雷网盘主界面加载超时（可能未登录或会话已过期）";
   try {
     await waitForCondition(
@@ -681,7 +679,8 @@ async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Pr
             hasLoginDialogOrText: hasLoginDialog || /请先登录|扫码登录|账号密码登录|密码登录|立即登录/.test(bodyText),
             hasCaptcha: hasCaptchaDialog || /安全验证|滑动完成拼图|人机验证|图形验证码/.test(bodyText),
           };
-        })()`);
+        })()`).catch(() => null);
+        if (!probe) return false;
         if (probe.ready && !probe.hasLoginDialogOrText && !probe.hasCaptcha) return true;
         if (probe.hasCaptcha) {
           await waitForChallengeClear(cdp, "安全验证/人机验证", ctx);
@@ -704,6 +703,15 @@ async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Pr
     throw error;
   }
   await assertLoggedInAndNoChallenge(cdp, ctx);
+}
+
+async function ensureOnPanRoot(cdp: XunleiCdpClient, ctx?: ChallengeContext): Promise<void> {
+  const href = await cdp.eval<string>("location.href");
+  if (!href.startsWith("https://pan.xunlei.com/")) {
+    await cdp.call("Page.navigate", { url: "https://pan.xunlei.com/" });
+    await sleepAbortable(2_000, () => Boolean(ctx?.isStopping?.()));
+  }
+  await waitForPanWorkspace(cdp, ctx);
 
   // Close any open share dialog or inline folder input, then jump to 全部文件 root
   await cdp.eval(`(() => {
@@ -901,93 +909,107 @@ async function readVisibleXunleiToastError(cdp: XunleiCdpClient): Promise<string
   return typeof msg === "string" ? msg : "";
 }
 
-async function enterOrCreateFolder(
+async function createFolderAndWait(
   cdp: XunleiCdpClient,
   folderName: string,
   ctx?: ChallengeContext,
-): Promise<void> {
-  await assertLoggedInAndNoChallenge(cdp, ctx);
+): Promise<"visible" | "duplicate" | "pending"> {
   const encoded = JSON.stringify(folderName);
+  console.error(`[xunlei-browser] 创建目录：${folderName}`);
+  await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+  const clickedNew = await cdp.eval<boolean>(`(() => {
+    const item = [...document.querySelectorAll(".pan-dropdown-menu-item")]
+      .find((el) => (el.textContent || "").includes("新建文件夹"));
+    if (!item) return false;
+    item.click();
+    return true;
+  })()`);
+  if (!clickedNew) throw new Error(`未找到「新建文件夹」入口，无法创建 ${folderName}`);
 
-  let exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
+  await waitForCondition(
+    () =>
+      cdp.eval<boolean>(
+        `Boolean([...document.querySelectorAll('[class*="SourceListItem__input"] input[type="text"]')].find((el) => el.offsetParent !== null))`,
+      ),
+    5_000,
+    "等待新建文件夹输入框出现超时",
+    400,
+    ctx?.isStopping,
+  );
 
-  if (!exists) {
-    console.error(`[xunlei-browser] 创建目录：${folderName}`);
-    await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
-    const clickedNew = await cdp.eval<boolean>(`(() => {
-      const item = [...document.querySelectorAll(".pan-dropdown-menu-item")]
-        .find((el) => (el.textContent || "").includes("新建文件夹"));
-      if (!item) return false;
-      item.click();
-      return true;
+  const previousToast = await readVisibleXunleiToastError(cdp);
+  await cdp.eval(`(() => {
+    const input = [...document.querySelectorAll('[class*="SourceListItem__input"] input[type="text"]')]
+      .find((el) => el.offsetParent !== null);
+    if (!input) throw new Error("未找到可见的新建文件夹输入框");
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, ${encoded});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    const yes = input.closest('[class*="SourceListItem__input"]')?.querySelector(".xlp-action-yes");
+    if (!yes) throw new Error("未找到确认新建文件夹按钮");
+    yes.click();
+  })()`);
+
+  const waitDeadline = Date.now() + 8_000;
+  while (Date.now() < waitDeadline) {
+    if (ctx?.isStopping?.()) throw new XunleiStoppedError();
+    await assertLoggedInAndNoChallenge(cdp, ctx);
+
+    const inView = await cdp.eval<boolean>(`(() => {
+      return [...document.querySelectorAll("li.normal-item a[title]")]
+        .some((a) => a.getAttribute("title") === ${encoded});
     })()`);
-    if (!clickedNew) throw new Error(`未找到「新建文件夹」入口，无法创建 ${folderName}`);
+    if (inView) return "visible";
 
-    await waitForCondition(
-      () =>
-        cdp.eval<boolean>(
-          `Boolean([...document.querySelectorAll('[class*="SourceListItem__input"] input[type="text"]')].find((el) => el.offsetParent !== null))`,
-        ),
-      5_000,
-      "等待新建文件夹输入框出现超时",
-      400,
-      ctx?.isStopping,
-    );
-
-    await cdp.eval(`(() => {
-      const input = [...document.querySelectorAll('[class*="SourceListItem__input"] input[type="text"]')]
-        .find((el) => el.offsetParent !== null);
-      if (!input) throw new Error("未找到可见的新建文件夹输入框");
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(input, ${encoded});
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-      const yes = input.closest('[class*="SourceListItem__input"]')?.querySelector(".xlp-action-yes");
-      if (!yes) throw new Error("未找到确认新建文件夹按钮");
-      yes.click();
-    })()`);
-
-    let foundInTopView = false;
-    let duplicateDetected = false;
-    const waitDeadline = Date.now() + 8_000;
-    while (Date.now() < waitDeadline) {
-      if (ctx?.isStopping?.()) throw new XunleiStoppedError();
-      await assertLoggedInAndNoChallenge(cdp, ctx);
-
-      const inView = await cdp.eval<boolean>(`(() => {
-        return [...document.querySelectorAll("li.normal-item a[title]")]
-          .some((a) => a.getAttribute("title") === ${encoded});
-      })()`);
-      if (inView) {
-        foundInTopView = true;
-        break;
-      }
-
-      const toastErr = await readVisibleXunleiToastError(cdp);
-      if (toastErr) {
-        if (/(?:已存在|同名|重名|重复)/.test(toastErr)) {
-          await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
-          duplicateDetected = true;
-          break;
-        }
-        await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
-        throw new Error(`迅雷拒绝创建目录 ${folderName}：${toastErr}`);
-      }
-
-      await sleepAbortable(400, () => Boolean(ctx?.isStopping?.()));
+    const toastErr = await readVisibleXunleiToastError(cdp);
+    if (toastErr && toastErr !== previousToast) {
+      await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+      if (/(?:已存在|同名|重名|重复)/.test(toastErr)) return "duplicate";
+      throw new Error(`迅雷拒绝创建目录 ${folderName}：${toastErr}`);
     }
 
-    if (!foundInTopView) {
-      // 若新建后目录被排在首屏之外，或目录已存在导致输入框滞留，关闭残留输入框并执行完整滚动查找
-      await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
-      await sleepAbortable(300, () => Boolean(ctx?.isStopping?.()));
+    await sleepAbortable(400, () => Boolean(ctx?.isStopping?.()));
+  }
+
+  await cdp.eval(`document.querySelector(".xlp-action-no")?.click()`).catch(() => {});
+  return "pending";
+}
+
+async function reloadParentFolder(cdp: XunleiCdpClient, parentUrl: string, ctx?: ChallengeContext): Promise<void> {
+  const timeOrigin = await cdp.eval<number>("performance.timeOrigin");
+  await cdp.call("Page.reload", { ignoreCache: false });
+  await waitForCondition(
+    () => cdp.eval<boolean>(`performance.timeOrigin !== ${JSON.stringify(timeOrigin)}`).catch(() => false),
+    15_000,
+    "刷新迅雷父目录超时",
+    400,
+    ctx?.isStopping,
+  );
+  await waitForPanWorkspace(cdp, ctx);
+  const currentUrl = await cdp.eval<string>("location.href");
+  if (currentUrl !== parentUrl) throw new Error("迅雷刷新后离开原父目录，无法安全重试创建");
+  await waitForFolderListSettled(cdp, ctx?.isStopping);
+}
+
+async function enterOrCreateFolder(cdp: XunleiCdpClient, folderName: string, ctx?: ChallengeContext): Promise<void> {
+  await assertLoggedInAndNoChallenge(cdp, ctx);
+  const encoded = JSON.stringify(folderName);
+  let exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
+  if (!exists) {
+    const parentUrl = await cdp.eval<string>("location.href");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await createFolderAndWait(cdp, folderName, ctx);
+      exists = result === "visible" || await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
+      if (exists) break;
+
+      // 创建请求可能已成功，但当前标签页仍显示旧列表。先重新加载原父目录，再决定是否重试。
+      await reloadParentFolder(cdp, parentUrl, ctx);
       exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
-      if (!exists) {
-        if (duplicateDetected) {
-          throw new Error(`迅雷提示目录 ${folderName} 已存在，但在列表中滚动查找失败`);
-        }
-        throw new Error(`等待迅雷目录出现超时：${folderName}`);
-      }
+      if (exists || result === "duplicate") break;
+    }
+    if (!exists) {
+      throw new XunleiFolderVisibilityError(`等待迅雷目录出现超时：${folderName}（已刷新父目录重新查找）`);
     }
   }
 
@@ -1708,6 +1730,12 @@ export async function runXunleiBrowserSweep(
         log("info", `跳过 ${slug}：当前版本没有可同步的安装包`);
         continue;
       }
+      const missingSource = opts.daemon && opts.all ? getMissingPackageSource(slug) : undefined;
+      if (missingSource?.version === item.version && selected.some((pkg) => missingSource.urls.has(pkg.officialUrl))) {
+        const remainingHours = Math.max(1, Math.ceil((missingSource.expiresAt - Date.now()) / 3_600_000));
+        hooks?.onItemStatus?.(slug, "skipped", `安装包直链失效，冷却中（剩余约 ${remainingHours} 小时）`);
+        continue;
+      }
 
       const stageRoot = await mkdtemp(path.join(os.tmpdir(), `xunlei-browser-${slug}-`));
       const versionDir = path.join(stageRoot, slug, item.version);
@@ -1747,6 +1775,12 @@ export async function runXunleiBrowserSweep(
         } catch (error) {
           if (!opts.daemon) throw error;
           const msg = error instanceof Error ? error.message : String(error);
+          const sourceCooldown = recordMissingPackageSource(slug, item.version, error);
+          if (sourceCooldown > 0) {
+            hooks?.onItemStatus?.(slug, "skipped", `安装包直链失效，已暂停下载：${msg}`);
+            log("warn", `跳过 ${slug}（安装包直链失效，等待版本巡检）：${msg}`);
+            continue;
+          }
           if (msg.includes("安装包体积超过")) {
             markXunleiSlugCooldown(slug, 24 * 60 * 60_000, "安装包超过 500 MB 上限");
             hooks?.onItemStatus?.(slug, "skipped", "安装包超过 500 MB 上限，已跳过");
@@ -1792,6 +1826,13 @@ export async function runXunleiBrowserSweep(
             if (error instanceof XunleiAuthRequiredError || error instanceof XunleiChallengeError) {
               hooks?.onItemStatus?.(slug, "failed", error.message);
               throw error;
+            }
+            if (error instanceof XunleiFolderVisibilityError && opts.daemon) {
+              markXunleiSlugCooldown(slug, XUNLEI_ITEM_FAILURE_COOLDOWN_MS, error.message);
+              hooks?.onItemStatus?.(slug, "failed", `${error.message}（已冷却 1 小时，继续后续）`);
+              log("warn", `跳过 ${slug}（${error.message}；继续后续软件）`);
+              skippedCurrentItem = true;
+              break;
             }
             if (error instanceof XunleiUploadTimeoutError && opts.daemon) {
               consecutiveUploadTimeouts++;
@@ -1847,7 +1888,10 @@ export async function runXunleiBrowserSweep(
         if (skippedCurrentItem || !xunleiUrl) continue;
         log("info", `已自动创建并捕获迅雷分享链接：${xunleiUrl}`);
 
-        const payload = { action: "xunlei" as const, slug, xunleiUrl, packageHashes };
+        const payload = {
+          action: "xunlei" as const, slug, xunleiUrl, packageHashes,
+          managedFolder: `/oss-index/${slug}/${item.version}`,
+        };
         if (opts.publish) {
           hooks?.onItemStatus?.(slug, "running", "正在回写线上并核对分享链接...");
           try {

@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { boolean, integer, pgTable, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgTable, text, timestamp, unique } from "drizzle-orm/pg-core";
 import postgres from "postgres";
+import type { MirrorVersions } from "@openpick/shared/software";
 
 export const tagsTable = pgTable("tags", {
   id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
@@ -25,8 +26,11 @@ export const software = pgTable("software", {
   officialUrl: text("officialUrl").notNull(),
   baiduUrl: text("baiduUrl").notNull().default(""),
   baiduBlocked: boolean("baiduBlocked").notNull().default(false),
+  baiduRejectedVersion: text("baiduRejectedVersion"),
   pan123Url: text("pan123Url").notNull().default(""),
   xunleiUrl: text("xunleiUrl").notNull().default(""),
+  mirrorVersions: jsonb("mirrorVersions").$type<MirrorVersions>().notNull().default({}),
+  mirrorFolders: jsonb("mirrorFolders").$type<MirrorVersions>().notNull().default({}),
   sha256: text("sha256").notNull().default(""),
   readme: text("readme").notNull().default(""),
   aiSummary: text("aiSummary").notNull().default(""),

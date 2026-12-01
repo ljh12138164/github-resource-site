@@ -33,6 +33,8 @@
     "typecheck": "turbo run typecheck && tsc --noEmit",
     "test": "node --test tests/api.test.ts tests/mcp.test.ts tests/worker-desktop.test.ts",
     "test:production": "node --env-file-if-exists=.env --test tests/production.test.mjs",
+    "media:cleanup": "bun --env-file=.env scripts/cleanup-r2-media.ts",
+    "mirrors:cleanup": "bun --env-file=.env scripts/cleanup-mirror-folders.ts",
     "build": "turbo run build",
     "build:web": "turbo run build --filter=@openpick/web",
     "preview": "pnpm --filter @openpick/web preview",

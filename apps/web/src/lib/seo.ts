@@ -1,5 +1,5 @@
 import type { Software, SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
-import { getAvailableMirrors } from "./download.ts";
+import { getAvailableMirrors, getCurrentMirrors } from "./download.ts";
 
 export const SITE_BRAND_NAME = "OpenPick";
 export const SITE_SUBTITLE = "开源软件精选";
@@ -283,15 +283,13 @@ export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[])
 
 export function buildDetailSeo(item: Software, packages: SoftwarePackage[], origin = ""): SeoMetadata {
   const canonicalUrl = `${origin}/software/${encodeURIComponent(item.slug)}`;
-  const mirrors = getAvailableMirrors(
-    item.xunleiUrl || item.baiduUrl || item.pan123Url
-      ? item
-      : {
-          xunleiUrl: packages.find((p) => p.xunleiUrl)?.xunleiUrl,
-          baiduUrl: packages.find((p) => p.baiduUrl)?.baiduUrl,
-          pan123Url: packages.find((p) => p.pan123Url)?.pan123Url,
-        },
-  );
+  const current = getCurrentMirrors(item);
+  const latestPackages = packages.filter((pkg) => pkg.version === item.version);
+  const mirrors = current.length ? current : getAvailableMirrors({
+    xunleiUrl: latestPackages.find((p) => p.xunleiUrl)?.xunleiUrl,
+    baiduUrl: latestPackages.find((p) => p.baiduUrl)?.baiduUrl,
+    pan123Url: latestPackages.find((p) => p.pan123Url)?.pan123Url,
+  });
   const shortOs = formatShortPlatforms(item.platform);
   const mirrorBadge =
     mirrors.length > 0

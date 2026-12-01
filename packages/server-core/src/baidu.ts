@@ -449,6 +449,45 @@ export async function checkBaiduShareLink(
   }
 }
 
+export async function trashRetiredBaiduFolder(oldPath: string, replacementPath: string) {
+  if (!oldPath.startsWith("/apps/bypy/oss-index/") || oldPath === replacementPath ||
+      path.posix.dirname(oldPath) !== path.posix.dirname(replacementPath)) {
+    throw new Error("百度网盘旧目录与当前目录不匹配");
+  }
+  const session = await keepAliveBaiduCookie();
+  if (!session.valid || !session.cookie) throw new Error("百度网盘会话不可用");
+  const params = { clienttype: "0", app_id: "250528", web: "1", bdstoken: session.bdstoken || "" };
+  const headers = { Cookie: session.cookie, Referer: "https://pan.baidu.com/disk/main" };
+  const list = async (dir: string) => {
+    const query = new URLSearchParams({ ...params, dir, num: "200", page: "1" });
+    const res = await fetch(`https://pan.baidu.com/api/list?${query}`, {
+      headers, signal: AbortSignal.timeout(15_000), redirect: "error",
+    });
+    const data = await res.json() as { errno?: number; list?: Array<{ path?: string; isdir?: number }> };
+    if (!res.ok || data.errno !== 0 || !Array.isArray(data.list)) {
+      throw new Error("百度网盘目录核对失败");
+    }
+    return data.list;
+  };
+  const parentPath = path.posix.dirname(oldPath);
+  if (!(await list(parentPath)).some((item) => item.path === oldPath && item.isdir === 1)) return;
+  if (!(await list(replacementPath)).some((item) => item.isdir === 0)) {
+    throw new Error("百度网盘当前版本目录没有安装包");
+  }
+  const query = new URLSearchParams({ ...params, opera: "delete", async: "0" });
+  const res = await fetch(`https://pan.baidu.com/api/filemanager?${query}`, {
+    method: "POST",
+    headers,
+    body: new URLSearchParams({ filelist: JSON.stringify([{ path: oldPath }]) }),
+    signal: AbortSignal.timeout(15_000),
+    redirect: "error",
+  });
+  const result = await res.json() as { errno?: number };
+  if (!res.ok || result.errno !== 0 || (await list(parentPath)).some((item) => item.path === oldPath)) {
+    throw new Error("百度网盘旧目录仍待确认");
+  }
+}
+
 /**
  * Parses clipboard text copied from Baidu Netdisk (e.g.
  * "通过网盘分享的文件：LocalSend-1.18.2.exe 链接: https://pan.baidu.com/s/1abcDEF 提取码: 9x8y")

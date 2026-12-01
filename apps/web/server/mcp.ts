@@ -3,7 +3,8 @@ import { StreamableHTTPTransport } from "@hono/mcp";
 import { and, asc, desc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { z } from "zod";
-import { slugSchema, softwareInput } from "@openpick/shared/software";
+import { slugSchema, softwareInput, type MirrorProvider } from "@openpick/shared/software";
+import { mirrorUrlColumns } from "@openpick/server-core/catalog-store";
 import { db, software } from "@openpick/server-core/db";
 
 const bindBaiduInput = z.strictObject({
@@ -89,12 +90,30 @@ export function createCatalogMcpServer() {
       inputSchema: softwareInput,
     },
     async (args) => {
+      const mirrorKeys = ["baidu", "pan123", "xunlei"] as const satisfies readonly MirrorProvider[];
+      const versions = mirrorKeys.map((key) => {
+        const column = mirrorUrlColumns[key];
+        const nextUrl = args[`${key}Url`];
+        return sql`${key}::text, CASE
+          WHEN ${nextUrl}::text = '' THEN NULL
+          WHEN ${column} = ${nextUrl} THEN coalesce(${software.mirrorVersions}->>${key}::text, ${software.version})
+          ELSE ${args.version} END`;
+      });
+      const folders = mirrorKeys.map((key) => sql`${key}::text, CASE
+        WHEN ${mirrorUrlColumns[key]} = ${args[`${key}Url`]} AND ${mirrorUrlColumns[key]} <> ''
+        THEN ${software.mirrorFolders}->>${key}::text END`);
       const [row] = await db()
         .insert(software)
         .values(args)
         .onConflictDoUpdate({
           target: software.slug,
-          set: { ...args, updatedAt: sql`now()` },
+          set: {
+            ...args,
+            mirrorVersions: sql`jsonb_strip_nulls(jsonb_build_object(${sql.join(versions, sql`, `)}))`,
+            mirrorFolders: sql`jsonb_strip_nulls(jsonb_build_object(${sql.join(folders, sql`, `)}))`,
+            baiduRejectedVersion: sql`CASE WHEN ${software.baiduUrl} = ${args.baiduUrl} THEN ${software.baiduRejectedVersion} END`,
+            updatedAt: sql`now()`,
+          },
         })
         .returning({
           ...getTableColumns(software),
@@ -117,6 +136,13 @@ export function createCatalogMcpServer() {
         .update(software)
         .set({
           baiduUrl,
+          mirrorVersions: sql`CASE
+            WHEN ${software.baiduUrl} = ${baiduUrl} THEN ${software.mirrorVersions}
+            WHEN ${baiduUrl}::text = '' THEN ${software.mirrorVersions} - 'baidu'
+            ELSE ${software.mirrorVersions} || jsonb_build_object('baidu', ${software.version}) END`,
+          mirrorFolders: sql`CASE WHEN ${software.baiduUrl} = ${baiduUrl}
+            THEN ${software.mirrorFolders} ELSE ${software.mirrorFolders} - 'baidu' END`,
+          baiduRejectedVersion: sql`CASE WHEN ${software.baiduUrl} = ${baiduUrl} THEN ${software.baiduRejectedVersion} END`,
           ...(sha256 !== undefined ? { sha256 } : {}),
           ...(published !== undefined ? { published } : {}),
           updatedAt: sql`now()`,
