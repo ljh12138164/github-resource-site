@@ -3,6 +3,7 @@ import { runBaiduCheckChildOnce, startBaiduCheckScheduler } from "./baidu.ts";
 import { runBaiduCheckInProcess, startInProcessBaiduCheckScheduler } from "./baidu-check.ts";
 import type { WorkerConfig } from "./config.ts";
 import { workerLogger } from "./logger.ts";
+import { runSnapshotMirrorCleanup } from "./mirror-cleanup.ts";
 import { runDryRunReview } from "./review.ts";
 import { WorkerStateDb } from "./state-db.ts";
 import { startWorkerStatusServer, workerStatus, type WorkerStatusSnapshot } from "./status.ts";
@@ -196,6 +197,14 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
             });
             loopController.abort();
             return;
+          }
+          if (isLoopStopping()) break;
+          if (res.baiduSynced > 0 || res.pan123Synced > 0) {
+            await runSnapshotMirrorCleanup(
+              { ...config, baidu: config.baidu && res.baiduSynced > 0, pan123: config.pan123 && res.pan123Synced > 0 },
+              isLoopStopping,
+              { includeXunlei: false },
+            );
           }
           if (isLoopStopping()) break;
           // 有待同步积压时短休 5 秒立即续传，空闲时等待主循环新入库唤醒或定时轮询

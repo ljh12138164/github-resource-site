@@ -7,6 +7,7 @@
  *   bun --env-file=.env run scripts/backfill-r2-media.ts --skip-readme --limit=20
  */
 import type { WorkerSoftwareDetailResponse, WorkerSoftwareListResponse } from "@openpick/shared/worker";
+import { runSnapshotMirrorCleanup } from "@openpick/worker-core/mirror-cleanup";
 import {
   githubOwnerAvatarInfo,
   isHostedOnR2,
@@ -215,6 +216,14 @@ async function main() {
       }
     }),
   );
+
+  if (!opts.dryRun) {
+    const targets = opts.slug || opts.limit ? items.map((item) => item.slug) : [undefined];
+    for (const targetSlug of targets) {
+      await runSnapshotMirrorCleanup({ siteUrl: opts.siteUrl, workerToken: opts.workerToken,
+        targetSlug, dryRun: false, baidu: true, pan123: true }, () => false);
+    }
+  }
 
   console.log(
     JSON.stringify({

@@ -215,7 +215,7 @@ interface Pan123WebEntry {
   Trashed?: boolean;
 }
 
-async function findWebEntry(parentFileId: number, matches: (item: Pan123WebEntry) => boolean): Promise<Pan123WebEntry | null> {
+async function* listWebEntries(parentFileId: number) {
   for (let page = 1; page <= 20; page++) {
     const query = new URLSearchParams({
       driveId: "0",
@@ -235,15 +235,39 @@ async function findWebEntry(parentFileId: number, matches: (item: Pan123WebEntry
     }>(`file/list/new?${query.toString()}`, undefined, { method: "GET" });
 
     const list = data.InfoList ?? [];
-    const hit = list.find((item) => item.FileId && !item.Trashed && matches(item));
-    if (hit) return hit;
+    yield* list.filter((item) => item.FileId && !item.Trashed);
     if (!list.length || String(data.Next ?? "-1") === "-1") break;
+  }
+}
+
+async function findWebEntry(parentFileId: number, matches: (item: Pan123WebEntry) => boolean): Promise<Pan123WebEntry | null> {
+  for await (const item of listWebEntries(parentFileId)) {
+    if (matches(item)) return item;
   }
   return null;
 }
 
 async function findWebChildDir(parentFileId: number, dirName: string): Promise<number | null> {
   return (await findWebEntry(parentFileId, (item) => item.Type === 1 && item.FileName === dirName))?.FileId ?? null;
+}
+
+export async function listPan123CleanupFolders(root: string, slug: string, version: string) {
+  const web = isWebAuthMode();
+  const findDir = web ? findWebChildDir : findOpenChildDir;
+  const rootId = await findDir(0, root);
+  const parentId = rootId === null ? null : await findDir(rootId, slug);
+  const currentId = parentId === null ? null : await findDir(parentId, version);
+  if (parentId === null || currentId === null) throw new Error("123 云盘缺少当前版本目录");
+  const folders: string[] = [];
+  const files: string[] = [];
+  if (web) {
+    for await (const item of listWebEntries(parentId)) if (item.Type === 1 && item.FileName) folders.push(item.FileName);
+    for await (const item of listWebEntries(currentId)) if (item.Type === 0 && item.FileName) files.push(item.FileName);
+  } else {
+    for await (const item of listOpenEntries(parentId)) if (item.type === 1 && item.filename) folders.push(item.filename);
+    for await (const item of listOpenEntries(currentId)) if (item.type === 0 && item.filename) files.push(item.filename);
+  }
+  return { folders, files };
 }
 
 export async function trashRetiredPan123Folder(root: string, slug: string, oldVersion: string, currentVersion: string) {
@@ -551,7 +575,7 @@ async function pan123OpenRequest<T>(
   return json.data;
 }
 
-async function findOpenChildDir(parentFileId: number, dirName: string): Promise<number | null> {
+async function* listOpenEntries(parentFileId: number) {
   let lastFileId = 0;
   for (let page = 0; page < 20; page++) {
     const query = new URLSearchParams({
@@ -565,10 +589,15 @@ async function findOpenChildDir(parentFileId: number, dirName: string): Promise<
     }>(`/api/v2/file/list?${query.toString()}`);
 
     const list = data.fileList ?? [];
-    const hit = list.find((item) => item.type === 1 && !item.trashed && item.filename === dirName);
-    if (hit?.fileId) return hit.fileId;
+    yield* list.filter((item) => item.fileId && !item.trashed);
     if (!data.lastFileId || data.lastFileId === -1 || list.length === 0) break;
     lastFileId = data.lastFileId;
+  }
+}
+
+async function findOpenChildDir(parentFileId: number, dirName: string): Promise<number | null> {
+  for await (const item of listOpenEntries(parentFileId)) {
+    if (item.type === 1 && item.filename === dirName) return item.fileId ?? null;
   }
   return null;
 }

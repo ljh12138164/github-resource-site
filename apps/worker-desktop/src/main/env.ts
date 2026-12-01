@@ -4,6 +4,7 @@ import path from 'node:path';
 import { loadBaiduWebCookie } from '@openpick/server-core/baidu';
 import { hasBypyAuth } from '@openpick/worker-core/baidu';
 import { hasPan123Config } from '@openpick/worker-core/pan123';
+import { isAllowedBundledEnvKey, parseDotEnvContent } from '../../env-loader.mts';
 import type { BundledEnvSummary } from '../shared/ipc.ts';
 
 declare const __OPENPICK_BUNDLED_ENV__: Record<string, string> | undefined;
@@ -74,6 +75,15 @@ export function applyBundledEnv(
     }
   }
   return applied;
+}
+
+export function applyLocalWorkerEnv(
+  filePath = path.join(os.homedir(), '.config', 'openpick', 'worker.env'),
+  targetEnv: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!fs.existsSync(filePath)) return;
+  const entries = Object.entries(parseDotEnvContent(fs.readFileSync(filePath, 'utf8')));
+  applyBundledEnv(Object.fromEntries(entries.filter(([key]) => isAllowedBundledEnvKey(key))), targetEnv);
 }
 
 /**

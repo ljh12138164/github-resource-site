@@ -88,14 +88,9 @@ API：
 
 GitHub 新版的安装包入库后，官网入口立即跟进。百度网盘、123 云盘、迅雷网盘分别在各自上传并创建新分享后切换。上传或分享失败时，详情页继续提供该网盘的旧版链接，并标明版本。
 
-授权 Worker 可通过 `POST /api/worker/storage-cleanup/preview` 盘点 R2 候选图片，通过 `GET /api/worker/storage-cleanup` 查看汇总。以下命令也可手动盘点，默认列出候选，不删除文件。
+快照巡检会自动安排网盘旧版本回收。每个网盘独立核对当前版本的分享和安装包，成功切换后才将该软件目录下的旧版本移入回收站。可识别的历史正式版目录也会参与核对。迅雷由现有已登录的同步窗口处理任务。
 
-```sh
-pnpm media:cleanup
-pnpm mirrors:cleanup --provider=pan123
-```
-
-R2 图片连续七天无站内引用，且对象至少已存在七天，才可清理。网盘目录从成功切换到新版起至少保留七天，只处理已登记、能复核的旧版本目录。确认清单后，在对应命令末尾加 `--apply` 才执行。网盘支持 `baidu`、`pan123`、`xunlei`，使用当初上传的账号。
+授权 Worker 可通过 `POST /api/worker/storage-cleanup/preview` 盘点 R2 候选图片，通过 `GET /api/worker/storage-cleanup` 查看汇总和近期网盘回收记录。R2 图片连续七天无站内引用，且对象至少已存在七天，才可通过 `pnpm media:cleanup --apply` 清理。
 
 ## CI 与部署边界
 

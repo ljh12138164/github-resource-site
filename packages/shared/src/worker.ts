@@ -14,6 +14,27 @@ export const PACKAGE_SYNC_BATCH_SIZE = 50;
 
 export const MAX_README_LENGTH = 180_000;
 
+export const mirrorCleanupProvider = z.enum(["baidu", "pan123", "xunlei"]);
+export const mirrorCleanupScheduleInput = z.object({
+  providers: z.array(mirrorCleanupProvider).min(1).max(3),
+  slug: slugSchema.optional(),
+});
+export const mirrorCleanupClaimInput = z.object({ provider: mirrorCleanupProvider, slug: slugSchema.optional() });
+export const mirrorCleanupJobSchema = z.object({
+  lease: z.uuid(),
+  id: z.number().int().positive(),
+  slug: slugSchema,
+  provider: mirrorCleanupProvider,
+  version: z.string(),
+  folder: z.string(),
+  root: z.string(),
+  shareUrl: z.string().url(),
+  fileNames: z.array(z.string()).min(1),
+  protectedVersions: z.array(z.string()),
+  retiredVersions: z.array(z.string()),
+});
+export type MirrorCleanupJob = z.infer<typeof mirrorCleanupJobSchema>;
+
 /** 仅允许单段安全文件名，禁止路径分隔符、`..` 及隐藏文件前缀 */
 export const SAFE_PACKAGE_FILE_NAME_RE = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._+@() -]{0,199}$/;
 

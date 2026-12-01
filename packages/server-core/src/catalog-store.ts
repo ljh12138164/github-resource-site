@@ -229,6 +229,13 @@ export async function recordPackageMirror(
         }
         await tx.execute(sql`DELETE FROM retired_mirror_folders WHERE software_id = ${item.id}
           AND provider = ${provider} AND path = ${managedFolder}`);
+        if (current.published && (oldVersion !== version || oldPath !== managedFolder)) {
+          await tx.execute(sql`
+            INSERT INTO mirror_cleanup_jobs (software_id, provider)
+            VALUES (${item.id}, ${provider})
+            ON CONFLICT (software_id, provider) DO NOTHING
+          `);
+        }
         mirrorFolders[provider] = managedFolder;
       } else if (current.mirrorVersions[provider] !== version) {
         delete mirrorFolders[provider];

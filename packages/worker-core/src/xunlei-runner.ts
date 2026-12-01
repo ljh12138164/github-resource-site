@@ -8,6 +8,7 @@ import {
   XUNLEI_FATAL_EXIT_CODE,
 } from "./xunlei-browser-sync.ts";
 import { recoverXunleiLoginOnSameBrowser } from "./xunlei-auto-login.ts";
+import { hasRemoteXunleiCleanup } from "./mirror-cleanup.ts";
 import type { XunleiBrowserAdapter, XunleiBrowserMode } from "./xunlei-cdp.ts";
 import type { LogEntry, LogLevel } from "./logger.ts";
 import { WorkerStateDb } from "./state-db.ts";
@@ -589,7 +590,13 @@ export class XunleiSyncController {
             "info",
             `本轮迅雷同步完成 ${completed} 款（累计 ${this.totalCompleted} 款），${Math.round(intervalMs / 60_000)} 分钟后进行下一轮检查`,
           );
-          await abortableSleep(intervalMs, ctrl.signal);
+          const nextCheck = Date.now() + intervalMs;
+          while (!ctrl.signal.aborted && Date.now() < nextCheck) {
+            const remaining = nextCheck - Date.now();
+            await abortableSleep(publish && !targetSlugs.length ? Math.min(remaining, 60_000) : remaining, ctrl.signal);
+            if (publish && !targetSlugs.length && !ctrl.signal.aborted &&
+                await hasRemoteXunleiCleanup({ siteUrl: site, workerToken: token }).catch(() => false)) break;
+          }
         } while (!ctrl.signal.aborted);
 
         this.phase = "stopped";

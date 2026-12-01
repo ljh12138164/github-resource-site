@@ -40,6 +40,7 @@ import {
 import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
+import { runSnapshotMirrorCleanup } from "./mirror-cleanup.ts";
 import {
   claimMissingPackageRescan,
   clearMissingPackageSource,
@@ -1912,13 +1913,16 @@ export async function runBackgroundMaintenanceOnce(
 ): Promise<{ packagesSynced: number; metaSynced: number }> {
   if (config.siteUrl) {
     const state = await fetchRemoteState(config);
-    return runRemotePackagesAndMetaStages(config, state, isStopping, {
+    const result = await runRemotePackagesAndMetaStages(config, state, isStopping, {
       forceVersionCheck: true,
       updatePhase: false,
     });
+    await runSnapshotMirrorCleanup(config, isStopping);
+    return result;
   }
   const packagesSynced = await syncPackagesStage(config, isStopping);
   const metaSynced = await syncMetaStage(config, isStopping);
+  await runSnapshotMirrorCleanup(config, isStopping);
   return { packagesSynced, metaSynced };
 }
 
@@ -1944,6 +1948,7 @@ async function runRemoteWorkerSweep(
 
   const { packagesSynced } = await runRemotePackagesAndMetaStages(config, state, isStopping);
   const mirrorRes = await runRemoteMirrorsParallel(config, queuedBaidu, queuedPan123, isStopping, true);
+  await runSnapshotMirrorCleanup(config, isStopping);
 
   return {
     discovered: aiRes.discovered,
@@ -1972,6 +1977,7 @@ export async function runWorkerSweep(
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
   const mirrorRes = await runMirrorPipelineOnce(config, isStopping);
+  await runSnapshotMirrorCleanup(config, isStopping);
 
   return {
     discovered,

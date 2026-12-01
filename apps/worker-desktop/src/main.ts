@@ -21,6 +21,7 @@ import { workerStatus } from '@openpick/worker-core/status';
 import { XunleiSyncController } from '@openpick/worker-core/xunlei-runner';
 import {
   applyBundledEnv,
+  applyLocalWorkerEnv,
   enrichMacOsPath,
   getBundledEnvSummary,
 } from './main/env.ts';
@@ -46,7 +47,8 @@ import type {
   DesktopStateSnapshot,
 } from './shared/ipc.ts';
 
-// 第一时间注入构建期内置的环境变量并补全 macOS PATH，实现 0 配置开箱运行
+// 启动时优先读取本机配置，其次使用构建期内置配置。
+applyLocalWorkerEnv();
 applyBundledEnv();
 enrichMacOsPath();
 
@@ -439,7 +441,7 @@ if (shouldBoot) {
     const settings = settingsStore.get();
     const envSummary = getBundledEnvSummary();
     if (
-      settings.autoStartWorker &&
+      (settings.autoStartWorker || process.argv.includes('--start-worker')) &&
       (envSummary.siteUrl || process.env.DATABASE_URL)
     ) {
       void startMainWorker(false);

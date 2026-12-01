@@ -11,9 +11,21 @@ import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
 import { openXunleiSession } from "../scripts/xunlei-session.ts";
+import { selectRetiredMirrorVersions } from "@openpick/worker-core/mirror-cleanup";
 
 const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
+});
+
+test("mirror cleanup includes older Cindy folders and excludes linked or newer versions", () => {
+  const job = {
+    lease: "8df88e9f-d702-4e33-b52b-0215140f9c60", id: 1, provider: "xunlei" as const,
+    slug: "cindy", version: "v0.1.153", folder: "/oss-index/cindy/v0.1.153", root: "oss-index",
+    shareUrl: "https://pan.xunlei.com/s/current", fileNames: ["cindy.exe"],
+    protectedVersions: ["v0.1.153", "v0.1.151"], retiredVersions: [],
+  };
+  assert.deepEqual(selectRetiredMirrorVersions(job,
+    ["v0.1.153", "v0.1.150", "v0.1.148", "v0.1.151", "v0.1.154", "docs", "../other"]), ["v0.1.150", "v0.1.148"]);
 });
 
 test("Xunlei session renews before expiry, rotates refresh tokens and retries one rejected request", async (t) => {

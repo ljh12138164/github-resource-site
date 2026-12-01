@@ -290,6 +290,9 @@ test("a release keeps working mirrors until each provider completes its own uplo
   };
   const readCatalog = async () => (await db().select().from(software).where(eq(software.id, item.id)))[0]!;
   const retired = () => pgClient()`SELECT provider, path, version FROM retired_mirror_folders WHERE software_id = ${item.id}`;
+  const cleanup = (step: string, body: object) => app.request(`/api/worker/mirror-cleanup/${step}`, {
+    method: "POST", headers, body: JSON.stringify(body),
+  });
 
   assert.equal((await post(release("v1", "v1"))).status, 200);
   for (const provider of ["baidu", "pan123", "xunlei"] as const) {
@@ -330,7 +333,35 @@ test("a release keeps working mirrors until each provider completes its own uplo
   assert.equal(cutover.pan123Url, nextPan123);
   assert.deepEqual(cutover.mirrorVersions, { baidu: "v1", pan123: "v2", xunlei: "v1" });
   assert.deepEqual([...(await retired())], [{ provider: "pan123", path: folder("pan123", "v1"), version: "v1" }]);
+  await db().update(software).set({ published: true }).where(eq(software.id, item.id));
+  assert.equal((await cleanup("schedule", { slug, providers: ["baidu", "pan123", "xunlei"] })).status, 200);
+  assert.equal((await (await cleanup("claim", { slug, provider: "baidu" })).json()).job, null);
+  assert.equal((await (await cleanup("claim", { slug, provider: "xunlei" })).json()).job, null);
+  const lease = await (await cleanup("claim", { slug, provider: "pan123" })).json();
+  assert.ok(lease.job);
+  assert.equal(lease.job.version, "v2");
+  assert.deepEqual(lease.job.fileNames, [packageInfo("v2").fileName]);
+  assert.deepEqual(lease.job.retiredVersions, ["v1"]);
+  assert.equal((await (await cleanup("claim", { slug, provider: "pan123" })).json()).job, null);
+  assert.equal((await (await cleanup("check", { ...lease.job, oldVersion: "v1" })).json()).current, true);
+  assert.equal((await cleanup("finish", { lease: lease.job.lease, retiredVersions: ["v1"] })).status, 200);
+  assert.deepEqual([...(await retired())], []);
+  const history = await pgClient()`SELECT provider, version FROM mirror_cleanup_history WHERE software_id = ${item.id}`;
+  assert.deepEqual([...history], [{ provider: "pan123", version: "v1" }]);
+  // Same version already checked: routine schedule without slug skips re-queuing.
+  assert.equal((await cleanup("schedule", { providers: ["pan123"] })).status, 200);
+  assert.equal((await (await cleanup("claim", { slug, provider: "pan123" })).json()).job, null);
   assert.equal((await post(release("v3", "v2"))).status, 200);
+  assert.equal((await (await cleanup("check", { ...lease.job, oldVersion: "v1" })).json()).current, false);
+  // Cutover on published software automatically queues cleanup for the superseded version.
+  const nextPan123V3 = "https://www.123pan.com/s/v3-pan123";
+  assert.equal((await post(upload("pan123", "v3", nextPan123V3))).status, 200);
+  const v3Lease = await (await cleanup("claim", { slug, provider: "pan123" })).json();
+  assert.ok(v3Lease.job);
+  assert.equal(v3Lease.job.version, "v3");
+  assert.deepEqual(v3Lease.job.retiredVersions, ["v2"]);
+  assert.equal((await cleanup("finish", { lease: v3Lease.job.lease, retiredVersions: ["v2"] })).status, 200);
+  assert.deepEqual([...(await retired())], []);
   const nextBaidu = await app.request(`/api/worker/software?q=${slug}&mirror=missing_baidu`, { headers });
   assert.equal(nextBaidu.status, 200);
   assert.equal((await nextBaidu.json()).items[0]?.slug, slug);

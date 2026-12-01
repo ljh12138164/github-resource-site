@@ -449,11 +449,7 @@ export async function checkBaiduShareLink(
   }
 }
 
-export async function trashRetiredBaiduFolder(oldPath: string, replacementPath: string) {
-  if (!oldPath.startsWith("/apps/bypy/oss-index/") || oldPath === replacementPath ||
-      path.posix.dirname(oldPath) !== path.posix.dirname(replacementPath)) {
-    throw new Error("百度网盘旧目录与当前目录不匹配");
-  }
+export async function openBaiduCleanupSession() {
   const session = await keepAliveBaiduCookie();
   if (!session.valid || !session.cookie) throw new Error("百度网盘会话不可用");
   const params = { clienttype: "0", app_id: "250528", web: "1", bdstoken: session.bdstoken || "" };
@@ -469,21 +465,34 @@ export async function trashRetiredBaiduFolder(oldPath: string, replacementPath: 
     }
     return data.list;
   };
+  const trash = async (oldPath: string) => {
+    const query = new URLSearchParams({ ...params, opera: "delete", async: "0" });
+    const res = await fetch(`https://pan.baidu.com/api/filemanager?${query}`, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ filelist: JSON.stringify([{ path: oldPath }]) }),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
+    });
+    const result = await res.json() as { errno?: number };
+    if (!res.ok || result.errno !== 0) throw new Error("百度网盘移动到回收站失败");
+  };
+  return { list, trash };
+}
+
+export async function trashRetiredBaiduFolder(oldPath: string, replacementPath: string) {
+  if (!oldPath.startsWith("/apps/bypy/oss-index/") || oldPath === replacementPath ||
+      path.posix.dirname(oldPath) !== path.posix.dirname(replacementPath)) {
+    throw new Error("百度网盘旧目录与当前目录不匹配");
+  }
+  const { list, trash } = await openBaiduCleanupSession();
   const parentPath = path.posix.dirname(oldPath);
   if (!(await list(parentPath)).some((item) => item.path === oldPath && item.isdir === 1)) return;
   if (!(await list(replacementPath)).some((item) => item.isdir === 0)) {
     throw new Error("百度网盘当前版本目录没有安装包");
   }
-  const query = new URLSearchParams({ ...params, opera: "delete", async: "0" });
-  const res = await fetch(`https://pan.baidu.com/api/filemanager?${query}`, {
-    method: "POST",
-    headers,
-    body: new URLSearchParams({ filelist: JSON.stringify([{ path: oldPath }]) }),
-    signal: AbortSignal.timeout(15_000),
-    redirect: "error",
-  });
-  const result = await res.json() as { errno?: number };
-  if (!res.ok || result.errno !== 0 || (await list(parentPath)).some((item) => item.path === oldPath)) {
+  await trash(oldPath);
+  if ((await list(parentPath)).some((item) => item.path === oldPath)) {
     throw new Error("百度网盘旧目录仍待确认");
   }
 }

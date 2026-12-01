@@ -9,6 +9,9 @@ import { z } from "zod";
 import { idParam, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
 import {
   PACKAGE_SYNC_BATCH_SIZE,
+  mirrorCleanupClaimInput,
+  mirrorCleanupJobSchema,
+  mirrorCleanupScheduleInput,
   workerIngestInput,
   workerSoftwareCreateInput,
   workerSoftwareListQuery,
@@ -26,6 +29,9 @@ import {
 import { mirrorNeedsSync, storeReleasePackages } from "@openpick/server-core/catalog-store";
 import { isBaiduSensitiveSoftware } from "@openpick/server-core/baidu";
 import { db, pgClient, software, softwarePackages } from "@openpick/server-core/db";
+import {
+  scheduleMirrorCleanup, hasMirrorCleanupJobs, claimMirrorCleanupJob, isMirrorCleanupCurrent, finishMirrorCleanupJob,
+} from "@openpick/server-core/mirror-cleanup";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "@openpick/server-core/github";
 import { resolvePublicOrigin } from "./public-origin.ts";
 import {
@@ -555,7 +561,36 @@ export const workerApi = new Hono()
       WHERE bucket_id = ${config.accountId + "/" + config.bucket}` : [];
     const mirrorQueue = await client`
       SELECT provider, count(*)::int AS pending FROM retired_mirror_folders GROUP BY provider`;
-    return c.json({ r2: r2 ?? null, mirrorQueue, mediaInventoryRunning }, 200);
+    const queuedJobs = await client`
+      SELECT provider, count(*)::int AS pending FROM mirror_cleanup_jobs GROUP BY provider`;
+    const recent = await client`
+      SELECT s.slug, h.provider, h.version, h.checked_at FROM mirror_cleanup_history h
+      JOIN software s ON s.id = h.software_id ORDER BY h.checked_at DESC LIMIT 20`;
+    return c.json({ r2: r2 ?? null, mirrorQueue, queuedJobs, recent, mediaInventoryRunning }, 200);
+  })
+  .post("/mirror-cleanup/schedule", zValidator("json", mirrorCleanupScheduleInput), async (c) => {
+    const { providers, slug } = c.req.valid("json");
+    await scheduleMirrorCleanup(providers, slug);
+    return c.json({ ok: true }, 200);
+  })
+  .get("/mirror-cleanup/available", zValidator("query", mirrorCleanupClaimInput), async (c) =>
+    c.json({ available: await hasMirrorCleanupJobs(c.req.valid("query").provider) }, 200))
+  .post("/mirror-cleanup/claim", zValidator("json", mirrorCleanupClaimInput), async (c) => {
+    const { provider, slug } = c.req.valid("json");
+    return c.json({ job: await claimMirrorCleanupJob(provider, slug) }, 200);
+  })
+  .post("/mirror-cleanup/check", zValidator("json", mirrorCleanupJobSchema.pick({
+    id: true, lease: true, provider: true, version: true, folder: true, shareUrl: true,
+  }).extend({ oldVersion: z.string().min(1).max(80) })), async (c) => {
+    const { oldVersion, ...job } = c.req.valid("json");
+    return c.json({ current: await isMirrorCleanupCurrent(job, oldVersion) }, 200);
+  })
+  .post("/mirror-cleanup/finish", zValidator("json", z.object({
+    lease: z.uuid(), retiredVersions: z.array(z.string().max(80)).max(20),
+  })), async (c) => {
+    const { lease, retiredVersions } = c.req.valid("json");
+    await finishMirrorCleanupJob(lease, retiredVersions);
+    return c.json({ ok: true }, 200);
   })
   .post("/storage-cleanup/preview", (c) => {
     if (!getR2MediaConfig()) return c.json({ error: "R2 媒体存储未配置" }, 503);

@@ -8,7 +8,7 @@ import {
   loadBundledEnvForBuild,
   parseDotEnvContent,
 } from "../apps/worker-desktop/env-loader.mts";
-import { applyBundledEnv, getBundledEnvSummary } from "../apps/worker-desktop/src/main/env.ts";
+import { applyBundledEnv, applyLocalWorkerEnv, getBundledEnvSummary } from "../apps/worker-desktop/src/main/env.ts";
 import {
   DesktopSettingsStore,
   getDefaultDesktopSettings,
@@ -84,6 +84,12 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
     assert.equal(loaded.values.XUNLEI_LOGIN_PHONE, "13800138000");
     assert.equal(loaded.values.XUNLEI_LOGIN_PASSWORD, "xunlei-secret-pass");
     assert.equal("ADMIN_TOKEN" in loaded.values, false);
+    const runtimeEnv: NodeJS.ProcessEnv = { SITE_URL: "https://override.example" };
+    applyLocalWorkerEnv(path.join(tmpRoot, "missing.env"), runtimeEnv);
+    applyLocalWorkerEnv(path.join(tmpRoot, ".env"), runtimeEnv);
+    assert.equal(runtimeEnv.SITE_URL, "https://override.example");
+    assert.equal(runtimeEnv.WORKER_TOKEN, "super-secret-worker-token");
+    assert.equal("ADMIN_TOKEN" in runtimeEnv, false);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

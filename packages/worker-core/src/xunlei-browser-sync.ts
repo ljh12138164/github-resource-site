@@ -6,9 +6,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import { slugSchema, xunleiShareUrlSchema, type Software, type SoftwarePackage } from "@openpick/shared/software";
-import { SAFE_PACKAGE_FILE_NAME_RE } from "@openpick/shared/worker";
+import { SAFE_PACKAGE_FILE_NAME_RE, type MirrorCleanupJob } from "@openpick/shared/worker";
 import { downloadAndHashPackage } from "./baidu.ts";
 import { getMissingPackageSource, recordMissingPackageSource } from "./mirror-source.ts";
+import { hasRemoteXunleiCleanup, runMirrorCleanupJobs, selectRetiredMirrorVersions } from "./mirror-cleanup.ts";
 import {
   acquireCachedPackage,
   materializeCachedFileToPath,
@@ -994,7 +995,6 @@ async function reloadParentFolder(cdp: XunleiCdpClient, parentUrl: string, ctx?:
 
 async function enterOrCreateFolder(cdp: XunleiCdpClient, folderName: string, ctx?: ChallengeContext): Promise<void> {
   await assertLoggedInAndNoChallenge(cdp, ctx);
-  const encoded = JSON.stringify(folderName);
   let exists = await findItemInListWithScroll(cdp, folderName, ctx?.isStopping);
   if (!exists) {
     const parentUrl = await cdp.eval<string>("location.href");
@@ -1013,6 +1013,11 @@ async function enterOrCreateFolder(cdp: XunleiCdpClient, folderName: string, ctx
     }
   }
 
+  await openExistingFolder(cdp, folderName, ctx);
+}
+
+async function openExistingFolder(cdp: XunleiCdpClient, folderName: string, ctx?: ChallengeContext) {
+  const encoded = JSON.stringify(folderName);
   // Click into folder (ensure visible in DOM if list scrolled)
   await cdp.eval(`(() => {
     const link = [...document.querySelectorAll("li.normal-item a[title]")]
@@ -1365,6 +1370,100 @@ async function shareChildFolderAndCaptureUrl(
   }
 }
 
+async function cleanupXunleiFolders(
+  cdp: XunleiCdpClient, ctx: ChallengeContext, job: MirrorCleanupJob, checkCurrent: (oldVersion: string) => Promise<boolean>,
+) {
+  await ensureOnPanRoot(cdp, ctx);
+  const enter = async (name: string) => {
+    if (!await findItemInListWithScroll(cdp, name, ctx.isStopping)) throw new Error(`迅雷目录不存在：${name}`);
+    await openExistingFolder(cdp, name, ctx);
+  };
+  const verifyPath = async (expected: string) => {
+    const actual = await cdp.eval<string>(`(new URLSearchParams(location.search).get("path") || "").replace(/\\/$/, "")`);
+    if (actual !== expected) throw new Error("迅雷目录路径与待清理记录不一致");
+  };
+  const parent = path.posix.dirname(job.folder);
+  await enter(job.root);
+  await enter(job.slug);
+  await verifyPath(parent);
+  const parentUrl = await cdp.eval<string>("location.href");
+  const returnToParent = async () => {
+    const slug = JSON.stringify(job.slug);
+    await cdp.eval(`(() => {
+      const link = [...document.querySelectorAll(".td-breadcrumb__text a")]
+        .find(a => (a.textContent || "").trim() === ${slug});
+      if (!link) throw new Error("未找到迅雷软件目录的面包屑");
+      link.click();
+    })()`);
+    await waitForCondition(() => cdp.eval<boolean>(`location.href === ${JSON.stringify(parentUrl)}`),
+      10_000, "返回迅雷软件目录超时", 400, ctx.isStopping);
+    await waitForFolderListSettled(cdp, ctx.isStopping);
+  };
+  await enter(job.version);
+  await verifyPath(job.folder);
+  const readVisibleNames = () => cdp.eval<string[]>(`[...document.querySelectorAll("li.normal-item a[title]")]
+    .map(a => a.getAttribute("title")).filter(Boolean)`);
+  const files = await readVisibleNames();
+  if (!job.fileNames.every((name) => files.some((file) => matchesUploadedFileName(file, name)))) {
+    throw new Error("迅雷当前版本目录缺少已发布的安装包");
+  }
+
+  await returnToParent();
+  const visible = await readVisibleNames();
+  const candidates = selectRetiredMirrorVersions(job, [...visible, ...job.retiredVersions]);
+  const retired: string[] = [];
+  for (const version of candidates) {
+    await verifyPath(parent);
+    if (!await findItemInListWithScroll(cdp, version, ctx.isStopping)) {
+      if (job.retiredVersions.includes(version)) retired.push(version);
+      continue;
+    }
+    // 先进入目标确认它确实是同一软件下的版本目录。
+    await openExistingFolder(cdp, version, ctx);
+    await verifyPath(`${parent}/${version}`);
+    await returnToParent();
+    if (!await findItemInListWithScroll(cdp, version, ctx.isStopping) || !await checkCurrent(version)) {
+      throw new Error("迅雷目录或线上当前版本已变化");
+    }
+    const encoded = JSON.stringify(version);
+    await cdp.eval(`(() => {
+      const rows = [...document.querySelectorAll("li.normal-item")]
+        .filter(row => row.querySelector("a[title]")?.getAttribute("title") === ${encoded});
+      const button = rows.length === 1 && rows[0].querySelector("a.xlp-action-trash:not(.trash-btn)");
+      if (!button) throw new Error("无法定位唯一的迅雷回收站操作");
+      button.click();
+    })()`);
+    await waitForCondition(
+      () => cdp.eval<boolean>(`(() => {
+        const dialog = [...document.querySelectorAll(".message-box")]
+          .find(el => el.getClientRects().length &&
+            (el.querySelector("p.content")?.textContent || "").includes("放入云盘回收站将自动保留"));
+        const confirm = dialog?.querySelector("#pc-delete-files .btn-group button.btn-confirm");
+        if (!confirm || !confirm.getClientRects().length || confirm.disabled) return false;
+        confirm.click();
+        return true;
+      })()`),
+      5_000, "未出现可确认的迅雷回收站提示", 300, ctx.isStopping,
+    ).catch(async (error) => {
+      await cdp.eval(`(() => {
+        const dialog = [...document.querySelectorAll(".message-box")]
+          .find(el => el.getClientRects().length && (el.textContent || "").includes("确认删除所选文件/文件夹"));
+        dialog?.querySelector("#pc-delete-files .btn-group button.btn-default")?.click();
+      })()`).catch(() => {});
+      throw error;
+    });
+    await waitForCondition(
+      async () => !(await readVisibleNames()).includes(version),
+      10_000, "迅雷旧目录仍可见", 400, ctx.isStopping,
+    );
+    await waitForFolderListSettled(cdp, ctx.isStopping);
+    if (await findItemInListWithScroll(cdp, version, ctx.isStopping)) throw new Error("迅雷旧目录仍可见");
+    retired.push(version);
+  }
+  if (retired.length) console.error(`[xunlei-browser] 已将 ${job.slug} 的旧版移入回收站：${retired.join("、")}`);
+  return retired;
+}
+
 async function fetchJson<T>(
   site: string,
   pathname: string,
@@ -1548,7 +1647,10 @@ export async function runXunleiBrowserSweep(
     );
   }
   hooks?.onTargets?.(slugs);
-  if (!slugs.length) {
+  const cleanupConnection = { siteUrl: site, workerToken: token };
+  const cleanupQueued = opts.publish && opts.all && Boolean(token) && !isStopping() &&
+    await hasRemoteXunleiCleanup(cleanupConnection).catch(() => false);
+  if (!slugs.length && !cleanupQueued) {
     if (opts.all) {
       log("info", "当前所有已发布软件均已存在迅雷网盘链接，本轮无需同步。");
       return { completed: 0, total: 0 };
@@ -1684,6 +1786,15 @@ export async function runXunleiBrowserSweep(
         await recoverAuthOnSameBrowser(error.message);
       } else {
         throw error;
+      }
+    }
+
+    if (cleanupQueued) {
+      try {
+        await runMirrorCleanupJobs(cleanupConnection, "xunlei",
+          (job, checkCurrent) => cleanupXunleiFolders(cdp!, challengeCtx, job, checkCurrent), isStopping);
+      } catch (error) {
+        log("warn", `迅雷旧目录清理暂不可用，下轮重试：${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
@@ -1972,6 +2083,15 @@ export async function runXunleiBrowserSweep(
         } else {
           log("info", `已保留下载目录：${versionDir}`);
         }
+      }
+    }
+    if (completed > 0 && opts.publish && opts.all && Boolean(token) && !isStopping() &&
+        await hasRemoteXunleiCleanup(cleanupConnection).catch(() => false)) {
+      try {
+        await runMirrorCleanupJobs(cleanupConnection, "xunlei",
+          (job, checkCurrent) => cleanupXunleiFolders(cdp!, challengeCtx, job, checkCurrent), isStopping);
+      } catch (error) {
+        log("warn", `迅雷同步后旧目录清理暂不可用，下轮重试：${error instanceof Error ? error.message : String(error)}`);
       }
     }
     return { completed, total: slugs.length };

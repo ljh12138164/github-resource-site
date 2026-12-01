@@ -9,6 +9,7 @@
     "./catalog-store": "./src/catalog-store.ts",
     "./db": "./src/db.ts",
     "./github": "./src/github.ts",
+    "./mirror-cleanup": "./src/mirror-cleanup.ts",
     "./summarize": "./src/summarize.ts"
   },
   "scripts": {
