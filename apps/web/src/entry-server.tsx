@@ -321,6 +321,9 @@ export default {
     if (status === 200 && assetTags.earlyHintsLink) {
       responseHeaders.link = assetTags.earlyHintsLink;
     }
+    if (pathname === "/catalog" && !url.search && !request.headers.has("authorization")) {
+      responseHeaders["cloudflare-cdn-cache-control"] = "public, max-age=600, stale-while-revalidate=3600";
+    }
     return new Response(html, {
       status,
       headers: responseHeaders,

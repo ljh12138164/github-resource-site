@@ -73,6 +73,19 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(filteredHtml, /Notepad4/);
   assert.doesNotMatch(filteredHtml, /"slug":"localsend"/);
 
+  const catalogPage = await fetch(`${origin}/catalog`);
+  assert.equal(catalogPage.status, 200);
+  assert.equal(
+    catalogPage.headers.get("cloudflare-cdn-cache-control"),
+    "public, max-age=600, stale-while-revalidate=3600",
+  );
+  for (const query of ["?q=Notepad4", "?category=network", "?page=2"]) {
+    const variant = await fetch(`${origin}/catalog${query}`);
+    assert.equal(variant.status, 200);
+    assert.equal(variant.headers.get("cloudflare-cdn-cache-control"), null);
+    assert.equal(variant.headers.get("cache-control"), "public, max-age=0, s-maxage=300, stale-while-revalidate=3600");
+  }
+
   const robotsRes = await fetch(`${origin}/robots.txt`);
   assert.equal(robotsRes.status, 200);
   const robotsTxt = await robotsRes.text();
