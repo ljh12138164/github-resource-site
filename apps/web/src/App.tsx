@@ -8,6 +8,7 @@ import { SITE_BRAND_NAME, SITE_SUBTITLE } from "./lib/seo.ts";
 import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
 import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
+import Chat from "./pages/Chat.tsx";
 import CollectionDetail from "./pages/CollectionDetail.tsx";
 import Collections from "./pages/Collections.tsx";
 import Compare from "./pages/Compare.tsx";
@@ -111,6 +112,20 @@ export function AppShell() {
   const { pathname, search } = useLocation();
   const { mode, setMode } = useTheme();
   const [commandOpen, setCommandOpen] = useState(false);
+  const [chatAvailable, setChatAvailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/software-chat")
+      .then((res) => (res.ok ? res.json() : { available: false }))
+      .then((data: { available?: boolean }) => {
+        if (active) setChatAvailable(Boolean(data?.available));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const params = new URLSearchParams(search);
   const isHome = pathname === "/";
@@ -118,6 +133,7 @@ export function AppShell() {
   const isStarsView = pathname === "/catalog" && params.get("sort") === "stars";
   const isCollectionsView = pathname === "/collections" || pathname.startsWith("/collections/");
   const isCompareView = pathname === "/compare" || pathname.startsWith("/compare/");
+  const isChatView = pathname === "/chat";
   const isCatalogMain = pathname === "/catalog" && !isStarsView && !isTrendingView;
 
   useEffect(() => {
@@ -146,16 +162,19 @@ export function AppShell() {
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
       <header className="site-header sticky top-0 z-40 border-b border-ink-faint">
-        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 h-[58px] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6 min-w-0">
-            <Link className="flex items-center gap-2.5 group shrink-0" to="/">
+        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 min-h-[58px] py-2 min-[1120px]:py-0 flex flex-wrap min-[1120px]:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="contents min-[1120px]:flex min-[1120px]:items-center min-[1120px]:gap-6 min-[1120px]:min-w-0">
+            <Link className="flex items-center gap-2.5 group shrink-0 whitespace-nowrap" to="/">
               <BrandLogo />
               <span className="font-display text-lg font-bold tracking-tight text-ink">{SITE_BRAND_NAME}</span>
             </Link>
 
-            <nav className="flex items-center gap-0.5 sm:gap-1" aria-label="主导航">
+            <nav
+              className="order-last w-full min-[1120px]:order-none min-[1120px]:w-auto flex items-center flex-wrap min-[1120px]:flex-nowrap gap-1 pt-1 min-[1120px]:pt-0 border-t border-ink-faint min-[1120px]:border-t-0"
+              aria-label="主导航"
+            >
               <Link
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                   isHome ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
                 to="/"
@@ -163,7 +182,7 @@ export function AppShell() {
                 首页
               </Link>
               <Link
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                   isCatalogMain ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
                 to="/catalog"
@@ -171,7 +190,7 @@ export function AppShell() {
                 软件目录
               </Link>
               <Link
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                   isCollectionsView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
                 to="/collections"
@@ -179,7 +198,7 @@ export function AppShell() {
                 平替合集
               </Link>
               <Link
-                className={`hidden md:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`hidden md:inline-flex whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                   isTrendingView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
                 to="/catalog?sort=trending"
@@ -187,13 +206,23 @@ export function AppShell() {
                 本周热门
               </Link>
               <Link
-                className={`hidden lg:inline-flex px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                className={`hidden lg:inline-flex whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                   isCompareView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
                 }`}
                 to="/compare"
               >
                 软件对比
               </Link>
+              {chatAvailable && (
+                <Link
+                  className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                    isChatView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
+                  }`}
+                  to="/chat"
+                >
+                  AI 找软件
+                </Link>
+              )}
             </nav>
           </div>
 
@@ -224,6 +253,7 @@ export function AppShell() {
           <Route path="/collections/:slug" element={<CollectionDetail />} />
           <Route path="/compare" element={<Compare />} />
           <Route path="/compare/:pair" element={<Compare />} />
+          <Route path="/chat" element={<Chat />} />
           <Route path="/software/:slug" element={<Detail />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

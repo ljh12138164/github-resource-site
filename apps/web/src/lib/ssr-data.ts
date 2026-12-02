@@ -58,6 +58,9 @@ export type InitialPageData =
       suggestions: SoftwareListItem[];
     }
   | {
+      route: "chat";
+    }
+  | {
       route: "not-found";
       pathname: string;
     };

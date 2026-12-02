@@ -98,6 +98,18 @@ GitHub Actions 运行 API、数据库和生产测试，并构建以提交 SHA �
 
 生产目录为 `/opt/stacks/openpick`，Nginx 将 [software.ljhboard.cn](https://software.ljhboard.cn) 转发到 `127.0.0.1:18105`。发布脚本先初始化独立 PostgreSQL 数据库，再启动并验证 Web。新镜像未通过健康检查时，脚本恢复上一个已验证的 Web 镜像。GitHub `production` 环境使用 `DEPLOY_HOST`、`DEPLOY_SSH_KEY`、`DEPLOY_KNOWN_HOSTS` 和 `PUBLIC_URL`。
 
+### AI 找软件与 Wiki 首次发布
+
+发布镜像自带 `017-software-wiki` 和 `018-import-software-wiki`。GitHub Actions 部署时会先建字段和失效触发器，再将 639 张已生成的用途卡按 slug 和源资料 SHA-256 匹配到已发布软件，只填充空卡。迁移记录与写入在同一个 PostgreSQL 事务内提交。发布后，即使重跑工作流也会保留已有卡片。可在生产数据库只读检查覆盖数：
+
+```sql
+SELECT count(*) AS published,
+       count(*) FILTER (WHERE "wikiScenario" <> '') AS ready
+FROM software WHERE published;
+```
+
+Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。切换时让该入口和 Electron worker 的 `LLM_URL` 共用一个 4B 实例，模型别名为 `qwen3.5-4b-chat`，并停止旧 35B 进程。Web 根据 `/v1/models` 核对别名，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。首次发布完成后，运行支持 Wiki 的 Electron worker，它会补齐未匹配的卡片，并在源资料变更后生成新卡。
+
 ## 官方参考
 
 - [Nitro 快速开始](https://nitro.build/docs/quick-start)

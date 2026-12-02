@@ -240,6 +240,7 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
       ilike(software.name, pattern),
       ilike(software.slug, pattern),
       ilike(software.summary, pattern),
+      sql`"wikiScenario" ILIKE ${pattern}`,
       ilike(software.category, pattern),
       ilike(software.platform, pattern),
       ilike(software.repositoryUrl, pattern),

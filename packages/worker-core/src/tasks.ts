@@ -22,6 +22,7 @@ import {
   type ParsedReleaseAsset,
 } from "@openpick/server-core/github";
 import {
+  generateWikiScenario,
   isLlmConfigured,
   summarizeReadmeWithLocalModel,
   summarizeReleaseNotesWithLocalModel,
@@ -37,6 +38,7 @@ import {
   uploadAndSharePackagesToBaidu,
   type BaiduSyncPackage,
 } from "./baidu.ts";
+import { pendingWiki, saveWiki, type WikiTarget } from "@openpick/server-core/wiki";
 import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
@@ -839,6 +841,7 @@ export async function pan123SyncStage(
 }
 
 interface RemoteWorkerState {
+  wikiTargets?: WikiTarget[];
   existingSlugs: string[];
   existingRepos: string[];
   tagPool: string[];
@@ -987,6 +990,32 @@ async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput
       `回传远程写入失败 (${payload.action}:${payload.slug}): HTTP ${res.status}${errBody ? ` ${errBody.slice(0, 120)}` : ""}`,
     );
   }
+}
+
+export async function updateWikiStage(config: WorkerConfig, isStopping: () => boolean, remoteTargets?: WikiTarget[]) {
+  const counts = { updated: 0, failed: 0 };
+  if (config.dryRun || isStopping() || !isLlmConfigured()) return counts;
+  const targets = config.siteUrl ? remoteTargets ?? [] : await pendingWiki(config.summarizeLimit, config.targetSlug);
+  for (const { slug, revision, source } of targets) {
+    if (isStopping()) break;
+    workerStatus.setCurrentTask("summarize", slug, "生成 Wiki 用途");
+    try {
+      const scenario = await generateWikiScenario(source);
+      if (isStopping()) break;
+      if (config.siteUrl) {
+        await postRemoteIngest(config, { action: "wiki", slug, revision, scenario });
+      } else if (!await saveWiki(slug, revision, scenario)) {
+        continue;
+      }
+      counts.updated++;
+    } catch (error) {
+      counts.failed++;
+      workerLogger.warn("wiki", `知识卡更新失败 ${slug}`, { error: String(error) });
+    } finally {
+      workerStatus.clearCurrentTask("summarize");
+    }
+  }
+  return counts;
 }
 
 async function runRemoteAiStages(
@@ -1311,7 +1340,8 @@ async function runRemoteAiStages(
     }
   }
 
-  return { discovered, readmesSynced, summarized, llmFailed, discoveredBaidu, discoveredPan123 };
+  const wiki = await updateWikiStage(config, isStopping, state.wikiTargets);
+  return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed, discoveredBaidu, discoveredPan123 };
 }
 
 async function runRemotePackagesAndMetaStages(
@@ -1869,7 +1899,8 @@ export async function runAiPipelineSweep(
   const readmesSynced = await syncReadmesStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
-  return { discovered, readmesSynced, summarized: summarized + notesSummarized, llmFailed: failed };
+  const wiki = await updateWikiStage(config, isStopping);
+  return { discovered, readmesSynced, summarized: summarized + notesSummarized + wiki.updated, llmFailed: failed + wiki.failed };
 }
 
 /** 独立网盘镜像流水线（网络 IO 密集）：百度与 123 云盘并行上传，与 GPU 发现/总结解耦 */
@@ -1976,6 +2007,7 @@ export async function runWorkerSweep(
   await syncMetaStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
+  const wiki = await updateWikiStage(config, isStopping);
   const mirrorRes = await runMirrorPipelineOnce(config, isStopping);
   await runSnapshotMirrorCleanup(config, isStopping);
 
@@ -1983,10 +2015,10 @@ export async function runWorkerSweep(
     discovered,
     packagesSynced,
     readmesSynced,
-    summarized: summarized + notesSummarized,
+    summarized: summarized + notesSummarized + wiki.updated,
     baiduSynced: mirrorRes.baiduSynced,
     pan123Synced: mirrorRes.pan123Synced,
-    llmFailed: failed,
+    llmFailed: failed + wiki.failed,
     ...(mirrorRes.fatalStopReason ? { fatalStopReason: mirrorRes.fatalStopReason } : {}),
   };
 }

@@ -30,6 +30,10 @@ services:
       DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Run pnpm setup first}
       WORKER_TOKEN: ${WORKER_TOKEN:-}
+      CHAT_LLM_URL: ${CHAT_LLM_URL:-}
+      CHAT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-}
+      CHAT_LLM_FAST_URL: ${CHAT_LLM_FAST_URL:-}
+      CHAT_LLM_FAST_API_KEY: ${CHAT_LLM_FAST_API_KEY:-}
     ports:
       - "127.0.0.1:3100:3000"
     depends_on:

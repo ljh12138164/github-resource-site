@@ -5,6 +5,7 @@ import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
 import { db, software, softwarePackages, closeDb, pgClient } from "@openpick/server-core/db";
+import { getWiki, pendingWiki, saveWiki } from "@openpick/server-core/wiki";
 import { loadWorkerConfig } from "@openpick/worker-core/config";
 import { runWorkerSweep, syncPackagesStage } from "@openpick/worker-core/tasks";
 
@@ -53,6 +54,17 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
   assert.equal(mcpPublish.result.isError, undefined);
   assert.equal(JSON.parse(mcpPublish.result.content[0].text).action, "updated");
 
+  const [initialWiki] = await pendingWiki(1, slug);
+  assert.ok(initialWiki);
+  assert.equal(await saveWiki(slug, initialWiki.revision, "按用途查找工具"), true);
+  assert.equal((await getWiki(slug))?.scenario, "按用途查找工具");
+  await db().update(software).set({ summary: "修改后的软件简介" }).where(eq(software.id, item.id));
+  assert.equal(await getWiki(slug), undefined);
+  assert.equal(await saveWiki(slug, initialWiki.revision, "过期的用途"), false);
+  const [updatedWiki] = await pendingWiki(1, slug);
+  assert.ok(updatedWiki);
+  assert.equal(await saveWiki(slug, updatedWiki.revision, "更新后的用途"), true);
+
   const results = await client.api.software.$get({ query: { q: "集成测试工具", category: "集成测试" } });
   assert.equal(results.status, 200);
   if (results.status !== 200) throw new Error("List failed");
@@ -70,6 +82,7 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
     .from(software)
     .where(eq(software.id, item.id));
   assert.equal(afterClick!.clickCount, 1);
+  assert.equal((await pendingWiki(1, slug)).length, 0);
   assert.equal((await app.request(target, { method: "HEAD" })).status, 302);
   const [afterHead] = await db()
     .select({ clickCount: software.clickCount })
@@ -80,6 +93,7 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
 
   const mcpHide = await callMcp(3, "upsert_software", { ...input, published: false });
   assert.equal(mcpHide.result.isError, undefined);
+  assert.equal(await getWiki(slug), undefined);
   assert.equal((await app.request(target)).status, 404);
   assert.equal((await client.api.software[":slug"].$get({ param: { slug } })).status, 404);
 

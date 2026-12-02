@@ -546,6 +546,16 @@ export function createLangChainModel(
   });
 }
 
+export async function generateWikiScenario(source: string): Promise<string> {
+  const base = buildV1BaseUrl(getLlmBaseUrl());
+  const model = createLangChainModel(base, await resolveModelId(base), undefined, { temperature: 0 });
+  const result = await model.pipe(new StringOutputParser()).invoke([
+    ["system", "仅根据资料，写一句用户寻找此软件时会说的中文用途短语，省略软件名，不超过40字。只输出短语。"],
+    ["human", source],
+  ]);
+  return z.string().trim().min(1).max(160).parse(stripReasoningBlocks(result));
+}
+
 /** 使用 LangChain LCEL 链路对清洗后的 README 执行流式总结、简介提炼与软件类型自动打标 */
 export async function summarizeReadmeWithLocalModel(input: {
   name: string;

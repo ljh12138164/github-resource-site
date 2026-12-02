@@ -2,13 +2,19 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { repositoryInput } from "@openpick/shared/repository";
+import { getWiki } from "@openpick/server-core/wiki";
 import { catalog } from "./catalog.ts";
 import { handleImageProxyRequest } from "./image-proxy.ts";
+import { softwareChat } from "./software-chat.ts";
 import { workerApi } from "./worker-api.ts";
 
 export const app = new Hono()
   .basePath("/api")
   .get("/health", (c) => c.json({ status: "ok" }, 200))
+  .get("/wiki/:slug", async (c) => {
+    const card = await getWiki(c.req.param("slug"));
+    return card ? c.json(card) : c.json({ error: "知识卡尚未生成" }, 404);
+  })
   .get("/img", (c) => handleImageProxyRequest(c.req.raw))
   .post(
     "/repositories/inspect",
@@ -36,6 +42,7 @@ export const app = new Hono()
       }, 200);
     },
   )
+  .route("/software-chat", softwareChat)
   .route("/worker", workerApi)
   .route("/", catalog)
   .notFound((c) => c.json({ error: "接口不存在" }, 404))

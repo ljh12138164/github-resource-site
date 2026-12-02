@@ -524,12 +524,18 @@ export default function Compare() {
                 <span className="text-xs font-semibold text-ink-muted">热门对比组合：</span>
                 <div className="flex flex-wrap gap-2">
                   {presetPairs.map(([a, b]) => (
-                    <Button key={`${a.slug}-${b.slug}`} asChild variant="outline" size="sm">
+                    <Button
+                      key={`${a.slug}-${b.slug}`}
+                      asChild
+                      variant="outline"
+                      size="sm"
+                      className="h-auto max-w-full whitespace-normal text-left py-1.5 flex-wrap"
+                    >
                       <Link to={buildCompareHref([a.slug, b.slug])}>
-                        <span>
+                        <span className="break-words">
                           {a.name} vs {b.name}
                         </span>
-                        <span className="font-mono text-[11px] opacity-70">
+                        <span className="font-mono text-[11px] opacity-70 shrink-0">
                           ({formatStarCount(a.stars)} / {formatStarCount(b.stars)})
                         </span>
                       </Link>

@@ -88,6 +88,7 @@ const mirrorPackageHashes = z.array(z.object({
 })).max(200);
 
 export const workerIngestInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("wiki"), slug: slugSchema, revision: z.uuid(), scenario: z.string().trim().min(1).max(160) }),
   z.object({
     action: z.literal("discover"),
     slug: slugSchema,

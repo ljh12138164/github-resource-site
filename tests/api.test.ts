@@ -17,6 +17,32 @@ const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
 });
 
+test("software chat only opens for the deployed 4B model", async (t) => {
+  const oldUrl = process.env.CHAT_LLM_URL;
+  const oldFastUrl = process.env.CHAT_LLM_FAST_URL;
+  delete process.env.CHAT_LLM_FAST_URL;
+  t.after(() => {
+    if (oldUrl === undefined) delete process.env.CHAT_LLM_URL;
+    else process.env.CHAT_LLM_URL = oldUrl;
+    if (oldFastUrl !== undefined) process.env.CHAT_LLM_FAST_URL = oldFastUrl;
+  });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const ids = new URL(url).hostname === "large.invalid"
+      ? ["qwen3.6-35b-tr2.25-g"]
+      : ["another-model", "qwen3.5-4b-chat"];
+    return Response.json({ data: ids.map(id => ({ id })) });
+  });
+  process.env.CHAT_LLM_URL = "https://large.invalid/v1";
+  assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: false });
+  const refused = await app.request("/api/software-chat", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "LocalSend" }] }),
+  });
+  assert.equal(refused.status, 503);
+  process.env.CHAT_LLM_URL = "https://small.invalid/v1";
+  assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: true });
+});
+
 test("mirror cleanup includes older Cindy folders and excludes linked or newer versions", () => {
   const job = {
     lease: "8df88e9f-d702-4e33-b52b-0215140f9c60", id: 1, provider: "xunlei" as const,

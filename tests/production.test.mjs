@@ -111,7 +111,19 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(rssRes.headers.get("content-type") ?? "", /application\/rss\+xml/);
   const rssXml = await rssRes.text();
   assert.match(rssXml, /<rss version="2\.0"/);
-  assert.match(rssXml, /LocalSend/);
+  const feedItem = rssXml.match(/<item>\s*<title>[^<]+<\/title>\s*<link>([^<]+)<\/link>/);
+  assert.ok(feedItem, "RSS must contain a titled software entry");
+  const feedLink = new URL(feedItem[1]);
+  assert.equal(feedLink.origin, origin);
+  assert.match(feedLink.pathname, /^\/software\/[^/]+$/);
+  assert.equal((await fetch(feedLink)).status, 200);
+
+  const chatPage = await fetch(`${origin}/chat`);
+  assert.equal(chatPage.status, 200);
+  assert.match(await chatPage.text(), /id="__INITIAL_DATA__"[^>]*>\{"route":"chat"\}/);
+  const chatStatus = await fetch(`${origin}/api/software-chat`);
+  assert.equal(chatStatus.status, 200);
+  assert.equal(typeof (await chatStatus.json()).available, "boolean");
 
   const manifestRes = await fetch(`${origin}/manifest.webmanifest`);
   assert.equal(manifestRes.status, 200);

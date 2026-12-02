@@ -32,6 +32,7 @@ import { db, pgClient, software, softwarePackages } from "@openpick/server-core/
 import {
   scheduleMirrorCleanup, hasMirrorCleanupJobs, claimMirrorCleanupJob, isMirrorCleanupCurrent, finishMirrorCleanupJob,
 } from "@openpick/server-core/mirror-cleanup";
+import { pendingWiki, saveWiki } from "@openpick/server-core/wiki";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "@openpick/server-core/github";
 import { resolvePublicOrigin } from "./public-origin.ts";
 import {
@@ -352,6 +353,7 @@ export const workerApi = new Hono()
         syncPackageTargets,
         missingReadmeTargets,
         summarizeTargets,
+        wikiTargets: await pendingWiki(summarizeLimit, slug),
         releaseNotesTargets,
         baiduTargets,
         pan123Targets,
@@ -368,6 +370,11 @@ export const workerApi = new Hono()
     }),
     async (c) => {
       const payload = c.req.valid("json");
+
+      if (payload.action === "wiki") {
+        const saved = await saveWiki(payload.slug, payload.revision, payload.scenario);
+        return saved ? c.json({ ok: true }, 200) : c.json({ error: "软件已修改，请重新生成 Wiki" }, 409);
+      }
 
       if (payload.action === "discover") {
         await ensureTagsInDictionary(payload.tags);
