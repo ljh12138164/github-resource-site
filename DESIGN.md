@@ -1,5 +1,5 @@
 ---
-name: OpenPick — Modular Instrument Rack
+name: SoftRack — Modular Instrument Rack
 description: Tactile hardware-instrument directory system (seed 5d868225) in dual Anodized Charcoal Dark and Brushed Warm Aluminum Light themes with machined keycap controls, safety-orange primary actions, amber Star readouts, and emerald hardware status LEDs.
 colors:
   signal: "#ff5a1f"
@@ -52,13 +52,13 @@ typography:
     lineHeight: 1.5
 ---
 
-# Design System: OpenPick — Modular Instrument Rack
+# Design System: SoftRack — Modular Instrument Rack
 
 **Seed Key:** `5d868225`
 
 ## Overview
 
-OpenPick frames a curated Chinese GitHub open-source desktop & cross-platform software directory as a **Modular Instrument Rack** — anodized matte hardware panels, recessed display wells for live software snapshots, machined keycaps with physical press travel, safety-orange primary actions, amber Star telemetry, and emerald status LEDs.
+SoftRack frames a curated Chinese GitHub open-source desktop & cross-platform software directory as a **Modular Instrument Rack** — anodized matte hardware panels, recessed display wells for live software snapshots, machined keycaps with physical press travel, safety-orange primary actions, amber Star telemetry, and emerald status LEDs.
 
 The system ships with seamless **Dark / Light / System** switching via CSS custom properties (`html[data-theme="dark" | "light"]`) with a zero-flash SSR head script:
 - **Dark (Anodized Matte Charcoal)**: `#121316` chassis, `#181a1f` rack modules, `#0c0d10` recessed wells, `#f3efe6` warm ivory ink, `#ff5a1f` safety orange.

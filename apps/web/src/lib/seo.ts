@@ -8,11 +8,13 @@ import type {
 } from "@openpick/shared/software";
 import { getAvailableMirrors, getCurrentMirrors } from "./download.ts";
 
-export const SITE_BRAND_NAME = "OpenPick";
+export const SITE_BRAND_ZH = "软架";
+export const SITE_BRAND_EN = "SoftRack";
+export const SITE_BRAND_NAME = `${SITE_BRAND_ZH} ${SITE_BRAND_EN}`;
 export const SITE_SUBTITLE = "开源软件精选";
-export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — GitHub 开源软件中文介绍与国内网盘高速下载`;
+export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — GitHub 开源软件中文导读与国内网盘高速下载`;
 export const SITE_DEFAULT_DESC =
-  "OpenPick 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度/123云盘国内高速下载。";
+  "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度/123云盘国内高速下载。";
 
 export const PUBLISHER_SAME_AS = [
   "https://ljhboard.cn",
@@ -91,7 +93,9 @@ function buildPublisherSchema(origin: string): Record<string, unknown> {
   return {
     "@type": "Organization",
     name: `${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
+    alternateName: [SITE_BRAND_ZH, SITE_BRAND_EN],
     url: `${origin}/`,
+    ...(origin ? { logo: `${origin}/favicon.svg` } : {}),
     sameAs: PUBLISHER_SAME_AS,
   };
 }
@@ -200,7 +204,7 @@ export function buildCatalogSeo(
         "@context": "https://schema.org",
         "@type": "WebSite",
         name: `${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
-        alternateName: SITE_BRAND_NAME,
+        alternateName: [SITE_BRAND_ZH, SITE_BRAND_EN, SITE_BRAND_NAME],
         url: `${origin}/`,
         description: SITE_DEFAULT_DESC,
         inLanguage: "zh-CN",

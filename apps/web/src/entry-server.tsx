@@ -282,7 +282,7 @@ export default {
       initialData = { route: "chat" };
       seo = {
         title: `AI 找软件 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
-        description: "通过自然语言描述使用场景与平台需求，检索并推荐 OpenPick 收录的开源软件。",
+        description: "通过自然语言描述使用场景与平台需求，检索并推荐软架 SoftRack 收录的开源软件。",
         canonicalUrl: `${origin}/chat`,
         robots: "noindex, nofollow",
         jsonLd: [],

@@ -1208,7 +1208,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     start_url: string;
     display: string;
   };
-  assert.equal(manifest.short_name, "OpenPick");
+  assert.equal(manifest.short_name, "软架");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.display, "standalone");
 

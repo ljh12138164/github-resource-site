@@ -244,7 +244,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
         ref={heroRef}
         onMouseMove={handleHeroPointerMove}
         className="hero-stage border-b border-ink-faint"
-        aria-label="OpenPick 首页概览"
+        aria-label="软架 SoftRack 首页概览"
       >
         <div className="hero-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
 

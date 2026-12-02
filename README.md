@@ -1,4 +1,4 @@
-# GitHub 开源软件精选站
+# 软架 SoftRack · 开源软件精选
 
 React + Vite + Nitro + Hono，使用 Hono RPC 共享类型、Zod 校验请求。前端为 SPA，未启用 SSR。
 

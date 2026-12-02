@@ -1,6 +1,6 @@
 {
-  "name": "OpenPick · 开源软件精选",
-  "short_name": "OpenPick",
+  "name": "软架 SoftRack · 开源软件精选",
+  "short_name": "软架",
   "description": "精选 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文介绍与国内高速网盘下载。",
   "start_url": "/",
   "display": "standalone",

@@ -150,7 +150,7 @@ export function buildOgCardSvg(payload: OgCardPayload): string {
   const fontFamily =
     "WenQuanYi Zen Hei, Hiragino Sans GB, STHeiti, Noto Sans CJK SC, DejaVu Sans, Liberation Sans, sans-serif";
   const titleLines = wrapTextLines(payload.title, 30, 1);
-  const titleText = titleLines[0] ?? "OpenPick";
+  const titleText = titleLines[0] ?? "软架 SoftRack";
   const titleUnits = Array.from(titleText).reduce((acc, ch) => acc + charUnits(ch), 0);
   const titleFontSize = titleUnits > 24 ? 44 : titleUnits > 18 ? 50 : 56;
 
@@ -226,7 +226,7 @@ export function buildOgCardSvg(payload: OgCardPayload): string {
     )
     .join("\n");
 
-  const footerLeft = payload.footerLeft ?? "OpenPick · 开源软件精选";
+  const footerLeft = payload.footerLeft ?? "软架 SoftRack · 开源软件精选";
   const footerRight = payload.footerRight ?? "开源免费 · 纯净原包无捆绑";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
@@ -251,13 +251,19 @@ export function buildOgCardSvg(payload: OgCardPayload): string {
 
   <!-- Top Brand Header inside Rack -->
   <g transform="translate(88, 72)">
-    <rect width="46" height="46" rx="12" fill="#131C31" stroke="#2a3448" stroke-width="1.5" />
-    <path d="M23 9L36 16.5V30.5L23 38L10 30.5V16.5L23 9Z" fill="#131C31" stroke="#3B82F6" stroke-width="2.4" stroke-linejoin="round" />
-    <path d="M23 9L36 16.5L23 24L10 16.5L23 9Z" fill="#2563EB" fill-opacity="0.45" stroke="#60A5FA" stroke-width="2" stroke-linejoin="round" />
-    <path d="M23 24V38" stroke="#3B82F6" stroke-width="2.4" stroke-linecap="round" />
-    <circle cx="23" cy="24" r="3.2" fill="#10B981" />
-    <text x="62" y="23" font-family="${fontFamily}" font-size="22" font-weight="700" fill="#f3efe6">OpenPick</text>
-    <text x="62" y="43" font-family="${fontFamily}" font-size="14" fill="#969aa3">GitHub 开源软件精选站</text>
+    <!-- 与 public/favicon.svg 同一 64 栅格 -->
+    <g transform="scale(0.71875)">
+      <rect width="64" height="64" rx="15" fill="#121316" stroke="rgba(243, 239, 230, 0.16)" stroke-width="1.5" />
+      <rect x="12" y="14" width="32" height="9" rx="2.5" fill="#353942" />
+      <circle cx="16.5" cy="18.5" r="1.6" fill="#4ade80" />
+      <rect x="12" y="27.5" width="32" height="9" rx="2.5" fill="#0c0d10" />
+      <rect x="21" y="27.5" width="31" height="9" rx="2.5" fill="#ff5a1f" />
+      <rect x="44.5" y="30.5" width="4.5" height="3" rx="1.5" fill="#121316" fill-opacity="0.55" />
+      <rect x="12" y="41" width="32" height="9" rx="2.5" fill="#353942" />
+      <circle cx="16.5" cy="45.5" r="1.6" fill="#4ade80" />
+    </g>
+    <text x="62" y="23" font-family="${fontFamily}" font-size="22" font-weight="700" fill="#f3efe6">软架 SoftRack</text>
+    <text x="62" y="43" font-family="${fontFamily}" font-size="14" fill="#969aa3">开源软件精选</text>
   </g>
 
   <!-- Right Hardware Status LED Pill -->

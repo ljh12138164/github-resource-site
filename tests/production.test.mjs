@@ -127,7 +127,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
 
   const manifestRes = await fetch(`${origin}/manifest.webmanifest`);
   assert.equal(manifestRes.status, 200);
-  assert.equal((await manifestRes.json()).short_name, "OpenPick");
+  assert.equal((await manifestRes.json()).short_name, "软架");
 
   const atomRes = await fetch(`${origin}/atom.xml`);
   assert.equal(atomRes.status, 200);

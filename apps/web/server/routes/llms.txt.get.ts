@@ -55,9 +55,9 @@ export default defineHandler(async (event) => {
   }
 
   const lines = [
-    "# OpenPick · 开源软件精选",
+    "# 软架 SoftRack · 开源软件精选",
     "",
-    "> 精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与迅雷/百度/123云盘国内高速镜像。",
+    "> 软架（SoftRack）精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与迅雷/百度/123云盘国内高速镜像。",
     "",
     ...(totalCount > 0
       ? [

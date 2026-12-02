@@ -4,7 +4,7 @@ import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-do
 import { CommandSearch } from "./components/CommandSearch.tsx";
 import { CompareBar } from "./components/CompareBar.tsx";
 import { CompareProvider } from "./lib/compare.tsx";
-import { SITE_BRAND_NAME, SITE_SUBTITLE } from "./lib/seo.ts";
+import { SITE_BRAND_EN, SITE_BRAND_NAME, SITE_BRAND_ZH, SITE_SUBTITLE } from "./lib/seo.ts";
 import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
 import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
@@ -17,34 +17,13 @@ import Home from "./pages/Home.tsx";
 
 function BrandLogo() {
   return (
-    <svg
-      width="32"
-      height="32"
-      viewBox="0 0 64 64"
-      fill="none"
-      aria-hidden="true"
-      className="shrink-0 rounded-xl transition-transform group-hover:scale-[1.03]"
-    >
-      <rect width="64" height="64" rx="16" fill="#131C31" />
-      <rect x="2" y="2" width="60" height="60" rx="14" stroke="#232832" strokeWidth="2" />
-      <path
-        d="M32 12L50 22.5V41.5L32 52L14 41.5V22.5L32 12Z"
-        fill="#131C31"
-        stroke="#3B82F6"
-        strokeWidth="3.2"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M32 12L50 22.5L32 33L14 22.5L32 12Z"
-        fill="#2563EB"
-        fillOpacity="0.4"
-        stroke="#60A5FA"
-        strokeWidth="2.6"
-        strokeLinejoin="round"
-      />
-      <path d="M32 33V52" stroke="#3B82F6" strokeWidth="3.2" strokeLinecap="round" />
-      <circle cx="32" cy="33" r="4.2" fill="#10B981" />
-    </svg>
+    <img
+      src="/favicon.svg"
+      width={32}
+      height={32}
+      alt=""
+      className="shrink-0 rounded-[8px] transition-transform group-hover:scale-[1.03]"
+    />
   );
 }
 
@@ -166,7 +145,12 @@ export function AppShell() {
           <div className="contents min-[1120px]:flex min-[1120px]:items-center min-[1120px]:gap-6 min-[1120px]:min-w-0">
             <Link className="flex items-center gap-2.5 group shrink-0 whitespace-nowrap" to="/">
               <BrandLogo />
-              <span className="font-display text-lg font-bold tracking-tight text-ink">{SITE_BRAND_NAME}</span>
+              <span className="flex items-baseline gap-1.5">
+                <span className="font-display text-lg font-bold tracking-tight text-ink">{SITE_BRAND_ZH}</span>
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                  {SITE_BRAND_EN}
+                </span>
+              </span>
             </Link>
 
             <nav

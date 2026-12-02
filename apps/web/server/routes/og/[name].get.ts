@@ -16,7 +16,7 @@ function formatHostLabel(origin: string): string {
   try {
     return new URL(origin).host;
   } catch {
-    return "OpenPick";
+    return "SoftRack";
   }
 }
 
@@ -51,7 +51,7 @@ export default defineHandler(async (event) => {
         { label: "覆盖主流平台", value: "Win / Mac / Linux" },
       ],
       footerLeft: hostLabel,
-      footerRight: "OpenPick · 开源免费 · 纯净原包无捆绑",
+      footerRight: "软架 SoftRack · 开源免费 · 纯净原包无捆绑",
     };
   } else if (baseName === "compare") {
     payload = {
@@ -66,7 +66,7 @@ export default defineHandler(async (event) => {
         { label: "安装包支持", value: "多平台架构明细", accent: "verified" },
       ],
       footerLeft: `${hostLabel}/compare`,
-      footerRight: "OpenPick · 开源软件对比",
+      footerRight: "软架 SoftRack · 开源软件对比",
     };
   } else if (baseName.startsWith("compare-")) {
     const pairPart = baseName.slice("compare-".length);
@@ -92,7 +92,7 @@ export default defineHandler(async (event) => {
             accent: "star" as const,
           })),
           footerLeft: `${hostLabel}/compare/${slugs.join("-vs-")}`,
-          footerRight: "OpenPick · 客观数据横向对比",
+          footerRight: "软架 SoftRack · 客观数据横向对比",
         };
       }
     }
@@ -121,7 +121,7 @@ export default defineHandler(async (event) => {
             { label: "下载体验", value: "国内网盘 + 官方源", accent: "verified" },
           ],
           footerLeft: `${hostLabel}/collections/${col.slug}`,
-          footerRight: "OpenPick · 开源平替与装机合集",
+          footerRight: "软架 SoftRack · 开源平替与装机合集",
         };
       }
     }
@@ -154,7 +154,7 @@ export default defineHandler(async (event) => {
           },
         ],
         footerLeft: `${hostLabel}/software/${item.slug}`,
-        footerRight: "OpenPick · 中文导读与原版校验",
+        footerRight: "软架 SoftRack · 中文导读与原版校验",
       };
     }
   }

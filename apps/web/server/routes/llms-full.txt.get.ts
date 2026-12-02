@@ -40,9 +40,9 @@ export default defineHandler(async (event) => {
   }
 
   const lines = [
-    "# OpenPick · 开源软件精选（完整目录）",
+    "# 软架 SoftRack · 开源软件精选（完整目录）",
     "",
-    `> 收录 GitHub 上持续维护的高质量开源桌面与跨平台软件全量索引（共 ${rows.length} 款），简洁导览见 ${origin}/llms.txt。`,
+    `> 软架（SoftRack）收录 GitHub 上持续维护的高质量开源桌面与跨平台软件全量索引（共 ${rows.length} 款），简洁导览见 ${origin}/llms.txt。`,
     "",
     "## 全部已收录开源软件",
     "",
