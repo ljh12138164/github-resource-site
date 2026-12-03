@@ -17,7 +17,7 @@ const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
 });
 
-test("software chat only opens for the deployed 4B model", async (t) => {
+test("software chat accepts 9B and keeps 4B available during rollout", async (t) => {
   const oldUrl = process.env.CHAT_LLM_URL;
   const oldFastUrl = process.env.CHAT_LLM_FAST_URL;
   delete process.env.CHAT_LLM_FAST_URL;
@@ -26,10 +26,15 @@ test("software chat only opens for the deployed 4B model", async (t) => {
     else process.env.CHAT_LLM_URL = oldUrl;
     if (oldFastUrl !== undefined) process.env.CHAT_LLM_FAST_URL = oldFastUrl;
   });
+  const models = new Map([
+    ["large.invalid", ["qwen3.6-35b-tr2.25-g"]],
+    ["small.invalid", ["another-model", "qwen3.5-4b-chat"]],
+    ["new.invalid", ["qwen3.5-9b"]],
+    ["both.invalid", ["qwen3.5-4b-chat", "qwen3.5-9b"]],
+  ]);
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    const ids = new URL(url).hostname === "large.invalid"
-      ? ["qwen3.6-35b-tr2.25-g"]
-      : ["another-model", "qwen3.5-4b-chat"];
+    const ids = models.get(new URL(url).hostname);
+    assert.ok(ids);
     return Response.json({ data: ids.map(id => ({ id })) });
   });
   process.env.CHAT_LLM_URL = "https://large.invalid/v1";
@@ -41,6 +46,10 @@ test("software chat only opens for the deployed 4B model", async (t) => {
   assert.equal(refused.status, 503);
   process.env.CHAT_LLM_URL = "https://small.invalid/v1";
   assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: true });
+  process.env.CHAT_LLM_URL = "https://new.invalid/v1";
+  assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: true });
+  const { resolveModelId } = await import("@openpick/server-core/summarize");
+  assert.equal(await resolveModelId("https://both.invalid/v1"), "qwen3.5-9b");
 });
 
 test("mirror cleanup includes older Cindy folders and excludes linked or newer versions", () => {

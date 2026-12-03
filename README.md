@@ -108,7 +108,7 @@ SELECT count(*) AS published,
 FROM software WHERE published;
 ```
 
-Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。切换时让该入口和 Electron worker 的 `LLM_URL` 共用一个 4B 实例，模型别名为 `qwen3.5-4b-chat`，并停止旧 35B 进程。Web 根据 `/v1/models` 核对别名，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。首次发布完成后，运行支持 Wiki 的 Electron worker，它会补齐未匹配的卡片，并在源资料变更后生成新卡。
+Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。让该入口和 Electron worker 的 `LLM_URL` 共用一个聊天实例，以 `qwen3.5-9b` 发布。Web 和 Electron worker 根据 `/v1/models` 优先使用 9B。切换实例后重启 Electron worker，重新读取模型列表。Web 在切换期间也接受 `qwen3.5-4b-chat`，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。Worker 会为缺失或源资料更新的条目生成 Wiki 卡片，现有卡片可继续参与混合检索。
 
 ## 官方参考
 

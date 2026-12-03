@@ -6,6 +6,7 @@ import { PRESET_TAGS } from "@openpick/shared/software";
 
 let cachedModelId = "";
 let cachedModelBase = "";
+export const preferredChatModelId = "qwen3.5-9b";
 
 function getLlmBaseUrl(): string {
   return (process.env.LLM_URL ?? "").trim().replace(/\/+$/, "");
@@ -53,17 +54,18 @@ export async function resolveModelId(v1Base = buildV1BaseUrl(getLlmBaseUrl())): 
     });
     if (res.ok) {
       const data = (await res.json()) as { data?: Array<{ id?: string }> };
-      const first = data.data?.find((m) => m.id)?.id?.trim();
-      if (first) {
-        cachedModelId = first;
+      const ids = data.data?.map(({ id }) => id?.trim()).filter(Boolean) ?? [];
+      const modelId = ids.includes(preferredChatModelId) ? preferredChatModelId : ids[0];
+      if (modelId) {
+        cachedModelId = modelId;
         cachedModelBase = v1Base;
-        return first;
+        return modelId;
       }
     }
   } catch {
     // Fallback to qwen3.5-9b if /v1/models is unreachable.
   }
-  return "qwen3.5-9b";
+  return preferredChatModelId;
 }
 
 /** 剥离部分思考模型在未完全关闭 reasoning 时输出的内嵌 `<think>...</think>` 或未闭合 `<think>` 思维链 */
