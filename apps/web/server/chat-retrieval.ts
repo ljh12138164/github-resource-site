@@ -81,8 +81,9 @@ export async function retrieveSoftware(question: string, previousQuestion = "") 
     SELECT slug, name, left(summary, 200) AS summary, platform, tags, "wikiScenario" AS scenario,
       left("aiSummary", 900) AS body, "previewImageUrl", "wikiRevision" AS revision
     FROM software WHERE published ORDER BY id`;
-  const lexical = lexicalRanking(sources, question, previousQuestion);
+  // Let the embedding response settle before synchronous catalog tokenization.
   const match = await semantic;
+  const lexical = lexicalRanking(sources, question, previousQuestion);
   let ranked = lexical;
   if (match) {
     const [query, vectors] = match;
