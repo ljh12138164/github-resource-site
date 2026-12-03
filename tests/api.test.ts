@@ -31,6 +31,8 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
     ["small.invalid", ["another-model", "qwen3.5-4b-chat"]],
     ["new.invalid", ["qwen3.5-9b"]],
     ["both.invalid", ["qwen3.5-4b-chat", "qwen3.5-9b"]],
+    ["gateway.invalid", ["llama-embed/openpick-embed", "llama-chat/qwen3.5-4b-chat"]],
+    ["embed-only.invalid", ["llama-embed/openpick-embed"]],
   ]);
   t.mock.method(globalThis, "fetch", async (url: string) => {
     const hostname = new URL(url).hostname;
@@ -43,6 +45,11 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
   });
   process.env.CHAT_LLM_URL = "https://large.invalid/v1";
   assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: false });
+  process.env.CHAT_LLM_URL = "https://embed-only.invalid/v1";
+  assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: false });
+  process.env.CHAT_LLM_URL = "https://gateway.invalid/v1";
+  assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: true });
+  process.env.CHAT_LLM_URL = "https://large.invalid/v1";
   const refused = await app.request("/api/software-chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ messages: [{ role: "user", content: "LocalSend" }] }),

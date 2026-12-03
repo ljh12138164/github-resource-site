@@ -46,8 +46,11 @@ function availableModel(config: NonNullable<ReturnType<typeof modelConfig>>) {
       data: z.array(z.object({ id: z.string().min(1), aliases: z.array(z.string()).optional() })),
     }).safeParse(await response.json());
     if (!payload.success) return undefined;
-    if (payload.data.data.some(offersPreferredChatModel)) return preferredChatModelId;
-    return payload.data.data.find(({ id }) => id === "qwen3.5-4b-chat")?.id;
+    const models = payload.data.data;
+    const routedPreferred = models.find(({ id }) => id === `llama-chat/${preferredChatModelId}`);
+    if (routedPreferred) return routedPreferred.id;
+    if (models.some(offersPreferredChatModel)) return preferredChatModelId;
+    return models.find(({ id }) => id === "llama-chat/qwen3.5-4b-chat" || id === "qwen3.5-4b-chat")?.id;
   }).catch(() => undefined);
   health.set(config.base, { expires: Date.now() + 15_000, probe });
   return probe;
