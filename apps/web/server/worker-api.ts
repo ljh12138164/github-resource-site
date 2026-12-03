@@ -44,7 +44,7 @@ import {
   rehostImageBufferToR2,
 } from "./r2-media.ts";
 import { invalidateCatalogMetaCache } from "./catalog-queries.ts";
-import { notifySearchEnginesAsync } from "./search-push.ts";
+import { notifySearchEnginesAsync, purgeSoftwareDetailCache } from "./search-push.ts";
 
 // 远程 Worker API 必须显式配置独立的 WORKER_TOKEN，禁止回退接受仅限本地的 ADMIN_TOKEN
 const workerAuth = bearerAuth({
@@ -555,6 +555,9 @@ export const workerApi = new Hono()
         return c.json({ error: "镜像安装包已过期或分享链接未生成" }, 409);
       }
       invalidateCatalogMetaCache();
+      if (existing.published) {
+        await purgeSoftwareDetailCache(resolvePublicOrigin(c.req.raw), existing.slug);
+      }
       return c.json({ ok: true }, 200);
     },
   )

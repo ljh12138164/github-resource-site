@@ -383,6 +383,27 @@ test("a release keeps working mirrors until each provider completes its own uplo
   assert.equal((await post(release("v3", "v2"))).status, 200);
   assert.equal((await (await cleanup("check", { ...lease.job, oldVersion: "v1" })).json()).current, false);
   // Cutover on published software automatically queues cleanup for the superseded version.
+  const publicUrl = "https://software.example.test";
+  const purgeEnv = {
+    PUBLIC_URL: publicUrl,
+    CLOUDFLARE_API_TOKEN: "cache-purge-test",
+    CLOUDFLARE_ZONE_ID: "cache-zone",
+  };
+  for (const [name, value] of Object.entries(purgeEnv)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const purges: Array<{ url: string; body: unknown; versions: unknown }> = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    purges.push({ url, body: JSON.parse(String(init?.body)), versions: (await readCatalog()).mirrorVersions });
+    return new Response(null, { status: purges.length === 1 ? 200 : 503 });
+  });
+  assert.equal((await post(upload("xunlei", "v2"))).status, 409);
+  assert.equal(purges.length, 0);
   const nextXunleiV3 = "https://pan.xunlei.com/s/v3-xunlei";
   assert.equal((await post(upload("xunlei", "v3", nextXunleiV3))).status, 200);
   const v3Lease = await (await cleanup("claim", { slug, provider: "xunlei" })).json();
@@ -394,6 +415,15 @@ test("a release keeps working mirrors until each provider completes its own uplo
   const nextBaidu = await app.request(`/api/worker/software?q=${slug}&mirror=missing_baidu`, { headers });
   assert.equal(nextBaidu.status, 200);
   assert.equal((await nextBaidu.json()).items[0]?.slug, slug);
+  assert.equal((await post(upload("baidu", "v3", "https://pan.baidu.com/s/1v3-baidu"))).status, 200);
+  const purgeRequest = {
+    url: "https://api.cloudflare.com/client/v4/zones/cache-zone/purge_cache",
+    body: { files: [`${publicUrl}/software/${slug}`] },
+  };
+  assert.deepEqual(purges, [
+    { ...purgeRequest, versions: { baidu: "v1", xunlei: "v3" } },
+    { ...purgeRequest, versions: { baidu: "v3", xunlei: "v3" } },
+  ]);
 
   await pgClient()`INSERT INTO r2_media_cleanup_candidates (bucket_id, object_key, object_modified_at, first_unreferenced_at)
     VALUES ('test/cutover', ${key}, now() - interval '30 days', now() - interval '8 days')`;

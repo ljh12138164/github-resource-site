@@ -25,9 +25,42 @@ export function buildSoftwarePushUrls(origin: string, slugs: readonly string[]):
   return Array.from(urls);
 }
 
+async function purgeCloudflareFiles(
+  files: readonly string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<SearchPushResult["cloudflare"]> {
+  const cfToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  const cfZoneId = process.env.CLOUDFLARE_ZONE_ID?.trim();
+  if (!files.length || !cfToken || !cfZoneId) return;
+  try {
+    const res = await fetchImpl(
+      `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(cfZoneId)}/purge_cache`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cfToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ files }),
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    void res.body?.cancel().catch(() => {});
+    return { ok: res.ok, status: res.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+export async function purgeSoftwareDetailCache(origin: string, slug: string): Promise<void> {
+  const result = await purgeCloudflareFiles(buildSoftwarePushUrls(origin, [slug]));
+  if (result && !result.ok) {
+    console.warn("[mirror-cache-purge] Cloudflare purge failed", { slug, status: result.status });
+  }
+}
+
 /**
  * 可选清理 Cloudflare 边缘缓存，并向百度搜索资源平台（普通收录 API）与 IndexNow（Bing / Copilot / Yandex / Naver）提交更新 URL。
- * 全部请求均带短超时并吞掉异常，确保绝不阻塞或影响主业务写入。
  */
 export async function pushUrlsToSearchEngines(
   urls: readonly string[],
@@ -38,40 +71,17 @@ export async function pushUrlsToSearchEngines(
 
   const result: SearchPushResult = {};
   const cleanOrigin = origin.replace(/\/+$/, "");
-
-  const cfToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  const cfZoneId = process.env.CLOUDFLARE_ZONE_ID?.trim();
-  if (cfToken && cfZoneId) {
-    try {
-      const files = Array.from(
-        new Set([
-          ...urls,
-          `${cleanOrigin}/`,
-          `${cleanOrigin}/catalog`,
-          `${cleanOrigin}/sitemap.xml`,
-          `${cleanOrigin}/rss.xml`,
-          `${cleanOrigin}/llms.txt`,
-          `${cleanOrigin}/llms-full.txt`,
-        ]),
-      ).slice(0, 30);
-      const res = await fetchImpl(
-        `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(cfZoneId)}/purge_cache`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${cfToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ files }),
-          signal: AbortSignal.timeout(8_000),
-        },
-      );
-      result.cloudflare = { ok: res.ok, status: res.status };
-      void res.body?.cancel().catch(() => {});
-    } catch {
-      result.cloudflare = { ok: false, status: 0 };
-    }
-  }
+  const files = Array.from(new Set([
+    ...urls,
+    `${cleanOrigin}/`,
+    `${cleanOrigin}/catalog`,
+    `${cleanOrigin}/sitemap.xml`,
+    `${cleanOrigin}/rss.xml`,
+    `${cleanOrigin}/llms.txt`,
+    `${cleanOrigin}/llms-full.txt`,
+  ])).slice(0, 30);
+  const cloudflare = await purgeCloudflareFiles(files, fetchImpl);
+  if (cloudflare) result.cloudflare = cloudflare;
 
   const tasks: Promise<void>[] = [];
 
