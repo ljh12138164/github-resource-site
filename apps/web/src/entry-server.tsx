@@ -24,6 +24,7 @@ import { AppShell } from "./App.tsx";
 import { CompareProvider, parseComparePairParam } from "./lib/compare.tsx";
 import {
   SITE_BRAND_NAME,
+  SITE_ICON_URL,
   SITE_SUBTITLE,
   buildCatalogSeo,
   buildCollectionDetailSeo,
@@ -125,8 +126,8 @@ function buildHeadHtml(
     `<link rel="canonical" href="${escapeHtml(seo.canonicalUrl)}" />`,
     seo.prevUrl ? `<link rel="prev" href="${escapeHtml(seo.prevUrl)}" />` : "",
     seo.nextUrl ? `<link rel="next" href="${escapeHtml(seo.nextUrl)}" />` : "",
-    `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`,
-    `<link rel="manifest" href="/manifest.webmanifest" />`,
+    `<link rel="icon" type="image/svg+xml" href="${SITE_ICON_URL}" />`,
+    `<link rel="manifest" href="/manifest.webmanifest?v=2" />`,
     `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(`${SITE_BRAND_NAME} · ${SITE_SUBTITLE} RSS`)}" href="/rss.xml" />`,
     `<link rel="alternate" type="application/atom+xml" title="${escapeHtml(`${SITE_BRAND_NAME} · ${SITE_SUBTITLE} Atom`)}" href="/atom.xml" />`,
     `<link rel="preconnect" href="https://avatars.githubusercontent.com" crossorigin />`,

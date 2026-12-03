@@ -1228,7 +1228,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
 
   const entryServerSrc = await readFile(path.resolve("apps/web/src/entry-server.tsx"), "utf8");
   assert.match(entryServerSrc, /codeva-iemohIq8PX/);
-  assert.match(entryServerSrc, /rel="manifest" href="\/manifest\.webmanifest"/);
+  assert.match(entryServerSrc, /rel="manifest" href="\/manifest\.webmanifest(\?[^"]*)?"/);
   assert.match(entryServerSrc, /type="application\/rss\+xml"[^>]*href="\/rss\.xml"/);
   assert.match(entryServerSrc, /src="\/stats\/script\.js" data-host-url="\/stats"/);
   assert.doesNotMatch(entryServerSrc, /DIRECTION_CONTRACT_COMMENT/);

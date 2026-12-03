@@ -4,7 +4,7 @@ import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-do
 import { CommandSearch } from "./components/CommandSearch.tsx";
 import { CompareBar } from "./components/CompareBar.tsx";
 import { CompareProvider } from "./lib/compare.tsx";
-import { SITE_BRAND_EN, SITE_BRAND_NAME, SITE_BRAND_ZH, SITE_SUBTITLE } from "./lib/seo.ts";
+import { SITE_BRAND_EN, SITE_BRAND_NAME, SITE_BRAND_ZH, SITE_ICON_URL, SITE_SUBTITLE } from "./lib/seo.ts";
 import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
 import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
@@ -18,7 +18,7 @@ import Home from "./pages/Home.tsx";
 function BrandLogo() {
   return (
     <img
-      src="/favicon.svg"
+      src={SITE_ICON_URL}
       width={32}
       height={32}
       alt=""
