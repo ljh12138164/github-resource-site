@@ -1,6 +1,6 @@
 # OpenPick 混合检索（词法 + 向量）Roadmap
 
-> **状态**：路线已确认（待按阶段实施）  
+> **状态**：混合检索已实现，发布验收见 GitHub Actions
 > **已拍板选型**：Mac 本地常驻（**不休眠**）一个轻量 Embedding `llama-server` + PostgreSQL 轻量化存储向量（前期无需切换 `pgvector` 镜像）+ `MiniSearch` 词法与向量 **RRF 混合检索** + 严格超时自动降级。
 
 ---
@@ -31,7 +31,7 @@
   - 通过独立 `launchd` plist（`cn.ljhboard.openpick-embed.plist`）开机自启、保活。
   - **访问链路**：
     - Mac 本地 Electron Worker 构建/增量计算向量：直连 `http://127.0.0.1:8082/v1/embeddings`（零公网往返）。
-    - 北京 ECS Web 端在线计算 Query 向量：经现有 Cloudflare Tunnel 转发（例如 `https://embed.ljhboard.cn/v1` 或同一域名按路径路由，并复用鉴权 Header）。
+    - 北京 ECS Web 端在线计算 Query 向量：经现有 Cloudflare Tunnel 转发（`https://llm.ljhboard.cn/v1/embeddings` 按路径转发到 8082，和现有聊天端点一样无需 API 密钥）。
 
 ### 2.2 向量存储与计算：先轻量化存库 + 内存点积
 - **当前规模（639 → 10,000 款软件）**：
@@ -65,12 +65,14 @@ flowchart LR
   2. 新建 `tests/chat-retrieval-eval.mjs`，输出当前纯 `MiniSearch` 的 `Recall@4`、`MRR` 基线。
   3. 离线对比 `Qwen3-Embedding-0.6B`（Q8_0）与 `EmbeddingGemma-300M`（Q8_0）在 639 条真实数据上的 `Recall@4`、内存占用与单次延迟，最终拍板一款。
 
+使用 648 款已发布软件和 32 条标注问句完成首轮回放。第一名／前四名命中数分别为纯词法 19／26、混合检索（原资料）23／28、混合检索（原资料加 Wiki 短语）23／28。两种混合方案的词法索引均使用 Wiki 短语。线上按已确认方案把 Wiki 短语纳入资料向量。用 `node tests/chat-retrieval-eval.mjs <snapshot directory>` 可重跑排序对照。
+
 ### Phase 1：Mac 本地常驻 Embedding 服务上线
 - **目标**：在 Mac 上独立部署不休眠的 Embedding `llama-server` 并打通 ECS 访问。
 - **任务**：
   1. 下载选定 GGUF 模型到 `~/Library/Application Support/OpenPick/model-embed/`。
   2. 编写 `~/Library/LaunchAgents/cn.ljhboard.openpick-embed.plist`（`KeepAlive: true`、`RunAtLoad: true`、监听 `127.0.0.1:8082`、**不设休眠**）。
-  3. 配置 Cloudflare Tunnel 暴露公网入口，在 ECS `deploy/compose.yaml` 与 `.env` 新增 `CHAT_EMBED_URL` / `CHAT_EMBED_API_KEY`。
+  3. 配置 Cloudflare Tunnel 暴露公网入口，在 ECS `deploy/compose.yaml` 与 `.env` 新增 `CHAT_EMBED_URL=https://llm.ljhboard.cn/v1`。
   4. 验证：Mac 本机与 ECS 容器均可调用 `/v1/embeddings`，确认常驻内存和响应时延稳定。
 
 ### Phase 2：数据库迁移 + Worker 增量写入 + 存量回填
@@ -82,7 +84,7 @@ flowchart LR
   2. 扩展 `packages/server-core/src/wiki.ts` 与 `apps/web/server/worker-api.ts`：
      - `GET /api/worker/state` 增加 `wikiEmbeddingTargets`（筛选 `published AND "wikiScenario" <> '' AND ("wikiEmbedding" IS NULL OR "wikiEmbeddingModel" <> $model)`）。
      - `POST /api/worker/ingest` 新增 `action: "wiki-embedding"`（校验 `revision` 乐观锁，过期返回 `409`）。
-  3. 扩展 `packages/worker-core/src/tasks.ts`：在 `updateWikiStage` 后新增 `updateWikiEmbeddingStage`，读取 `EMBED_URL`（Mac 直连 `http://127.0.0.1:8082/v1`）回传归一化向量。
+  3. 扩展 `packages/worker-core/src/tasks.ts`：在 `updateWikiStage` 后新增 `updateEmbeddingStage`，读取 `EMBED_URL`（Mac 直连 `http://127.0.0.1:8082/v1`）回传归一化向量。
   4. 提供 `pnpm wiki:embed` 批量脚本，完成存量 639 条软件的首次回填（或交由重启后的 Mac Worker 自动消费完毕）。
 
 ### Phase 3：Web 端混合检索（RRF）与无感降级

@@ -5,7 +5,8 @@ import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
 import { db, software, softwarePackages, closeDb, pgClient } from "@openpick/server-core/db";
-import { getWiki, pendingWiki, saveWiki } from "@openpick/server-core/wiki";
+import { getWiki, pendingWiki, saveWiki, pendingEmbeddings, saveEmbedding } from "@openpick/server-core/wiki";
+import { retrieveSoftware } from "../apps/web/server/chat-retrieval.ts";
 import { loadWorkerConfig } from "@openpick/worker-core/config";
 import { runWorkerSweep, syncPackagesStage } from "@openpick/worker-core/tasks";
 
@@ -58,8 +59,28 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
   assert.ok(initialWiki);
   assert.equal(await saveWiki(slug, initialWiki.revision, "按用途查找工具"), true);
   assert.equal((await getWiki(slug))?.scenario, "按用途查找工具");
+  const [embeddingTarget] = await pendingEmbeddings(1, slug);
+  assert.ok(embeddingTarget?.source.includes("按用途查找工具"));
+  const values = Array<number>(1024).fill(0);
+  values[0] = 1;
+  assert.equal(await saveEmbedding(slug, initialWiki.revision, values), true);
+  assert.equal((await pendingEmbeddings(1, slug)).length, 0);
+  const previousBase = process.env.CHAT_EMBED_URL;
+  process.env.CHAT_EMBED_URL = "http://embedding.local/v1";
+  const embeddingFetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ embedding: values }] }));
+  try {
+    assert.equal((await retrieveSoftware("xyzzy"))[0]?.slug, slug);
+    embeddingFetch.mock.mockImplementation(async () => { throw new Error("timeout"); });
+    assert.equal((await retrieveSoftware(slug))[0]?.slug, slug);
+  } finally {
+    embeddingFetch.mock.restore();
+    if (previousBase === undefined) delete process.env.CHAT_EMBED_URL;
+    else process.env.CHAT_EMBED_URL = previousBase;
+  }
   await db().update(software).set({ summary: "修改后的软件简介" }).where(eq(software.id, item.id));
   assert.equal(await getWiki(slug), undefined);
+  assert.equal(await saveEmbedding(slug, initialWiki.revision, values), false);
   assert.equal(await saveWiki(slug, initialWiki.revision, "过期的用途"), false);
   const [updatedWiki] = await pendingWiki(1, slug);
   assert.ok(updatedWiki);

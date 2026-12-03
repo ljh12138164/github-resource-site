@@ -32,7 +32,8 @@ import { db, pgClient, software, softwarePackages } from "@openpick/server-core/
 import {
   scheduleMirrorCleanup, hasMirrorCleanupJobs, claimMirrorCleanupJob, isMirrorCleanupCurrent, finishMirrorCleanupJob,
 } from "@openpick/server-core/mirror-cleanup";
-import { pendingWiki, saveWiki } from "@openpick/server-core/wiki";
+import { embeddingVersion } from "@openpick/server-core/embedding";
+import { pendingEmbeddings, saveEmbedding, pendingWiki, saveWiki } from "@openpick/server-core/wiki";
 import { extractReadmeSnapshotUrl, isRedistributableLicense } from "@openpick/server-core/github";
 import { resolvePublicOrigin } from "./public-origin.ts";
 import {
@@ -353,6 +354,7 @@ export const workerApi = new Hono()
         syncPackageTargets,
         missingReadmeTargets,
         summarizeTargets,
+        wikiEmbeddingTargets: await pendingEmbeddings(summarizeLimit, slug),
         wikiTargets: await pendingWiki(summarizeLimit, slug),
         releaseNotesTargets,
         baiduTargets,
@@ -370,6 +372,12 @@ export const workerApi = new Hono()
     }),
     async (c) => {
       const payload = c.req.valid("json");
+
+      if (payload.action === "wiki-embedding") {
+        if (payload.model !== embeddingVersion) return c.json({ error: "Embedding model mismatch" }, 409);
+        const saved = await saveEmbedding(payload.slug, payload.revision, payload.vector);
+        return saved ? c.json({ ok: true }, 200) : c.json({ error: "Stale embedding target" }, 409);
+      }
 
       if (payload.action === "wiki") {
         const saved = await saveWiki(payload.slug, payload.revision, payload.scenario);

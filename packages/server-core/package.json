@@ -10,6 +10,7 @@
     "./db": "./src/db.ts",
     "./github": "./src/github.ts",
     "./mirror-cleanup": "./src/mirror-cleanup.ts",
+    "./embedding": "./src/embedding.ts",
     "./wiki": "./src/wiki.ts",
     "./summarize": "./src/summarize.ts"
   },

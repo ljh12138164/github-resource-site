@@ -83,7 +83,7 @@ export function applyLocalWorkerEnv(
 ): void {
   if (!fs.existsSync(filePath)) return;
   const entries = Object.entries(parseDotEnvContent(fs.readFileSync(filePath, 'utf8')));
-  applyBundledEnv(Object.fromEntries(entries.filter(([key]) => isAllowedBundledEnvKey(key))), targetEnv);
+  applyBundledEnv(Object.fromEntries(entries.filter(([key]) => isAllowedBundledEnvKey(key) || key === 'EMBED_URL')), targetEnv);
 }
 
 /**

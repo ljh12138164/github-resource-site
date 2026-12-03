@@ -16,6 +16,7 @@
     "desktop:package": "pnpm --filter @openpick/worker-desktop package",
     "desktop:make": "pnpm --filter @openpick/worker-desktop make",
     "db:up": "docker compose up -d --wait postgres",
+    "wiki:embed": "node --env-file-if-exists=.env scripts/embed-wiki.mjs",
     "wiki:build": "node --env-file=.env scripts/build-wiki.mjs",
     "db:init": "node --env-file=.env scripts/db.mjs",
     "ai:worker:dev": "bun --env-file=.env run packages/worker-core/src/index.ts",

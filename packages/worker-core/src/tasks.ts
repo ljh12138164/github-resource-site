@@ -38,7 +38,8 @@ import {
   uploadAndSharePackagesToBaidu,
   type BaiduSyncPackage,
 } from "./baidu.ts";
-import { pendingWiki, saveWiki, type WikiTarget } from "@openpick/server-core/wiki";
+import { embedText, embeddingVersion } from "@openpick/server-core/embedding";
+import { pendingEmbeddings, saveEmbedding, pendingWiki, saveWiki, type WikiTarget } from "@openpick/server-core/wiki";
 import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
@@ -841,6 +842,7 @@ export async function pan123SyncStage(
 }
 
 interface RemoteWorkerState {
+  wikiEmbeddingTargets?: WikiTarget[];
   wikiTargets?: WikiTarget[];
   existingSlugs: string[];
   existingRepos: string[];
@@ -989,6 +991,26 @@ async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput
     throw new Error(
       `回传远程写入失败 (${payload.action}:${payload.slug}): HTTP ${res.status}${errBody ? ` ${errBody.slice(0, 120)}` : ""}`,
     );
+  }
+}
+
+async function updateEmbeddingStage(config: WorkerConfig, isStopping: () => boolean, remoteTargets?: WikiTarget[]) {
+  const base = process.env.EMBED_URL;
+  if (!base || config.dryRun || isStopping()) return;
+  const targets = config.siteUrl ? remoteTargets ?? [] : await pendingEmbeddings(config.summarizeLimit, config.targetSlug);
+  for (const { slug, revision, source } of targets) {
+    if (isStopping()) break;
+    try {
+      const vector = Array.from(await embedText(base, source, 15_000));
+      if (isStopping()) break;
+      if (config.siteUrl) {
+        await postRemoteIngest(config, { action: "wiki-embedding", slug, revision, model: embeddingVersion, vector });
+      } else {
+        await saveEmbedding(slug, revision, vector);
+      }
+    } catch (error) {
+      workerLogger.warn("wiki", `向量更新失败 ${slug}`, { error: String(error) });
+    }
   }
 }
 
@@ -1341,6 +1363,7 @@ async function runRemoteAiStages(
   }
 
   const wiki = await updateWikiStage(config, isStopping, state.wikiTargets);
+  await updateEmbeddingStage(config, isStopping, state.wikiEmbeddingTargets);
   return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed, discoveredBaidu, discoveredPan123 };
 }
 
@@ -1900,6 +1923,7 @@ export async function runAiPipelineSweep(
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
   const wiki = await updateWikiStage(config, isStopping);
+  await updateEmbeddingStage(config, isStopping);
   return { discovered, readmesSynced, summarized: summarized + notesSummarized + wiki.updated, llmFailed: failed + wiki.failed };
 }
 
@@ -2008,6 +2032,7 @@ export async function runWorkerSweep(
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
   const wiki = await updateWikiStage(config, isStopping);
+  await updateEmbeddingStage(config, isStopping);
   const mirrorRes = await runMirrorPipelineOnce(config, isStopping);
   await runSnapshotMirrorCleanup(config, isStopping);
 

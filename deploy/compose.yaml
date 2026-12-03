@@ -27,6 +27,7 @@ services:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?}
       WORKER_TOKEN: ${WORKER_TOKEN:?}
       CHAT_LLM_URL: ${CHAT_LLM_URL-https://llm.ljhboard.cn/v1}
+      CHAT_EMBED_URL: ${CHAT_EMBED_URL:-}
       CHAT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-https://software.ljhboard.cn}
       IMGPROXY_URL: ${IMGPROXY_URL:-http://imgproxy:8080}

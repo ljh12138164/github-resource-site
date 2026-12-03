@@ -1,5 +1,6 @@
 import MiniSearch from "minisearch";
 import { pgClient } from "@openpick/server-core/db";
+import { embedText, embeddingQuery, embeddingVersion } from "@openpick/server-core/embedding";
 
 interface Source {
   slug: string;
@@ -21,11 +22,7 @@ function tokenize(text: string) {
     .map(({ segment }) => segment);
 }
 
-export async function retrieveSoftware(question: string, previousQuestion = "") {
-  const sources = await pgClient()<Source[]>`SELECT slug, name, left(summary, 200) AS summary, platform,
-    tags, "wikiScenario" AS scenario, left("aiSummary", 900) AS body, "previewImageUrl"
-    FROM software WHERE published`;
-
+export function lexicalRanking(sources: Source[], question: string, previousQuestion = "") {
   const index = new MiniSearch<Source>({
     idField: "slug",
     fields: ["name", "slug", "scenario", "summary", "platform", "tags", "body"],
@@ -41,8 +38,64 @@ export async function retrieveSoftware(question: string, previousQuestion = "") 
     }
   }
 
+  return [...scores].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([slug]) => String(slug));
+}
+
+export function hybridRanking(lexical: string[], semantic: string[]) {
+  const scores = new Map<string, number>();
+  for (const ranking of [lexical, semantic]) {
+    ranking.slice(0, 20).forEach((slug, index) => {
+      scores.set(slug, (scores.get(slug) ?? 0) + 1 / (61 + index));
+    });
+  }
+  return [...scores.keys()].sort((a, b) => scores.get(b)! - scores.get(a)!);
+}
+
+let vectorCache: { time: number; rows: Map<string, Float32Array> } | undefined;
+async function catalogVectors() {
+  if (vectorCache && Date.now() - vectorCache.time < 30_000) return vectorCache.rows;
+  const results = await pgClient()<Array<{ revision: string; bytes: Buffer }>>`
+    SELECT "wikiRevision" AS revision, "wikiEmbedding" AS bytes FROM software
+    WHERE published AND "wikiEmbeddingModel" = ${embeddingVersion} AND "wikiEmbedding" IS NOT NULL`;
+  const rows = new Map(results.map(({ revision, bytes }) =>
+    [revision, new Float32Array(Uint8Array.from(bytes).buffer)] as const));
+  vectorCache = { time: Date.now(), rows };
+  return rows;
+}
+
+export function semanticRanking(candidates: Array<{ slug: string; vector: Float32Array }>, query: Float32Array) {
+  return candidates.map(({ slug, vector }) => {
+    let score = 0;
+    for (let i = 0; i < query.length; i++) score += query[i]! * vector[i]!;
+    return { slug, score };
+  }).sort((a, b) => b.score - a.score).slice(0, 20).map(({ slug }) => slug);
+}
+
+export async function retrieveSoftware(question: string, previousQuestion = "") {
+  const base = process.env.CHAT_EMBED_URL;
+  const semantic = base ? Promise.all([
+    embedText(base, embeddingQuery(question, previousQuestion), 1500),
+    catalogVectors(),
+  ]).catch(() => undefined) : undefined;
+  const sources = await pgClient()<Array<Source & { revision: string }>>`
+    SELECT slug, name, left(summary, 200) AS summary, platform, tags, "wikiScenario" AS scenario,
+      left("aiSummary", 900) AS body, "previewImageUrl", "wikiRevision" AS revision
+    FROM software WHERE published ORDER BY id`;
+  const lexical = lexicalRanking(sources, question, previousQuestion);
+  const match = await semantic;
+  let ranked = lexical;
+  if (match) {
+    const [query, vectors] = match;
+    const candidates = sources.flatMap(({ slug, revision }) => {
+      const vector = vectors.get(revision);
+      return vector ? [{ slug, vector }] : [];
+    });
+    ranked = hybridRanking(lexical, semanticRanking(candidates, query));
+    console.info("Software retrieval: hybrid", { vectors: candidates.length });
+    const exact = sources.find((s) => [s.slug, s.name].some((v) => v.toLowerCase() === question.trim().toLowerCase()));
+    if (exact) ranked = [exact.slug, ...ranked.filter((slug) => slug !== exact.slug)];
+  }
+  if (base && !match) console.warn("Software retrieval: lexical fallback");
   const bySlug = new Map(sources.map((source) => [source.slug, source]));
-  return [...scores].sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([slug]) => bySlug.get(slug)!);
+  return ranked.slice(0, 4).map((slug) => bySlug.get(slug)!);
 }
