@@ -8,6 +8,10 @@ let cachedModelId = "";
 let cachedModelBase = "";
 export const preferredChatModelId = "qwen3.5-9b";
 
+export function offersPreferredChatModel({ id, aliases }: { id?: string; aliases?: string[] }): boolean {
+  return id?.trim() === preferredChatModelId || (Array.isArray(aliases) && aliases.includes(preferredChatModelId));
+}
+
 function getLlmBaseUrl(): string {
   return (process.env.LLM_URL ?? "").trim().replace(/\/+$/, "");
 }
@@ -53,9 +57,10 @@ export async function resolveModelId(v1Base = buildV1BaseUrl(getLlmBaseUrl())): 
       signal: AbortSignal.timeout(8_000),
     });
     if (res.ok) {
-      const data = (await res.json()) as { data?: Array<{ id?: string }> };
-      const ids = data.data?.map(({ id }) => id?.trim()).filter(Boolean) ?? [];
-      const modelId = ids.includes(preferredChatModelId) ? preferredChatModelId : ids[0];
+      const { data = [] } = (await res.json()) as { data?: Array<{ id?: string; aliases?: string[] }> };
+      const modelId = data.some(offersPreferredChatModel)
+        ? preferredChatModelId
+        : data.find(({ id }) => id?.trim())?.id?.trim();
       if (modelId) {
         cachedModelId = modelId;
         cachedModelBase = v1Base;

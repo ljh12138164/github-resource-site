@@ -1,5 +1,5 @@
 import { ChatOpenAI } from "@langchain/openai";
-import { preferredChatModelId } from "@openpick/server-core/summarize";
+import { offersPreferredChatModel, preferredChatModelId } from "@openpick/server-core/summarize";
 import { createDeepAgent } from "deepagents";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -42,11 +42,12 @@ function availableModel(config: NonNullable<ReturnType<typeof modelConfig>>) {
     signal: AbortSignal.timeout(5_000),
   }).then(async (response) => {
     if (!response.ok) return;
-    const payload = z.object({ data: z.array(z.object({ id: z.string().min(1) })) }).safeParse(await response.json());
+    const payload = z.object({
+      data: z.array(z.object({ id: z.string().min(1), aliases: z.array(z.string()).optional() })),
+    }).safeParse(await response.json());
     if (!payload.success) return undefined;
-    const ids = payload.data.data.map(({ id }) => id);
-    if (ids.includes(preferredChatModelId)) return preferredChatModelId;
-    return ids.find(id => id === "qwen3.5-4b-chat");
+    if (payload.data.data.some(offersPreferredChatModel)) return preferredChatModelId;
+    return payload.data.data.find(({ id }) => id === "qwen3.5-4b-chat")?.id;
   }).catch(() => undefined);
   health.set(config.base, { expires: Date.now() + 15_000, probe });
   return probe;

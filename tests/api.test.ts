@@ -33,7 +33,11 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
     ["both.invalid", ["qwen3.5-4b-chat", "qwen3.5-9b"]],
   ]);
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    const ids = models.get(new URL(url).hostname);
+    const hostname = new URL(url).hostname;
+    if (hostname === "alias.invalid") {
+      return Response.json({ data: [{ id: "qwen3.5-4b-chat", aliases: ["qwen3.5-4b-chat", "qwen3.5-9b"] }] });
+    }
+    const ids = models.get(hostname);
     assert.ok(ids);
     return Response.json({ data: ids.map(id => ({ id })) });
   });
@@ -50,6 +54,7 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
   assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: true });
   const { resolveModelId } = await import("@openpick/server-core/summarize");
   assert.equal(await resolveModelId("https://both.invalid/v1"), "qwen3.5-9b");
+  assert.equal(await resolveModelId("https://alias.invalid/v1"), "qwen3.5-9b");
 });
 
 test("mirror cleanup includes older Cindy folders and excludes linked or newer versions", () => {
