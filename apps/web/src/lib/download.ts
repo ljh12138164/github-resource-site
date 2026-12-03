@@ -7,7 +7,6 @@ export type DownloadPlacement = "hero" | "sticky" | "recommend" | "list" | "side
 export interface MirrorSource {
   xunleiUrl?: string;
   baiduUrl?: string;
-  pan123Url?: string;
 }
 
 export interface AvailableMirror {
@@ -17,7 +16,7 @@ export interface AvailableMirror {
   url: string;
 }
 
-/** 固定网盘主推优先级：迅雷网盘 > 百度网盘 > 123云盘 */
+/** 固定网盘主推优先级：迅雷网盘 > 百度网盘 */
 export const MIRROR_PRIORITY: ReadonlyArray<{
   kind: MirrorChannelKind;
   field: keyof MirrorSource;
@@ -26,7 +25,6 @@ export const MIRROR_PRIORITY: ReadonlyArray<{
 }> = [
   { kind: "xunlei", field: "xunleiUrl", label: "迅雷网盘", shortLabel: "迅雷" },
   { kind: "baidu", field: "baiduUrl", label: "百度网盘", shortLabel: "百度" },
-  { kind: "pan123", field: "pan123Url", label: "123云盘", shortLabel: "123云盘" },
 ];
 
 export function getAvailableMirrors(source: MirrorSource | null | undefined): AvailableMirror[] {

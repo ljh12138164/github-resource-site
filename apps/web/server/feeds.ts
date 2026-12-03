@@ -16,7 +16,6 @@ export interface FeedEntry {
   releaseNotesVersion?: string;
   xunleiUrl: string;
   baiduUrl: string;
-  pan123Url: string;
   updatedAt: string;
 }
 
@@ -39,7 +38,6 @@ function buildEntrySummaryText(item: FeedEntry): string {
   const mirrors: string[] = [];
   if (item.xunleiUrl) mirrors.push("迅雷网盘");
   if (item.baiduUrl) mirrors.push("百度网盘");
-  if (item.pan123Url) mirrors.push("123云盘");
   const mirrorText = mirrors.length ? `国内高速网盘：${mirrors.join(" / ")}` : "GitHub 官方源直链";
   const parts = [
     item.summary,
@@ -73,7 +71,6 @@ export async function queryRecentFeedEntries(limit = 50): Promise<FeedEntry[]> {
         releaseNotesVersion: software.releaseNotesVersion,
         xunleiUrl: software.xunleiUrl,
         baiduUrl: software.baiduUrl,
-        pan123Url: software.pan123Url,
         updatedAt: software.updatedAt,
       })
       .from(software)

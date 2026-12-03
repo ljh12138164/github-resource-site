@@ -17,7 +17,6 @@ export interface SweepHistoryRecord {
   readmesSynced: number;
   summarized: number;
   baiduSynced: number;
-  pan123Synced: number;
   llmFailed: number;
   status: string;
 }
@@ -138,7 +137,6 @@ export class WorkerStateDb {
       readmesSynced: number;
       summarized: number;
       baiduSynced: number;
-      pan123Synced: number;
       llmFailed: number;
       status: "done" | "failed" | "stopped";
     },
@@ -154,7 +152,6 @@ export class WorkerStateDb {
              readmes_synced = ?,
              summarized = ?,
              baidu_synced = ?,
-             pan123_synced = ?,
              llm_failed = ?,
              status = ?
          WHERE id = ?`,
@@ -167,7 +164,6 @@ export class WorkerStateDb {
         opts.readmesSynced,
         opts.summarized,
         opts.baiduSynced,
-        opts.pan123Synced,
         opts.llmFailed,
         opts.status,
         sweepId,
@@ -228,7 +224,7 @@ export class WorkerStateDb {
       .prepare(
         `SELECT id, started_at, finished_at, duration_ms, mode, site_url,
                 discovered, packages_synced, readmes_synced, summarized,
-                baidu_synced, pan123_synced, llm_failed, status
+                baidu_synced, llm_failed, status
          FROM worker_sweeps
          ORDER BY id DESC
          LIMIT ?`,
@@ -247,7 +243,6 @@ export class WorkerStateDb {
       readmesSynced: Number(r.readmes_synced ?? 0),
       summarized: Number(r.summarized ?? 0),
       baiduSynced: Number(r.baidu_synced ?? 0),
-      pan123Synced: Number(r.pan123_synced ?? 0),
       llmFailed: Number(r.llm_failed ?? 0),
       status: String(r.status ?? ""),
     }));

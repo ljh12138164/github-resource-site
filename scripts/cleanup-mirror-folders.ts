@@ -2,16 +2,15 @@ import { closeDb, pgClient } from "@openpick/server-core/db";
 import { parseManagedMirrorFolder } from "@openpick/server-core/catalog-store";
 import { checkBaiduShareLink, trashRetiredBaiduFolder } from "@openpick/server-core/baidu";
 import type { MirrorProvider, MirrorVersions } from "@openpick/shared/software";
-import { trashRetiredPan123Folder } from "@openpick/worker-core/pan123";
 import { openXunleiSession } from "@openpick/worker-core/xunlei-session";
 
-const providers = new Set<string>(["baidu", "pan123", "xunlei"]);
+const providers = new Set<string>(["baidu", "xunlei"]);
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
 const provider = args.find((arg) => arg.startsWith("--provider="))?.slice("--provider=".length) ?? "";
 if (args.some((arg) => arg !== "--apply" && !arg.startsWith("--provider=")) ||
     (provider && !providers.has(provider)) || (apply && !provider)) {
-  throw new Error("Usage: pnpm mirrors:cleanup [--provider=baidu|pan123|xunlei] [--apply]");
+  throw new Error("Usage: pnpm mirrors:cleanup [--provider=baidu|xunlei] [--apply]");
 }
 const graceDays = 7;
 
@@ -74,8 +73,8 @@ try {
       const result = await client.begin(async (tx) => {
         const [item] = await tx<{
           slug: string; version: string; mirrorFolders: MirrorVersions; mirrorVersions: MirrorVersions;
-          baiduUrl: string; pan123Url: string; xunleiUrl: string;
-        }[]>`SELECT slug, version, "mirrorFolders", "mirrorVersions", "baiduUrl", "pan123Url", "xunleiUrl"
+          baiduUrl: string; xunleiUrl: string;
+        }[]>`SELECT slug, version, "mirrorFolders", "mirrorVersions", "baiduUrl", "xunleiUrl"
           FROM software WHERE id = ${candidate.software_id} FOR UPDATE`;
         const kind = candidate.provider;
         const [pending] = await tx`SELECT 1 FROM retired_mirror_folders
@@ -84,7 +83,7 @@ try {
         if (!item || !pending || item.version === candidate.version) return "skipped";
         const replacementPath = item.mirrorFolders[kind];
         const replacementVersion = item.mirrorVersions[kind];
-        const link = { baidu: item.baiduUrl, pan123: item.pan123Url, xunlei: item.xunleiUrl }[kind];
+        const link = { baidu: item.baiduUrl, xunlei: item.xunleiUrl }[kind];
         if (!link || !replacementPath || !replacementVersion || replacementVersion === candidate.version) return "skipped";
         const old = parseManagedMirrorFolder(kind, candidate.path);
         const replacement = parseManagedMirrorFolder(kind, replacementPath);
@@ -95,8 +94,6 @@ try {
         if (kind === "baidu") {
           if ((await checkBaiduShareLink(link)).status !== "ok") throw new Error("百度当前分享未通过验证");
           await trashRetiredBaiduFolder(candidate.path, replacementPath);
-        } else if (kind === "pan123") {
-          await trashRetiredPan123Folder(old.root, item.slug, old.version, replacement.version);
         } else {
           await trashXunleiFolder(old.root, item.slug, old.version, replacement.version);
         }

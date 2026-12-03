@@ -45,7 +45,6 @@ type CatalogPackage = Pick<ParsedReleaseAsset, "os" | "arch" | "format" | "fileN
 
 export const mirrorUrlColumns = {
   baidu: software.baiduUrl,
-  pan123: software.pan123Url,
   xunlei: software.xunleiUrl,
 };
 
@@ -70,7 +69,7 @@ export function parseManagedMirrorFolder(provider: MirrorProvider, folder: strin
       !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(root) ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
       !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(version) ||
-      (provider !== "pan123" && root !== "oss-index")) {
+      root !== "oss-index") {
     return null;
   }
   return { root, slug, version };
@@ -154,7 +153,6 @@ export async function storeReleasePackages(
     if (options?.releaseChanged && version !== current.version) {
       const mirrorVersions: MirrorVersions = { ...current.mirrorVersions };
       if (current.baiduUrl) mirrorVersions.baidu ??= current.version;
-      if (current.pan123Url) mirrorVersions.pan123 ??= current.version;
       if (current.xunleiUrl) mirrorVersions.xunlei ??= current.version;
       await tx.update(software).set({
         ...update,
@@ -175,14 +173,13 @@ export async function storeReleasePackages(
 
 export async function recordPackageMirror(
   item: Pick<typeof software.$inferSelect, "id" | "version">,
-  urls: { baiduUrl?: string; pan123Url?: string; xunleiUrl?: string },
+  urls: { baiduUrl?: string; xunleiUrl?: string },
   packages: ReadonlyArray<{ version: string; fileName: string; sha256: string }>,
   options?: { managedFolder?: string; allowHistorical?: boolean },
 ) {
   const managedFolder = options?.managedFolder;
   const links = {
     ...(urls.baiduUrl ? { baiduUrl: urls.baiduUrl } : {}),
-    ...(urls.pan123Url ? { pan123Url: urls.pan123Url } : {}),
     ...(urls.xunleiUrl ? { xunleiUrl: urls.xunleiUrl } : {}),
   };
   if (Object.keys(links).length === 0 || packages.length === 0 ||
@@ -191,7 +188,6 @@ export async function recordPackageMirror(
   }
   const mirrorVersions: MirrorVersions = {
     ...(urls.baiduUrl ? { baidu: item.version } : {}),
-    ...(urls.pan123Url ? { pan123: item.version } : {}),
     ...(urls.xunleiUrl ? { xunlei: item.version } : {}),
   };
   const primaryHash = packages.find((pkg) => pkg.version === item.version && pkg.sha256)?.sha256;

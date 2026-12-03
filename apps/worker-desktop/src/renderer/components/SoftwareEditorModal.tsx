@@ -41,7 +41,6 @@ interface FormState {
   officialUrl: string;
   baiduUrl: string;
   baiduBlocked: boolean;
-  pan123Url: string;
   xunleiUrl: string;
   sha256: string;
   previewImageUrl: string;
@@ -65,7 +64,6 @@ const EMPTY_FORM: FormState = {
   officialUrl: '',
   baiduUrl: '',
   baiduBlocked: false,
-  pan123Url: '',
   xunleiUrl: '',
   sha256: '',
   previewImageUrl: '',
@@ -90,7 +88,6 @@ function toFormState(item: Software): FormState {
     officialUrl: item.officialUrl,
     baiduUrl: item.baiduUrl,
     baiduBlocked: item.baiduBlocked,
-    pan123Url: item.pan123Url,
     xunleiUrl: item.xunleiUrl,
     sha256: item.sha256,
     previewImageUrl: item.previewImageUrl,
@@ -226,7 +223,6 @@ export function SoftwareEditorModal({
           officialUrl: form.officialUrl.trim(),
           baiduUrl: form.baiduBlocked ? '' : form.baiduUrl.trim(),
           baiduBlocked: form.baiduBlocked,
-          pan123Url: form.pan123Url.trim(),
           xunleiUrl: form.xunleiUrl.trim(),
           sha256: form.sha256.trim(),
           previewImageUrl: form.previewImageUrl.trim(),
@@ -253,7 +249,6 @@ export function SoftwareEditorModal({
           officialUrl: form.officialUrl.trim(),
           baiduUrl: form.baiduBlocked ? '' : form.baiduUrl.trim(),
           baiduBlocked: form.baiduBlocked,
-          pan123Url: form.pan123Url.trim(),
           xunleiUrl: form.xunleiUrl.trim(),
           sha256: form.sha256.trim(),
           previewImageUrl: form.previewImageUrl.trim(),
@@ -549,17 +544,6 @@ export function SoftwareEditorModal({
                     禁止百度网盘同步
                   </label>
                 </div>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-slate-400">123云盘链接</span>
-                  <input
-                    value={form.pan123Url}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, pan123Url: e.target.value }))
-                    }
-                    placeholder="https://www.123pan.cn/s/..."
-                    className="font-mono-code w-full rounded-lg border border-[#242e3d] bg-[#0e131b] px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
-                  />
-                </label>
                 <label className="block space-y-1 text-xs">
                   <span className="text-slate-400">迅雷网盘链接</span>
                   <input

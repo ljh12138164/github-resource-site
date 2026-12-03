@@ -392,8 +392,6 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     checkBaidu: false,
     baiduCheckIntervalMs: 6 * 3600_000,
     versionCheckIntervalMs: 6 * 3600_000,
-    pan123: true,
-    pan123Limit: 2,
     intervalMs: 30_000,
     dryRun: true,
     targetSlug: undefined,
@@ -409,8 +407,8 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     stateDbPath: "data/worker-state.sqlite",
   });
   assert.equal(loadWorkerConfig([]).statusPort, 3810);
-  assert.equal(loadWorkerConfig(["--no-pan123", "--no-state-db"]).pan123, false);
-  assert.equal(loadWorkerConfig(["--no-pan123", "--no-state-db"]).stateDbPath, "");
+  assert.equal(loadWorkerConfig(["--no-baidu", "--no-state-db"]).baidu, false);
+  assert.equal(loadWorkerConfig(["--no-baidu", "--no-state-db"]).stateDbPath, "");
   assert.equal(loadWorkerConfig(["--once", "--check-baidu"]).checkBaidu, true);
   assert.equal(loadWorkerConfig(["--baidu-check-interval=60000"]).baiduCheckIntervalMs, 60_000);
   assert.equal(loadWorkerConfig(["--version-check-interval=120000"]).versionCheckIntervalMs, 120_000);
@@ -448,22 +446,22 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   workerStatus.attachStateDb(stateDb);
   workerStatus.configure({ mode: "remote", siteUrl: "https://software.ljhboard.cn" });
   workerStatus.beginSweep();
-  workerStatus.setPhase("pan123");
-  workerStatus.setQueue("pan123", ["flow-launcher"]);
-  workerStatus.upsertQueueItem("pan123", "flow-launcher", "running", "上传分片 1/2");
-  workerStatus.upsertQueueItem("pan123", "flow-launcher", "done", "已上传并分享");
-  workerStatus.setCurrentTask("pan123", "flow-launcher", "上传中");
+  workerStatus.setPhase("baidu");
+  workerStatus.setQueue("baidu", ["flow-launcher"]);
+  workerStatus.upsertQueueItem("baidu", "flow-launcher", "running", "上传分片 1/2");
+  workerStatus.upsertQueueItem("baidu", "flow-launcher", "done", "已上传并分享");
+  workerStatus.setCurrentTask("baidu", "flow-launcher", "上传中");
   const statusSrv = await startWorkerStatusServer("127.0.0.1", 0);
   try {
     const jsonRes = await fetch(`${statusSrv.url}/api/status`);
     assert.equal(jsonRes.status, 200);
     const snap = await jsonRes.json();
-    assert.equal(snap.phase, "pan123");
+    assert.equal(snap.phase, "baidu");
     assert.equal(snap.currentTask.slug, "flow-launcher");
-    assert.equal(snap.queues.pan123[0].slug, "flow-launcher");
+    assert.equal(snap.queues.baidu[0].slug, "flow-launcher");
     assert.equal(snap.history.recentSweeps.length, 1);
     assert.equal(snap.history.recentTasks.length, 1);
-    assert.equal(snap.history.recentTasks[0].stage, "pan123");
+    assert.equal(snap.history.recentTasks[0].stage, "baidu");
     assert.equal(snap.history.recentTasks[0].status, "done");
 
     const htmlRes = await fetch(`${statusSrv.url}/`);
@@ -484,15 +482,14 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
         packagesSynced: 2,
         readmesSynced: 1,
         summarized: 1,
-        baiduSynced: 0,
-        pan123Synced: 1,
+        baiduSynced: 1,
         llmFailed: 0,
       },
       0,
     );
     const finishedSweeps = stateDb.getRecentSweeps(5);
     assert.equal(finishedSweeps[0].status, "done");
-    assert.equal(finishedSweeps[0].pan123Synced, 1);
+    assert.equal(finishedSweeps[0].baiduSynced, 1);
 
     const { ShareLinkError } = await import("@openpick/worker-core/baidu");
     const { mergeBaiduSetCookies } = await import("@openpick/server-core/baidu");
@@ -521,7 +518,6 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
         readmesSynced: 0,
         summarized: 0,
         baiduSynced: 0,
-        pan123Synced: 0,
         llmFailed: 0,
       },
       0,
@@ -656,7 +652,7 @@ test("remote worker recovers from state timeouts and exits on fatal errors with 
     ["--input-type=module", "--eval", `
       const statuses = ${JSON.stringify(statuses)};
       process.argv = [process.execPath, "packages/worker-core/src/index.ts", "--site-url", "https://worker.invalid",
-        "--token", "test-token", "--interval", "5000", "--no-discover", "--no-baidu", "--no-pan123",
+        "--token", "test-token", "--interval", "5000", "--no-discover", "--no-baidu",
         "--status-port", "0", "--no-state-db", ...${JSON.stringify(once ? ["--once"] : [])}];
 
       // Keep the event loop active even after the worker finishes its cleanup.
@@ -726,7 +722,7 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     assert.equal(badPayload.status, 400);
 
     const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("@openpick/shared/worker");
-    const { catalogQuery, pan123ShareUrlSchema, softwareInput } = await import("@openpick/shared/software");
+    const { catalogQuery, softwareInput } = await import("@openpick/shared/software");
     assert.equal(catalogQuery.parse({ mirror: "xunlei" }).mirror, "xunlei");
     assert.equal(
       softwareInput.parse({
@@ -744,8 +740,6 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
       }).xunleiUrl,
       "https://pan.xunlei.com/s/example?pwd=abcd#",
     );
-    const { buildPan123ShareUrl } = await import("@openpick/worker-core/pan123");
-    assert.equal(buildPan123ShareUrl("abc1-XYZ9", ""), "https://www.123pan.cn/s/abc1-XYZ9");
     const validBaidu = workerIngestInput.parse({
       action: "baidu",
       slug: "localsend",
@@ -821,19 +815,6 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     }) as typeof fetch);
     assert.equal(captchaRes.status, "unknown");
 
-    const validPan123 = workerIngestInput.parse({
-      action: "pan123",
-      slug: "localsend",
-      pan123Url: buildPan123ShareUrl("abc1-XYZ9"),
-      packageHashes: [{ version: "1.18.2", fileName: "LocalSend.exe", sha256: "b".repeat(64) }],
-    });
-    assert.equal(validPan123.action, "pan123");
-    assert.equal(pan123ShareUrlSchema.parse("https://www.123865.com/s/abc1-XYZ9"), "https://www.123865.com/s/abc1-XYZ9");
-    assert.equal(
-      pan123ShareUrlSchema.parse("https://1852367281.share.123pan.cn/123pan/rIIMvd-yG3Kv"),
-      "https://1852367281.share.123pan.cn/123pan/rIIMvd-yG3Kv",
-    );
-    assert.throws(() => pan123ShareUrlSchema.parse("https://evil.example/s/abc1"));
     const xunlei = {
       action: "xunlei",
       slug: "notepad4",
@@ -996,7 +977,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       officialUrl: "https://github.com/localsend/localsend/releases",
       baiduUrl: "",
       baiduBlocked: false,
-      pan123Url: "",
       xunleiUrl: "",
       sha256: "",
       readme: "",
@@ -1035,11 +1015,10 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   const { getAvailableMirrors } = await import("../apps/web/src/lib/download.ts");
   assert.deepEqual(
     getAvailableMirrors({
-      pan123Url: "https://www.123pan.cn/s/abc",
       baiduUrl: "https://pan.baidu.com/s/def",
       xunleiUrl: "https://pan.xunlei.com/s/ghi",
     }).map((m) => m.kind),
-    ["xunlei", "baidu", "pan123"],
+    ["xunlei", "baidu"],
   );
 
   const mirroredDetailSeo = buildDetailSeo(
@@ -1058,7 +1037,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       officialUrl: "https://github.com/localsend/localsend/releases",
       baiduUrl: "https://pan.baidu.com/s/def",
       baiduBlocked: false,
-      pan123Url: "https://www.123pan.cn/s/abc",
       xunleiUrl: "https://pan.xunlei.com/s/ghi",
       sha256: "",
       readme: "",
@@ -1074,7 +1052,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     origin,
   );
   assert.match(mirroredDetailSeo.title, /迅雷\/百度网盘/);
-  assert.match(mirroredDetailSeo.description, /迅雷网盘、百度网盘、123云盘/);
+  assert.match(mirroredDetailSeo.description, /迅雷网盘、百度网盘/);
   assert.equal(mirroredDetailSeo.image, `${origin}/og/localsend.png`);
   assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).screenshot, undefined);
   assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).applicationCategory, "DeveloperApplication");
@@ -1131,7 +1109,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
         officialUrl: "https://github.com/localsend/localsend/releases",
         baiduUrl: "https://pan.baidu.com/s/def",
         baiduBlocked: false,
-        pan123Url: "https://www.123pan.cn/s/abc",
         xunleiUrl: "https://pan.xunlei.com/s/ghi",
         sha256: "",
         readme: "",
@@ -1781,10 +1758,8 @@ test("confirmed download 404s cool down both mirror queues and trigger a rescan 
   assert.equal(ingests[0]?.packages[0]?.fileName, "replacement-x64.exe");
 
   await runBackgroundMaintenanceOnce(config, () => false);
-  for (const param of ["excludeBaiduSlugs", "excludePan123Slugs"]) {
-    assert.equal(stateUrls[0]?.searchParams.get(param), "same-tag-repair,still-missing");
-    assert.equal(stateUrls[1]?.searchParams.get(param), "still-missing");
-  }
+  assert.equal(stateUrls[0]?.searchParams.get("excludeBaiduSlugs"), "same-tag-repair,still-missing");
+  assert.equal(stateUrls[1]?.searchParams.get("excludeBaiduSlugs"), "still-missing");
   assert.equal(ingests.length, 1);
 });
 
@@ -2340,7 +2315,6 @@ test("RSS & Atom feed builders emit valid XML with release notes and mirrors", a
       releaseNotesVersion: "v1.18.2",
       xunleiUrl: "https://pan.xunlei.com/s/test",
       baiduUrl: "",
-      pan123Url: "",
       updatedAt: "2026-12-01T08:00:00.000Z",
     },
   ];

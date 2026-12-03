@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadBaiduWebCookie } from '@openpick/server-core/baidu';
 import { hasBypyAuth } from '@openpick/worker-core/baidu';
-import { hasPan123Config } from '@openpick/worker-core/pan123';
 import { isAllowedBundledEnvKey, parseDotEnvContent } from '../../env-loader.mts';
 import type { BundledEnvSummary } from '../shared/ipc.ts';
 
@@ -112,12 +111,10 @@ export function getBundledEnvSummary(
         ? timeoutRaw
         : 600_000,
     xunleiPhoneMasked: maskAccount(env.XUNLEI_LOGIN_PHONE),
-    pan123AccountMasked: maskAccount(env.PAN123_PASSPORT),
     flags: {
       workerToken: Boolean(env.WORKER_TOKEN?.trim()),
       llmApiKey: Boolean(env.LLM_API_KEY?.trim()),
       githubToken: Boolean(env.GITHUB_TOKEN?.trim()),
-      pan123: hasPan123Config(env),
       xunleiLogin: Boolean(
         env.XUNLEI_LOGIN_PHONE?.trim() && env.XUNLEI_LOGIN_PASSWORD?.trim(),
       ),

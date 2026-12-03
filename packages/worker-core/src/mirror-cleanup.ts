@@ -5,7 +5,6 @@ import type { MirrorProvider } from "@openpick/shared/software";
 import { mirrorCleanupJobSchema, type MirrorCleanupJob } from "@openpick/shared/worker";
 import type { WorkerConfig } from "./config.ts";
 import { workerLogger } from "./logger.ts";
-import { hasPan123Config, listPan123CleanupFolders, trashRetiredPan123Folder } from "./pan123.ts";
 
 type Connection = Pick<WorkerConfig, "siteUrl" | "workerToken">;
 type RunProviderCleanup = (job: MirrorCleanupJob, checkCurrent: (oldVersion: string) => Promise<boolean>) => Promise<string[]>;
@@ -96,20 +95,8 @@ async function cleanupBaidu(job: MirrorCleanupJob, checkCurrent: (oldVersion: st
   return [...new Set([...retired, ...job.retiredVersions.filter((name) => !folders.includes(name))])].slice(0, 20);
 }
 
-async function cleanupPan123(job: MirrorCleanupJob, checkCurrent: (oldVersion: string) => Promise<boolean>) {
-  const { folders, files } = await listPan123CleanupFolders(job.root, job.slug, job.version);
-  if (!job.fileNames.every((name) => files.includes(name))) throw new Error("123 云盘当前版本目录缺少安装包");
-  const retired: string[] = [];
-  for (const version of selectRetiredMirrorVersions(job, folders)) {
-    if (!await checkCurrent(version)) throw new Error("123 云盘当前版本已变更");
-    await trashRetiredPan123Folder(job.root, job.slug, version, job.version);
-    retired.push(version);
-  }
-  return [...new Set([...retired, ...job.retiredVersions.filter((name) => !folders.includes(name))])].slice(0, 20);
-}
-
 export async function runSnapshotMirrorCleanup(
-  config: Pick<WorkerConfig, "siteUrl" | "workerToken" | "dryRun" | "targetSlug" | "baidu" | "pan123">,
+  config: Pick<WorkerConfig, "siteUrl" | "workerToken" | "dryRun" | "targetSlug" | "baidu">,
   isStopping: () => boolean,
   options?: { includeXunlei?: boolean },
 ) {
@@ -117,7 +104,6 @@ export async function runSnapshotMirrorCleanup(
   const includeXunlei = options?.includeXunlei ?? true;
   const providers: MirrorProvider[] = [
     ...(config.baidu && loadBaiduWebCookie() ? ["baidu" as const] : []),
-    ...(config.pan123 && hasPan123Config() ? ["pan123" as const] : []),
     ...(includeXunlei && config.siteUrl ? ["xunlei" as const] : []),
   ];
   if (!providers.length) return;
@@ -125,7 +111,6 @@ export async function runSnapshotMirrorCleanup(
     await enqueueMirrorCleanup(config, providers, config.targetSlug);
     await Promise.all(providers.flatMap((provider) => {
       if (provider === "baidu") return [runMirrorCleanupJobs(config, provider, cleanupBaidu, isStopping, config.targetSlug)];
-      if (provider === "pan123") return [runMirrorCleanupJobs(config, provider, cleanupPan123, isStopping, config.targetSlug)];
       return [];
     }));
   } catch (error) {

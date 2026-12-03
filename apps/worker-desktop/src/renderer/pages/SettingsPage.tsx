@@ -15,7 +15,6 @@ const SETTING_TOGGLES: Array<[keyof DesktopSettings, string]> = [
   ['autoStartXunlei', '启动应用时自动运行迅雷同步'],
   ['discover', '启用 GitHub 全站宽搜自动发现'],
   ['baidu', '启用百度网盘上传与定期失效巡检'],
-  ['pan123', '启用 123云盘自动上传与分享'],
   ['dryRun', '演练模式（Dry Run，不写入线上数据）'],
   ['minimizeToTray', '关闭窗口时隐藏到 macOS 菜单栏继续后台运行'],
 ];
@@ -55,13 +54,6 @@ export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
       label: 'GitHub Token',
       ok: state.env.flags.githubToken,
       value: state.env.flags.githubToken ? '已内置' : '未配置（匿名限流）',
-    },
-    {
-      label: '123云盘账号',
-      ok: state.env.flags.pan123,
-      value: state.env.flags.pan123
-        ? state.env.pan123AccountMasked || '已内置'
-        : '未配置',
     },
     {
       label: '迅雷自动登录凭据',

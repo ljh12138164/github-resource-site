@@ -90,7 +90,7 @@ export function createCatalogMcpServer() {
       inputSchema: softwareInput,
     },
     async (args) => {
-      const mirrorKeys = ["baidu", "pan123", "xunlei"] as const satisfies readonly MirrorProvider[];
+      const mirrorKeys = ["baidu", "xunlei"] as const satisfies readonly MirrorProvider[];
       const versions = mirrorKeys.map((key) => {
         const column = mirrorUrlColumns[key];
         const nextUrl = args[`${key}Url`];

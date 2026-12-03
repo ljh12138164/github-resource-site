@@ -33,7 +33,6 @@ type PublishedFilter = 'all' | 'true' | 'false';
 type MirrorFilter =
   | 'all'
   | 'missing_baidu'
-  | 'missing_pan123'
   | 'missing_xunlei'
   | 'has_any';
 
@@ -116,7 +115,6 @@ export function CatalogAdminPage({
     published: 0,
     draft: 0,
     missingBaidu: 0,
-    missingPan123: 0,
     missingXunlei: 0,
   };
 
@@ -224,23 +222,6 @@ export function CatalogAdminPage({
             type="button"
             onClick={() => {
               setPublishedFilter('all');
-              setMirrorFilter('missing_pan123');
-            }}
-            className={`rounded-lg border p-2.5 text-left transition ${
-              mirrorFilter === 'missing_pan123'
-                ? 'border-sky-500/50 bg-sky-500/10'
-                : 'border-[#1d2532] bg-[#0e131b] hover:border-[#2d3b4e]'
-            }`}
-          >
-            <div className="text-[11px] text-slate-400">缺 123云盘</div>
-            <div className="font-mono-code mt-1 text-lg font-bold text-sky-300">
-              {stats.missingPan123}
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPublishedFilter('all');
               setMirrorFilter('missing_xunlei');
             }}
             className={`rounded-lg border p-2.5 text-left transition ${
@@ -331,7 +312,6 @@ export function CatalogAdminPage({
           >
             <option value="all">全部网盘状态</option>
             <option value="missing_xunlei">缺迅雷网盘</option>
-            <option value="missing_pan123">缺 123云盘</option>
             <option value="missing_baidu">缺百度网盘</option>
             <option value="has_any">至少有一个网盘</option>
           </select>
@@ -429,15 +409,6 @@ export function CatalogAdminPage({
 
                       <td className="px-3 py-2.5">
                         <div className="flex flex-wrap gap-1 text-[10px] font-medium">
-                          <span
-                            className={`rounded border px-1.5 py-0.5 ${
-                              item.pan123Url
-                                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
-                                : 'border-[#242e3d] bg-[#0e131b] text-slate-500'
-                            }`}
-                          >
-                            123
-                          </span>
                           <span
                             className={`rounded border px-1.5 py-0.5 ${
                               item.xunleiUrl

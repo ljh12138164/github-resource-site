@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   baiduShareUrlSchema,
-  pan123ShareUrlSchema,
   slugSchema,
   softwareInput,
   tagItemSchema,
@@ -14,9 +13,9 @@ export const PACKAGE_SYNC_BATCH_SIZE = 50;
 
 export const MAX_README_LENGTH = 180_000;
 
-export const mirrorCleanupProvider = z.enum(["baidu", "pan123", "xunlei"]);
+export const mirrorCleanupProvider = z.enum(["baidu", "xunlei"]);
 export const mirrorCleanupScheduleInput = z.object({
-  providers: z.array(mirrorCleanupProvider).min(1).max(3),
+  providers: z.array(mirrorCleanupProvider).min(1).max(2),
   slug: slugSchema.optional(),
 });
 export const mirrorCleanupClaimInput = z.object({ provider: mirrorCleanupProvider, slug: slugSchema.optional() });
@@ -175,13 +174,6 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     reason: z.string().trim().max(300).optional(),
   }),
   z.object({
-    action: z.literal("pan123"),
-    slug: slugSchema,
-    pan123Url: pan123ShareUrlSchema,
-    managedFolder: z.string().max(400).optional(),
-    packageHashes: mirrorPackageHashes,
-  }),
-  z.object({
     action: z.literal("xunlei"),
     slug: slugSchema,
     xunleiUrl: xunleiShareUrlSchema,
@@ -196,7 +188,7 @@ export const workerSoftwareListQuery = z.object({
   q: z.string().trim().max(100).optional(),
   published: z.enum(["all", "true", "false"]).optional().default("all"),
   mirror: z
-    .enum(["all", "missing_baidu", "missing_pan123", "missing_xunlei", "has_any"])
+    .enum(["all", "missing_baidu", "missing_xunlei", "has_any"])
     .optional()
     .default("all"),
   hasMirrorPackages: z.enum(["all", "true", "false"]).optional().default("all"),
@@ -206,7 +198,7 @@ export const workerSoftwareListQuery = z.object({
 export interface WorkerSoftwareListQuery {
   q?: string;
   published?: "all" | "true" | "false";
-  mirror?: "all" | "missing_baidu" | "missing_pan123" | "missing_xunlei" | "has_any";
+  mirror?: "all" | "missing_baidu" | "missing_xunlei" | "has_any";
   hasMirrorPackages?: "all" | "true" | "false";
   limit?: number;
 }
@@ -239,7 +231,6 @@ export const workerSoftwarePatchInput = z
     officialUrl: optionalHttpsUrl.optional(),
     baiduUrl: baiduShareUrlSchema.optional(),
     baiduBlocked: z.boolean().optional(),
-    pan123Url: pan123ShareUrlSchema.optional(),
     xunleiUrl: z.union([z.literal(""), xunleiShareUrlSchema]).optional(),
     sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).optional(),
     readme: z.string().max(200000).optional(),
@@ -268,7 +259,6 @@ export interface WorkerSoftwareListItem {
   officialUrl: string;
   baiduUrl: string;
   baiduBlocked: boolean;
-  pan123Url: string;
   xunleiUrl: string;
   stars: number;
   clickCount: number;
@@ -288,7 +278,6 @@ export interface WorkerSoftwareListResponse {
     published: number;
     draft: number;
     missingBaidu: number;
-    missingPan123: number;
     missingXunlei: number;
   };
   tagPool: string[];

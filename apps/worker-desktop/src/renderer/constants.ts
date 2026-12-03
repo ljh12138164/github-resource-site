@@ -43,10 +43,6 @@ export const WORKER_PHASE_META: Record<
     label: '百度网盘上传',
     badge: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
   },
-  pan123: {
-    label: '123云盘上传',
-    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
-  },
   sleeping: {
     label: '休眠待命',
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
@@ -113,7 +109,6 @@ export const QUEUE_META: Array<{
   { key: 'readmes', title: 'README 补拉', icon: FileText },
   { key: 'summarize', title: 'AI 总结打标', icon: Sparkles },
   { key: 'baidu', title: '百度网盘上传', icon: CloudUpload },
-  { key: 'pan123', title: '123云盘上传', icon: CloudUpload },
 ];
 
 export const STATUS_LABEL: Record<QueueItemStatus, string> = {

@@ -225,10 +225,8 @@ test("remote worker accepts long READMEs, skips stale summaries and picks eligib
     ["v1/test.exe", "v2/test.AppImage", "v2/test.apk", "v2/test.exe", "v2/test.ipa"],
   );
   const mirrorState = await state();
-  for (const targets of [mirrorState.baiduTargets, mirrorState.pan123Targets]) {
-    assert.equal(targets[0].slug, slug);
-    assert.deepEqual(targets[0].packages.map((p: { fileName: string }) => p.fileName), [setup.fileName]);
-  }
+  assert.equal(mirrorState.baiduTargets[0].slug, slug);
+  assert.deepEqual(mirrorState.baiduTargets[0].packages.map((p: { fileName: string }) => p.fileName), [setup.fileName]);
 
   const baiduUrl = "https://pan.baidu.com/s/1example";
   assert.equal((await post({
@@ -240,13 +238,12 @@ test("remote worker accepts long READMEs, skips stale summaries and picks eligib
   assert.equal((await app.request(`${download}/baidu?packageId=${portable.id}`)).status, 404);
   assert.equal((await app.request(`${download}/official?packageId=${portable.id}`)).status, 302);
 
-  // 模拟百度网盘资源违规后自动清空并拉黑百度同步，同时不影响 123云盘队列
+  // 模拟百度网盘资源违规后自动清空并拉黑百度同步
   assert.equal((await post({ action: "baidu-block", slug, reason: "百度网盘-链接不存在" })).status, 200);
   assert.equal((await app.request(`${download}/baidu`)).status, 404);
   assert.equal((await app.request(`${download}/baidu?packageId=${setup.id}`)).status, 404);
   const blockedState = await state();
   assert.equal(blockedState.baiduTargets.length, 0);
-  assert.equal(blockedState.pan123Targets[0]?.slug, slug);
 
   // 新版本发布同步应直接覆盖安装包记录，不保留历史版本
   assert.equal(
@@ -314,7 +311,6 @@ test("a release keeps working mirrors until each provider completes its own uplo
   });
   const firstLinks = {
     baidu: "https://pan.baidu.com/s/1cutover-old",
-    pan123: "https://www.123pan.com/s/cutover-old",
     xunlei: "https://pan.xunlei.com/s/cutover-old",
   };
   const folder = (kind: keyof typeof firstLinks, version: string) =>
@@ -330,68 +326,66 @@ test("a release keeps working mirrors until each provider completes its own uplo
   });
 
   assert.equal((await post(release("v1", "v1"))).status, 200);
-  for (const provider of ["baidu", "pan123", "xunlei"] as const) {
+  for (const provider of ["baidu", "xunlei"] as const) {
     assert.equal((await post(upload(provider, "v1"))).status, 200);
   }
   assert.equal((await post(release("v2", "v1"))).status, 200);
-  assert.deepEqual((await readCatalog()).mirrorVersions, { baidu: "v1", pan123: "v1", xunlei: "v1" });
+  assert.deepEqual((await readCatalog()).mirrorVersions, { baidu: "v1", xunlei: "v1" });
   assert.equal((await retired()).length, 0);
 
-  const pending = await app.request(`/api/worker/software?q=${slug}&mirror=missing_pan123`, { headers });
+  const pending = await app.request(`/api/worker/software?q=${slug}&mirror=missing_xunlei`, { headers });
   assert.equal(pending.status, 200);
   assert.equal((await pending.json()).items[0]?.slug, slug);
   assert.equal((await post(release("v3", "v1"))).status, 409);
-  assert.equal((await post(upload("pan123", "v1"))).status, 409);
-  assert.equal((await post({ ...upload("pan123", "v2"), packageHashes: [{ version: "v2",
+  assert.equal((await post(upload("xunlei", "v1"))).status, 409);
+  assert.equal((await post({ ...upload("xunlei", "v2"), packageHashes: [{ version: "v2",
     fileName: packageInfo("v2").fileName, sha256: "c".repeat(64) }] })).status, 409);
   assert.equal((await post({ action: "baidu-block", failedVersion: "v2" })).status, 200);
   const failed = await readCatalog();
   assert.equal(failed.baiduUrl, firstLinks.baidu);
-  assert.equal(failed.pan123Url, firstLinks.pan123);
+  assert.equal(failed.xunleiUrl, firstLinks.xunlei);
   assert.equal(failed.baiduRejectedVersion, "v2");
   assert.equal((await retired()).length, 0);
   const edited = await app.request(`/api/worker/software/${item.id}`, {
     method: "PATCH", headers, body: JSON.stringify({ summary: "Edited mirror cutover",
-      baiduUrl: firstLinks.baidu, pan123Url: firstLinks.pan123, xunleiUrl: firstLinks.xunlei, baiduBlocked: false }),
+      baiduUrl: firstLinks.baidu, xunleiUrl: firstLinks.xunlei, baiduBlocked: false }),
   });
   assert.equal(edited.status, 200);
   const [pendingPackage] = await db().select().from(softwarePackages).where(eq(softwarePackages.softwareId, item.id));
   assert.equal(pendingPackage?.version, "v2");
-  assert.equal(pendingPackage.pan123Url, "");
+  assert.equal(pendingPackage.xunleiUrl, "");
   assert.equal((await readCatalog()).baiduRejectedVersion, "v2");
 
-  const nextPan123 = "https://www.123pan.com/s/cutover-new";
-  assert.equal((await post(upload("pan123", "v2", nextPan123))).status, 200);
+  const nextXunlei = "https://pan.xunlei.com/s/cutover-new";
+  assert.equal((await post(upload("xunlei", "v2", nextXunlei))).status, 200);
   const cutover = await readCatalog();
   assert.equal(cutover.baiduUrl, firstLinks.baidu);
-  assert.equal(cutover.xunleiUrl, firstLinks.xunlei);
-  assert.equal(cutover.pan123Url, nextPan123);
-  assert.deepEqual(cutover.mirrorVersions, { baidu: "v1", pan123: "v2", xunlei: "v1" });
-  assert.deepEqual([...(await retired())], [{ provider: "pan123", path: folder("pan123", "v1"), version: "v1" }]);
+  assert.equal(cutover.xunleiUrl, nextXunlei);
+  assert.deepEqual(cutover.mirrorVersions, { baidu: "v1", xunlei: "v2" });
+  assert.deepEqual([...(await retired())], [{ provider: "xunlei", path: folder("xunlei", "v1"), version: "v1" }]);
   await db().update(software).set({ published: true }).where(eq(software.id, item.id));
-  assert.equal((await cleanup("schedule", { slug, providers: ["baidu", "pan123", "xunlei"] })).status, 200);
+  assert.equal((await cleanup("schedule", { slug, providers: ["baidu", "xunlei"] })).status, 200);
   assert.equal((await (await cleanup("claim", { slug, provider: "baidu" })).json()).job, null);
-  assert.equal((await (await cleanup("claim", { slug, provider: "xunlei" })).json()).job, null);
-  const lease = await (await cleanup("claim", { slug, provider: "pan123" })).json();
+  const lease = await (await cleanup("claim", { slug, provider: "xunlei" })).json();
   assert.ok(lease.job);
   assert.equal(lease.job.version, "v2");
   assert.deepEqual(lease.job.fileNames, [packageInfo("v2").fileName]);
   assert.deepEqual(lease.job.retiredVersions, ["v1"]);
-  assert.equal((await (await cleanup("claim", { slug, provider: "pan123" })).json()).job, null);
+  assert.equal((await (await cleanup("claim", { slug, provider: "xunlei" })).json()).job, null);
   assert.equal((await (await cleanup("check", { ...lease.job, oldVersion: "v1" })).json()).current, true);
   assert.equal((await cleanup("finish", { lease: lease.job.lease, retiredVersions: ["v1"] })).status, 200);
   assert.deepEqual([...(await retired())], []);
   const history = await pgClient()`SELECT provider, version FROM mirror_cleanup_history WHERE software_id = ${item.id}`;
-  assert.deepEqual([...history], [{ provider: "pan123", version: "v1" }]);
+  assert.deepEqual([...history], [{ provider: "xunlei", version: "v1" }]);
   // Same version already checked: routine schedule without slug skips re-queuing.
-  assert.equal((await cleanup("schedule", { providers: ["pan123"] })).status, 200);
-  assert.equal((await (await cleanup("claim", { slug, provider: "pan123" })).json()).job, null);
+  assert.equal((await cleanup("schedule", { providers: ["xunlei"] })).status, 200);
+  assert.equal((await (await cleanup("claim", { slug, provider: "xunlei" })).json()).job, null);
   assert.equal((await post(release("v3", "v2"))).status, 200);
   assert.equal((await (await cleanup("check", { ...lease.job, oldVersion: "v1" })).json()).current, false);
   // Cutover on published software automatically queues cleanup for the superseded version.
-  const nextPan123V3 = "https://www.123pan.com/s/v3-pan123";
-  assert.equal((await post(upload("pan123", "v3", nextPan123V3))).status, 200);
-  const v3Lease = await (await cleanup("claim", { slug, provider: "pan123" })).json();
+  const nextXunleiV3 = "https://pan.xunlei.com/s/v3-xunlei";
+  assert.equal((await post(upload("xunlei", "v3", nextXunleiV3))).status, 200);
+  const v3Lease = await (await cleanup("claim", { slug, provider: "xunlei" })).json();
   assert.ok(v3Lease.job);
   assert.equal(v3Lease.job.version, "v3");
   assert.deepEqual(v3Lease.job.retiredVersions, ["v2"]);

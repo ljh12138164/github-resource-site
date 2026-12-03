@@ -151,7 +151,6 @@ export const queryCatalogStats: () => Promise<CatalogStats> = createTtlCache(asy
       stars: software.stars,
       platform: software.platform,
       baiduUrl: software.baiduUrl,
-      pan123Url: software.pan123Url,
       xunleiUrl: software.xunleiUrl,
     })
     .from(software)
@@ -163,7 +162,7 @@ export const queryCatalogStats: () => Promise<CatalogStats> = createTtlCache(asy
 
   for (const row of rows) {
     totalStars += row.stars ?? 0;
-    if (row.baiduUrl || row.pan123Url || row.xunleiUrl) mirrorCount++;
+    if (row.baiduUrl || row.xunleiUrl) mirrorCount++;
     const lower = (row.platform ?? "").toLowerCase();
     for (const p of KNOWN_PLATFORMS) {
       if (lower.includes(p.toLowerCase())) {
@@ -199,7 +198,7 @@ export interface PublishedSoftwarePage {
   totalPages: number;
 }
 
-const hasMirror = sql<boolean>`(${software.xunleiUrl} <> '' OR ${software.baiduUrl} <> '' OR ${software.pan123Url} <> '')`;
+const hasMirror = sql<boolean>`(${software.xunleiUrl} <> '' OR ${software.baiduUrl} <> '')`;
 
 const weeklyClicksExpr = sql<number>`coalesce((
   SELECT sum(${softwareDailyClicks.clicks})::int
@@ -226,7 +225,6 @@ const softwareListFields = {
   weeklyClicks: weeklyClicksExpr,
   hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
   hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
-  hasPan123: sql<boolean>`(${software.pan123Url} <> '')`,
   hasMirror,
 };
 
@@ -259,7 +257,6 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
   if (tag) conditions.push(sql`${software.tags} @> ARRAY[${tag}]::text[]`);
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
   if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
-  if (mirror === "pan123") conditions.push(sql`${software.pan123Url} <> ''`);
   if (mirror === "xunlei") conditions.push(sql`${software.xunleiUrl} <> ''`);
   if (mirror === "any") conditions.push(hasMirror);
   return conditions;

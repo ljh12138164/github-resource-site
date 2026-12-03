@@ -28,25 +28,6 @@ export const baiduShareUrlSchema = z.union([
   httpsUrl.refine((value) => new URL(value).hostname === "pan.baidu.com", "请输入百度网盘地址"),
 ]);
 
-export const PAN123_SHARE_HOSTS = new Set([
-  "www.123pan.com",
-  "123pan.com",
-  "www.123pan.cn",
-  "123pan.cn",
-  "www.123684.com",
-  "www.123865.com",
-  "www.123912.com",
-  "www.123912.cn",
-]);
-
-export const pan123ShareUrlSchema = z.union([
-  z.literal(""),
-  httpsUrl.refine((value) => {
-    const host = new URL(value).hostname.toLowerCase();
-    return PAN123_SHARE_HOSTS.has(host) || /^[0-9]+\.share\.123pan\.cn$/.test(host);
-  }, "请输入 123云盘官方分享地址"),
-]);
-
 export const xunleiShareUrlSchema = httpsUrl.refine((value) => {
   const url = new URL(value);
   return url.origin === "https://pan.xunlei.com" && /^\/s\/[\w-]+\/?$/.test(url.pathname);
@@ -68,7 +49,6 @@ export const softwareInput = z.strictObject({
   officialUrl: httpsUrl,
   baiduUrl: baiduShareUrlSchema.default(""),
   baiduBlocked: z.boolean().default(false),
-  pan123Url: pan123ShareUrlSchema.default(""),
   xunleiUrl: z.union([z.literal(""), xunleiShareUrlSchema]).default(""),
   sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
   readme: z.string().max(200000).default(""),
@@ -80,7 +60,7 @@ export const softwareInput = z.strictObject({
 });
 
 export type SoftwareInput = z.infer<typeof softwareInput>;
-export type MirrorProvider = "baidu" | "pan123" | "xunlei";
+export type MirrorProvider = "baidu" | "xunlei";
 export type MirrorVersions = Partial<Record<MirrorProvider, string>>;
 
 export type Software = SoftwareInput & {
@@ -111,7 +91,6 @@ export interface SoftwarePackage {
   sizeLabel: string;
   officialUrl: string;
   baiduUrl: string;
-  pan123Url: string;
   xunleiUrl: string;
   sha256: string;
   clickCount: number;
@@ -136,7 +115,6 @@ export type SoftwareListItem = Pick<
   | "clickCount"
 > & {
   hasMirror: boolean;
-  hasPan123: boolean;
   hasBaidu: boolean;
   hasXunlei: boolean;
   weeklyClicks?: number;
@@ -199,7 +177,7 @@ export const catalogQuery = z.object({
   category: z.string().trim().max(40).optional(),
   tag: z.string().trim().max(24).optional(),
   platform: z.string().trim().max(40).optional(),
-  mirror: z.enum(["baidu", "pan123", "xunlei", "any", ""]).optional(),
+  mirror: z.enum(["baidu", "xunlei", "any", ""]).optional(),
   sort: z.enum(["default", "stars", "updated", "clicks", "trending"]).optional(),
   page: z.coerce.number().int().min(1).max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
@@ -225,7 +203,7 @@ export const compareQuery = z.object({
 });
 
 export const slugParam = z.object({ slug: slugSchema });
-export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu", "pan123", "xunlei"]) });
+export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu", "xunlei"]) });
 export const downloadQuery = z.object({
   packageId: z
     .string()

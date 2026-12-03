@@ -3,7 +3,6 @@ export * from "./baidu-check.ts";
 export * from "./config.ts";
 export * from "./discover.ts";
 export * from "./logger.ts";
-export * from "./pan123.ts";
 export * from "./review.ts";
 export * from "./runner.ts";
 export * from "./state-db.ts";

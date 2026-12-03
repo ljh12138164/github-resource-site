@@ -283,7 +283,7 @@ export default function Detail() {
     return version && version !== item?.version ? [{ ...mirror, version }] : [];
   }), [item]);
 
-  /** 首屏/吸顶条/侧边栏主推下载目标：严格按 迅雷网盘 > 百度网盘 > 123云盘 优先，有适配包优先带 packageId */
+  /** 首屏/吸顶条/侧边栏主推下载目标：严格按 迅雷网盘 > 百度网盘 优先，有适配包优先带 packageId */
   const primaryMirrorAction = useMemo(() => {
     if (!item) return null;
     for (const pkg of recommendedPackages) {

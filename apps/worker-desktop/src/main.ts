@@ -115,7 +115,6 @@ function buildWorkerConfig(
     once: opts?.once ?? false,
     discover: settings.discover,
     baidu: settings.baidu,
-    pan123: settings.pan123,
     dryRun: settings.dryRun,
     intervalMs: settings.intervalMs,
     versionCheckIntervalMs: settings.versionCheckIntervalMs,

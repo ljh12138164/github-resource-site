@@ -33,7 +33,7 @@ const VALUE_PILLARS = [
     code: "03",
     icon: FileCheck2,
     title: "国内网盘高速下载",
-    desc: "优先提供迅雷、百度、123云盘国内免代理高速下载，安装包均源自 GitHub 官方发布页，纯净无捆绑。",
+    desc: "优先提供迅雷、百度网盘国内免代理高速下载，安装包均源自 GitHub 官方发布页，纯净无捆绑。",
   },
 ] as const;
 

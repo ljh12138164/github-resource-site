@@ -15,7 +15,7 @@ export const SITE_SUBTITLE = "开源软件精选";
 export const SITE_ICON_URL = "/favicon.svg?v=2";
 export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — GitHub 开源软件中文导读与国内网盘高速下载`;
 export const SITE_DEFAULT_DESC =
-  "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度/123云盘国内高速下载。";
+  "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度网盘国内高速下载。";
 
 export const PUBLISHER_SAME_AS = [
   "https://ljhboard.cn",
@@ -160,7 +160,7 @@ export function buildCatalogSeo(
     robots = "noindex, follow";
   } else if (filterLabel) {
     title = `${filterLabel}开源软件下载与推荐${pageSuffix} — ${SITE_BRAND_NAME}`;
-    description = `精选「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度/123云盘国内高速下载，附中文功能介绍与多平台安装包。`;
+    description = `精选「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度网盘国内高速下载，附中文功能介绍与多平台安装包。`;
     canonicalUrl = buildCatalogUrl(origin, {
       category: activeCategory,
       tag: activeTag,
@@ -234,12 +234,11 @@ export function buildCatalogSeo(
 
 export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[]): DetailFaqItem[] {
   const mirrors = getAvailableMirrors(
-    item.xunleiUrl || item.baiduUrl || item.pan123Url
+    item.xunleiUrl || item.baiduUrl
       ? item
       : {
           xunleiUrl: packages.find((p) => p.xunleiUrl)?.xunleiUrl,
           baiduUrl: packages.find((p) => p.baiduUrl)?.baiduUrl,
-          pan123Url: packages.find((p) => p.pan123Url)?.pan123Url,
         },
   );
   const licenseLabel = item.license?.trim() || "开源协议";
@@ -300,7 +299,6 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
   const mirrors = current.length ? current : getAvailableMirrors({
     xunleiUrl: latestPackages.find((p) => p.xunleiUrl)?.xunleiUrl,
     baiduUrl: latestPackages.find((p) => p.baiduUrl)?.baiduUrl,
-    pan123Url: latestPackages.find((p) => p.pan123Url)?.pan123Url,
   });
   const shortOs = formatShortPlatforms(item.platform);
   const mirrorBadge =

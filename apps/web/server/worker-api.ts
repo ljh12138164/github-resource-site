@@ -55,9 +55,7 @@ const stateQuery = z.object({
   slug: z.string().trim().max(80).optional(),
   summarizeLimit: z.coerce.number().int().min(1).max(20).optional(),
   baiduLimit: z.coerce.number().int().min(1).max(10).optional(),
-  pan123Limit: z.coerce.number().int().min(1).max(10).optional(),
   excludeBaiduSlugs: z.string().trim().max(4000).optional(),
-  excludePan123Slugs: z.string().trim().max(4000).optional(),
 });
 
 function parseExcludedSlugs(raw?: string): string[] {
@@ -164,12 +162,9 @@ export const workerApi = new Hono()
       slug,
       summarizeLimit = 5,
       baiduLimit = 2,
-      pan123Limit = 2,
       excludeBaiduSlugs,
-      excludePan123Slugs,
     } = c.req.valid("query");
     const excludedBaidu = slug ? [] : parseExcludedSlugs(excludeBaiduSlugs);
-    const excludedPan123 = slug ? [] : parseExcludedSlugs(excludePan123Slugs);
 
     const [allRows, tagPool, syncPackageTargets] = await Promise.all([
       db().select({ slug: software.slug, repositoryUrl: software.repositoryUrl }).from(software),
@@ -215,7 +210,7 @@ export const workerApi = new Hono()
     )`;
 
     const queryMirrorTargets = async (
-      provider: "baidu" | "pan123",
+      provider: "baidu",
       limit: number,
       excludedSlugs: string[],
     ) => {
@@ -276,10 +271,7 @@ export const workerApi = new Hono()
         .filter((item) => item.packages.length > 0);
     };
 
-    const [baiduTargets, pan123Targets] = await Promise.all([
-      queryMirrorTargets("baidu", baiduLimit, excludedBaidu),
-      queryMirrorTargets("pan123", pan123Limit, excludedPan123),
-    ]);
+    const baiduTargets = await queryMirrorTargets("baidu", baiduLimit, excludedBaidu);
 
     const r2PublicUrl = getR2PublicOrigin() ?? "";
     const needsMetaCond = or(
@@ -358,7 +350,6 @@ export const workerApi = new Hono()
         wikiTargets: await pendingWiki(summarizeLimit, slug),
         releaseNotesTargets,
         baiduTargets,
-        pan123Targets,
         metaTargets,
       },
       200,
@@ -559,7 +550,6 @@ export const workerApi = new Hono()
       }
 
       const mirror = payload.action === "baidu" ? { baiduUrl: payload.baiduUrl }
-        : payload.action === "pan123" ? { pan123Url: payload.pan123Url }
         : { xunleiUrl: payload.xunleiUrl };
       if (!await recordPackageMirror(existing, mirror, payload.packageHashes, { managedFolder: payload.managedFolder })) {
         return c.json({ error: "镜像安装包已过期或分享链接未生成" }, 409);
@@ -634,10 +624,9 @@ export const workerApi = new Hono()
       else if (published === "false") conds.push(eq(software.published, false));
 
       if (mirror === "missing_baidu") conds.push(mirrorNeedsSync("baidu"));
-      else if (mirror === "missing_pan123") conds.push(mirrorNeedsSync("pan123"));
       else if (mirror === "missing_xunlei") conds.push(mirrorNeedsSync("xunlei"));
       else if (mirror === "has_any") {
-        conds.push(or(ne(software.baiduUrl, ""), ne(software.pan123Url, ""), ne(software.xunleiUrl, "")));
+        conds.push(or(ne(software.baiduUrl, ""), ne(software.xunleiUrl, "")));
       }
 
       if (hasMirrorPackages !== "all") {
@@ -684,7 +673,6 @@ export const workerApi = new Hono()
             officialUrl: software.officialUrl,
             baiduUrl: software.baiduUrl,
             baiduBlocked: software.baiduBlocked,
-            pan123Url: software.pan123Url,
             xunleiUrl: software.xunleiUrl,
             stars: software.stars,
             clickCount: software.clickCount,
@@ -705,7 +693,6 @@ export const workerApi = new Hono()
             published: sql<number>`count(*) filter (where ${software.published} = true)::int`,
             draft: sql<number>`count(*) filter (where ${software.published} = false)::int`,
             missingBaidu: sql<number>`count(*) filter (where ${mirrorNeedsSync("baidu")})::int`,
-            missingPan123: sql<number>`count(*) filter (where ${mirrorNeedsSync("pan123")})::int`,
             missingXunlei: sql<number>`count(*) filter (where ${mirrorNeedsSync("xunlei")})::int`,
           })
           .from(software),
@@ -717,7 +704,6 @@ export const workerApi = new Hono()
         published: 0,
         draft: 0,
         missingBaidu: 0,
-        missingPan123: 0,
         missingXunlei: 0,
       };
 
@@ -806,10 +792,9 @@ export const workerApi = new Hono()
       const versions: MirrorVersions = { ...existing.mirrorVersions };
       const folders = { ...existing.mirrorFolders };
       const version = patch.version ?? existing.version;
-      const changedLinks: Partial<Pick<typeof software.$inferInsert, "baiduUrl" | "pan123Url" | "xunleiUrl">> = {};
+      const changedLinks: Partial<Pick<typeof software.$inferInsert, "baiduUrl" | "xunleiUrl">> = {};
       for (const [provider, url, currentUrl] of [
         ["baidu", nextBaiduUrl, existing.baiduUrl],
-        ["pan123", patch.pan123Url, existing.pan123Url],
         ["xunlei", patch.xunleiUrl, existing.xunleiUrl],
       ] as const satisfies ReadonlyArray<readonly [MirrorProvider, string | undefined, string]>) {
         if (url !== undefined && url !== currentUrl) {

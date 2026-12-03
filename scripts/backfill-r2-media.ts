@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * 一次�?可断点续跑的历史软件图片 R2 回填脚本�? * - 从本机（可稳定访�?GitHub �?Mac/PC）读取线上全部软�? * - 将尚未迁�?R2 的头像（avatarUrl）、界面快照（previewImageUrl）及 README 内非徽章位图
- *   依次下载并上传至 POST /api/worker/media（服务端压缩�?WebP 并存�?Cloudflare R2�? * - 通过 POST /api/worker/ingest 写回数据库（README 回写�?preserveRevision: true，不触发 LLM 重总结�? *
- * 用法�? *   bun --env-file=.env run scripts/backfill-r2-media.ts
+ * 一次�?可断点续跑的历史软件图片 R2 回填脚本�? * - 从本机（可稳定访�?GitHub �?Mac/PC）读取线上全部软�? * - 将尚未迁�?R2 的头像（avatarUrl）、界面快照（previewImageUrl）及 README 内非徽章位图
+ *   依次下载并上传至 POST /api/worker/media（服务端压缩�?WebP 并存�?Cloudflare R2�? * - 通过 POST /api/worker/ingest 写回数据库（README 回写�?preserveRevision: true，不触发 LLM 重总结�? *
+ * 用法�? *   bun --env-file=.env run scripts/backfill-r2-media.ts
  *   bun --env-file=.env run scripts/backfill-r2-media.ts --concurrency=4 --slug=localsend
  *   bun --env-file=.env run scripts/backfill-r2-media.ts --skip-readme --limit=20
  */
@@ -54,7 +54,7 @@ function parseArgs(argv: string[]): BackfillOptions {
   }
 
   if (!siteUrl || !workerToken) {
-    throw new Error("缺少 SITE_URL �?WORKER_TOKEN 环境变量");
+    throw new Error("缺少 SITE_URL �?WORKER_TOKEN 环境变量");
   }
   return { siteUrl, workerToken, r2PublicUrl, concurrency, slug, limit, skipReadme, dryRun };
 }
@@ -221,7 +221,7 @@ async function main() {
     const targets = opts.slug || opts.limit ? items.map((item) => item.slug) : [undefined];
     for (const targetSlug of targets) {
       await runSnapshotMirrorCleanup({ siteUrl: opts.siteUrl, workerToken: opts.workerToken,
-        targetSlug, dryRun: false, baidu: true, pan123: true }, () => false);
+        targetSlug, dryRun: false, baidu: true }, () => false);
     }
   }
 

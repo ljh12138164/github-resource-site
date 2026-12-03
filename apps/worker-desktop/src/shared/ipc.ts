@@ -15,7 +15,6 @@ export interface DesktopSettings {
   autoStartXunlei: boolean;
   discover: boolean;
   baidu: boolean;
-  pan123: boolean;
   dryRun: boolean;
   minimizeToTray: boolean;
   intervalMs: number;
@@ -33,12 +32,10 @@ export interface BundledEnvSummary {
   llmUrl: string;
   xunleiLoginTimeoutMs: number;
   xunleiPhoneMasked: string;
-  pan123AccountMasked: string;
   flags: {
     workerToken: boolean;
     llmApiKey: boolean;
     githubToken: boolean;
-    pan123: boolean;
     xunleiLogin: boolean;
     bypyAuth: boolean;
     baiduCookie: boolean;

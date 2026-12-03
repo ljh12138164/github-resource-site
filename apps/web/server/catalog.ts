@@ -116,7 +116,6 @@ export const catalog = new Hono()
 
       const urlFields = {
         official: "officialUrl",
-        pan123: "pan123Url",
         baidu: "baiduUrl",
         xunlei: "xunleiUrl",
       } as const;

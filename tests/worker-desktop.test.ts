@@ -40,7 +40,7 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
     SITE_URL="https://software.ljhboard.cn"
     export LLM_URL='http://127.0.0.1:8080/v1'
     WORKER_TOKEN=tok=with=equals
-    PAN123_PASSWORD="sec\\"ret\\nline"
+    BAIDU_COOKIE="sec\\"ret\\nline"
     EMPTY_KEY=
     UNRELATED_SECRET=should-not-be-bundled
   `);
@@ -48,12 +48,12 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
   assert.equal(parsed.SITE_URL, "https://software.ljhboard.cn");
   assert.equal(parsed.LLM_URL, "http://127.0.0.1:8080/v1");
   assert.equal(parsed.WORKER_TOKEN, "tok=with=equals");
-  assert.equal(parsed.PAN123_PASSWORD, 'sec"ret\nline');
+  assert.equal(parsed.BAIDU_COOKIE, 'sec"ret\nline');
   assert.equal("EMPTY_KEY" in parsed, false);
 
   assert.equal(isAllowedBundledEnvKey("SITE_URL"), true);
   assert.equal(isAllowedBundledEnvKey("XUNLEI_LOGIN_PASSWORD"), true);
-  assert.equal(isAllowedBundledEnvKey("PAN123_PASSPORT"), true);
+  assert.equal(isAllowedBundledEnvKey("BAIDU_COOKIE"), true);
   assert.equal(isAllowedBundledEnvKey("ADMIN_TOKEN"), false);
   assert.equal(isAllowedBundledEnvKey("POSTGRES_PASSWORD"), false);
 
@@ -105,8 +105,6 @@ test("worker-desktop applyBundledEnv preserves explicit overrides and summary ma
       LLM_URL: "https://llm.example/v1",
       LLM_API_KEY: "sk-secret-key-9999",
       WORKER_TOKEN: "worker-secret-token-8888",
-      PAN123_PASSPORT: "13912345678",
-      PAN123_PASSWORD: "pan123-secret-password",
       XUNLEI_LOGIN_PHONE: "13812345678",
       XUNLEI_LOGIN_PASSWORD: "xunlei-secret-password",
       BAIDU_COOKIE: "BDUSS=secret-bduss-value",
@@ -126,15 +124,12 @@ test("worker-desktop applyBundledEnv preserves explicit overrides and summary ma
   assert.equal(summary.flags.workerToken, true);
   assert.equal(summary.flags.llmApiKey, true);
   assert.equal(summary.flags.githubToken, true);
-  assert.equal(summary.flags.pan123, true);
   assert.equal(summary.flags.baiduCookie, true);
   assert.equal(summary.flags.xunleiLogin, true);
   assert.equal(summary.xunleiPhoneMasked, "138****5678");
-  assert.equal(summary.pan123AccountMasked, "139****5678");
   // Plaintext secrets MUST NEVER appear in renderer summary payload
   assert.equal(serialized.includes("sk-secret-key-9999"), false);
   assert.equal(serialized.includes("worker-secret-token-8888"), false);
-  assert.equal(serialized.includes("pan123-secret-password"), false);
   assert.equal(serialized.includes("xunlei-secret-password"), false);
   assert.equal(serialized.includes("secret-bduss-value"), false);
   assert.equal(serialized.includes("ghp_secret123456"), false);
@@ -186,7 +181,6 @@ test("WorkerController runs embedded sweep with zero HTTP status port and emits 
         missingReadmeTargets: [],
         summarizeTargets: [],
         baiduTargets: [],
-        pan123Targets: [],
       });
     }
     return new Response("Not Found", { status: 404 });
@@ -210,7 +204,6 @@ test("WorkerController runs embedded sweep with zero HTTP status port and emits 
     "test-token",
     "--no-discover",
     "--no-baidu",
-    "--no-pan123",
     "--no-state-db",
   ]);
   // Even if caller passes a non-zero statusPort, WorkerController forces statusPort=0 (no extra port)
@@ -279,7 +272,6 @@ test("shared WorkerStateDb keeps SQLite history readable after worker stops and 
         missingReadmeTargets: [],
         summarizeTargets: [],
         baiduTargets: [],
-        pan123Targets: [],
       });
     }
     if (url.pathname === "/api/software") {
@@ -303,7 +295,6 @@ test("shared WorkerStateDb keeps SQLite history readable after worker stops and 
     "test-token",
     "--no-discover",
     "--no-baidu",
-    "--no-pan123",
     "--state-db",
     dbPath,
   ]);
@@ -1018,7 +1009,7 @@ test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear
       return Response.json({
         items: [],
         total: 0,
-        stats: { total: 0, published: 0, draft: 0, missingBaidu: 0, missingPan123: 0, missingXunlei: 0 },
+        stats: { total: 0, published: 0, draft: 0, missingBaidu: 0, missingXunlei: 0 },
         tagPool: ["系统工具"],
       });
     }
@@ -1759,7 +1750,7 @@ test("shared package cache deduplicates concurrent downloads, serves hits, prote
     return { sha256, md5, size: bytes.length };
   };
 
-  // Concurrent single-flight: Baidu + 123Pan + Xunlei request same URL simultaneously -> only 1 download
+  // Concurrent single-flight: Baidu + Xunlei request same URL simultaneously -> only 1 download
   const [leaseA, leaseB, leaseC] = await Promise.all([
     acquireCachedPackage(url, sha256, { fileName: "app-win-x64.exe", cacheDir: tmpDir, downloader }),
     acquireCachedPackage(url, sha256, { fileName: "app-win-x64.exe", cacheDir: tmpDir, downloader }),
@@ -1893,16 +1884,6 @@ test("downloadAndHashPackage aborts slow gh-proxy streams quickly and falls back
   assert.equal(res.sha256, expectedSha);
   assert.equal(res.size, payload.length);
   assert.deepEqual(seenUrls, [`https://gh-proxy.com/${releaseUrl}`, releaseUrl]);
-});
-
-test("isTransientPan123Error treats code=5206 login timeout and 5xx/network timeouts as retryable, not fatal", async () => {
-  const { isTransientPan123Error } = await import("@openpick/worker-core/pan123");
-
-  assert.equal(isTransientPan123Error(5206, "登录超时，请稍后重试"), true);
-  assert.equal(isTransientPan123Error(undefined, "The operation was aborted due to timeout"), true);
-  assert.equal(isTransientPan123Error(undefined, "HTTP 502", 502), true);
-  assert.equal(isTransientPan123Error(401, "密码错误", 200), false);
-  assert.equal(isTransientPan123Error(5101, "账号或密码不正确", 200), false);
 });
 
 test("classifyMirrorFailureCooldownMs cools down 404/oversized errors for 12h and transient failures for 30m", async () => {

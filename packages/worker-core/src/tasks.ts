@@ -57,7 +57,6 @@ import {
   rehostImageUrlViaServer,
   rehostReadmeImagesViaServer,
 } from "./media-rehost.ts";
-import { hasPan123Config, uploadAndSharePackagesToPan123 } from "./pan123.ts";
 import { fetchSiteWithRetry, isTransientSiteError, shouldPersistDiscoverRejection } from "./remote-http.ts";
 import { workerStatus } from "./status.ts";
 
@@ -68,7 +67,6 @@ export interface SweepMetrics {
   readmesSynced: number;
   summarized: number;
   baiduSynced: number;
-  pan123Synced: number;
   llmFailed: number;
   fatalStopReason?: string;
 }
@@ -118,7 +116,6 @@ const discoverRepoCooldown = new Map<string, number>();
 const metaSyncCooldown = new Map<string, number>();
 const packageNoReleaseCooldown = new Map<string, number>();
 const baiduFailureCooldown = new Map<string, number>();
-const pan123FailureCooldown = new Map<string, number>();
 let nextDiscoverAllowedAt = 0;
 
 function getPackageSourceForRescan(slug: string, version: string) {
@@ -677,7 +674,7 @@ export async function baiduSyncStage(
       return false;
     }
     if (isBaiduSensitiveSoftware(item)) {
-      workerLogger.warn("baidu", `skipping Baidu-sensitive software ${item.slug} (use 123pan/official instead)`);
+      workerLogger.warn("baidu", `skipping Baidu-sensitive software ${item.slug} (use xunlei/official instead)`);
       return false;
     }
     return true;
@@ -732,115 +729,6 @@ export async function baiduSyncStage(
   return synced;
 }
 
-export async function pan123SyncStage(
-  config: WorkerConfig,
-  isStopping: () => boolean,
-): Promise<number> {
-  if (!config.pan123) return 0;
-  if (!hasPan123Config()) {
-    workerLogger.warn("pan123", "123云盘未配置凭据（PAN123_CLIENT_ID / PAN123_CLIENT_SECRET 或 PAN123_ACCESS_TOKEN），跳过本阶段");
-    return 0;
-  }
-
-  const hasCurrentVersionPkg = sql`EXISTS (
-    SELECT 1 FROM ${softwarePackages}
-    WHERE ${softwarePackages.softwareId} = ${software.id}
-      AND ${softwarePackages.version} = ${software.version}
-      AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
-  )`;
-  const pan123Cond = and(eq(software.published, true), mirrorNeedsSync("pan123"), hasCurrentVersionPkg);
-  const rawTargets = await db()
-    .select({
-      id: software.id,
-      slug: software.slug,
-      version: software.version,
-      license: software.license,
-      sha256: software.sha256,
-    })
-    .from(software)
-    .where(config.targetSlug ? and(pan123Cond, eq(software.slug, config.targetSlug)) : pan123Cond)
-    .orderBy(asc(software.id))
-    .limit(Math.min(50, config.pan123Limit * 4));
-
-  const targets = rawTargets
-    .filter((item) => {
-      if (!config.once && !config.targetSlug && (isInCooldown(pan123FailureCooldown, item.slug) ||
-        getMissingPackageSource(item.slug)?.version === item.version)) {
-        return false;
-      }
-      if (!isRedistributableLicense(item.license)) {
-        workerLogger.warn("pan123", `skipping non-redistributable license for ${item.slug}`, {
-          license: item.license,
-        });
-        return false;
-      }
-      return true;
-    })
-    .slice(0, config.pan123Limit);
-
-  if (!targets.length) return 0;
-
-  const pkgRows = await db()
-    .select()
-    .from(softwarePackages)
-    .where(inArray(softwarePackages.softwareId, targets.map((t) => t.id)))
-    .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-
-  workerStatus.setPhase("pan123");
-  workerStatus.setQueue(
-    "pan123",
-    targets.map((t) => t.slug),
-  );
-
-  let synced = 0;
-  for (const item of targets) {
-    if (isStopping()) break;
-    const pkgs = selectMirrorPackages(pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version));
-    if (!pkgs.length) continue;
-    if (config.dryRun) {
-      workerStatus.upsertQueueItem("pan123", item.slug, "skipped", "dry-run");
-      workerLogger.info("pan123", "dry-run would upload packages & create 123pan share link", {
-        slug: item.slug,
-        count: pkgs.length,
-      });
-      continue;
-    }
-    workerStatus.upsertQueueItem("pan123", item.slug, "running", `${pkgs.length} 个包`);
-    workerStatus.setCurrentTask("pan123", item.slug, `准备上传 ${pkgs.length} 个安装包至 123云盘`);
-    try {
-      const { pan123Url, packageHashes, managedFolder } = await uploadAndSharePackagesToPan123(
-        item.slug,
-        pkgs,
-        isStopping,
-        (detail) => {
-          workerStatus.updateCurrentDetail(detail);
-          workerStatus.upsertQueueItem("pan123", item.slug, "running", detail);
-        },
-      );
-      if (!await recordPackageMirror(item, { pan123Url }, packageHashes, { managedFolder })) continue;
-      pan123FailureCooldown.delete(item.slug.toLowerCase());
-      synced++;
-      workerStatus.upsertQueueItem("pan123", item.slug, "done", pan123Url ? "已上传并分享" : "已上传");
-      workerLogger.info("pan123", `synced 123pan for ${item.slug}`, { shared: Boolean(pan123Url) });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      workerStatus.upsertQueueItem("pan123", item.slug, "failed", msg);
-      if (error instanceof ShareLinkError) {
-        workerLogger.error("pan123", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
-        throw error;
-      }
-      const cooldownMs = recordMirrorFailure(pan123FailureCooldown, item, error, msg);
-      workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, {
-        error: msg,
-        cooldownMinutes: Math.round(cooldownMs / 60_000),
-      });
-    } finally {
-      workerStatus.clearCurrentTask("pan123");
-    }
-  }
-  return synced;
-}
-
 interface RemoteWorkerState {
   wikiEmbeddingTargets?: WikiTarget[];
   wikiTargets?: WikiTarget[];
@@ -886,14 +774,6 @@ interface RemoteWorkerState {
     slug: string;
     name?: string;
     repositoryUrl?: string;
-    version: string;
-    license?: string;
-    sha256: string;
-    packages: BaiduSyncPackage[];
-  }>;
-  pan123Targets?: Array<{
-    id: number;
-    slug: string;
     version: string;
     license?: string;
     sha256: string;
@@ -954,15 +834,12 @@ async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState
   const url = new URL(`${config.siteUrl}/api/worker/state`);
   url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
   url.searchParams.set("baiduLimit", String(config.baiduLimit));
-  url.searchParams.set("pan123Limit", String(config.pan123Limit));
   if (config.targetSlug) {
     url.searchParams.set("slug", config.targetSlug);
   } else if (!config.once) {
     const missing = listMissingPackageSlugs();
     const cooledBaidu = [...new Set([...missing, ...collectActiveCooldownKeys(baiduFailureCooldown)])].slice(0, 100);
-    const cooledPan123 = [...new Set([...missing, ...collectActiveCooldownKeys(pan123FailureCooldown)])].slice(0, 100);
     if (cooledBaidu.length > 0) url.searchParams.set("excludeBaiduSlugs", cooledBaidu.join(","));
-    if (cooledPan123.length > 0) url.searchParams.set("excludePan123Slugs", cooledPan123.join(","));
   }
   return fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
 }
@@ -1051,14 +928,12 @@ async function runRemoteAiStages(
   summarized: number;
   llmFailed: number;
   discoveredBaidu: NonNullable<RemoteWorkerState["baiduTargets"]>;
-  discoveredPan123: NonNullable<RemoteWorkerState["pan123Targets"]>;
 }> {
   let discovered = 0;
   let readmesSynced = 0;
   let summarized = 0;
   let llmFailed = 0;
   const discoveredBaidu: NonNullable<RemoteWorkerState["baiduTargets"]> = [];
-  const discoveredPan123: NonNullable<RemoteWorkerState["pan123Targets"]> = [];
 
   workerStatus.setQueue(
     "readmes",
@@ -1198,9 +1073,8 @@ async function runRemoteAiStages(
           };
           if (!isBaiduSensitiveSoftware(mirrorTarget)) {
             discoveredBaidu.push(mirrorTarget);
+            hooks?.onNewMirrorTargets?.();
           }
-          discoveredPan123.push(mirrorTarget);
-          hooks?.onNewMirrorTargets?.();
         }
         workerLogger.info("discover", `remote auto-published ${cand.slug}`, {
           type: cand.softwareType,
@@ -1364,7 +1238,7 @@ async function runRemoteAiStages(
 
   const wiki = await updateWikiStage(config, isStopping, state.wikiTargets);
   await updateEmbeddingStage(config, isStopping, state.wikiEmbeddingTargets);
-  return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed, discoveredBaidu, discoveredPan123 };
+  return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed, discoveredBaidu };
 }
 
 async function runRemotePackagesAndMetaStages(
@@ -1707,116 +1581,23 @@ async function runRemoteBaiduTargets(
   return { synced, fatalStopReason };
 }
 
-async function runRemotePan123Targets(
-  config: WorkerConfig,
-  targets: NonNullable<RemoteWorkerState["pan123Targets"]>,
-  isStopping: () => boolean,
-): Promise<{ synced: number; fatalStopReason?: string }> {
-  if (!config.pan123 || !targets.length) return { synced: 0 };
-  if (!hasPan123Config()) {
-    workerLogger.warn(
-      "pan123",
-      "123云盘未配置凭据（PAN123_CLIENT_ID / PAN123_CLIENT_SECRET 或 PAN123_ACCESS_TOKEN），跳过本阶段",
-    );
-    return { synced: 0 };
-  }
-
-  let synced = 0;
-  let fatalStopReason: string | undefined;
-  for (const item of targets.slice(0, config.pan123Limit)) {
-    if (isStopping() || !item.packages.length) continue;
-    if (!config.once && !config.targetSlug && (isInCooldown(pan123FailureCooldown, item.slug) ||
-      getMissingPackageSource(item.slug)?.version === item.version)) {
-      workerStatus.upsertQueueItem("pan123", item.slug, "skipped", "上次失败冷却中，自动跳过");
-      continue;
-    }
-    if (item.license !== undefined && !isRedistributableLicense(item.license)) {
-      workerStatus.upsertQueueItem("pan123", item.slug, "skipped", `不可再分发协议: ${item.license}`);
-      workerLogger.warn("pan123", `skipping non-redistributable license for ${item.slug}`, {
-        license: item.license,
-      });
-      continue;
-    }
-    if (config.dryRun) {
-      workerStatus.upsertQueueItem("pan123", item.slug, "skipped", "dry-run");
-      workerLogger.info("pan123", "dry-run would upload packages & create 123pan share link", {
-        slug: item.slug,
-        count: item.packages.length,
-      });
-      continue;
-    }
-    workerStatus.upsertQueueItem("pan123", item.slug, "running", `${item.packages.length} 个包`);
-    workerStatus.setCurrentTask("pan123", item.slug, `准备上传 ${item.packages.length} 个安装包至 123云盘`);
-    try {
-      const { pan123Url, packageHashes, managedFolder } = await uploadAndSharePackagesToPan123(
-        item.slug,
-        item.packages,
-        isStopping,
-        (detail) => {
-          workerStatus.updateCurrentDetail(detail, "pan123");
-          workerStatus.upsertQueueItem("pan123", item.slug, "running", detail);
-        },
-      );
-      await postRemoteIngest(config, {
-        action: "pan123",
-        slug: item.slug,
-        pan123Url,
-        packageHashes,
-        managedFolder,
-      });
-      pan123FailureCooldown.delete(item.slug.toLowerCase());
-      synced++;
-      workerStatus.upsertQueueItem("pan123", item.slug, "done", pan123Url ? "已上传并分享" : "已上传");
-      workerLogger.info("pan123", `remote synced 123pan for ${item.slug}`, { shared: Boolean(pan123Url) });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (error instanceof ShareLinkError) {
-        workerStatus.upsertQueueItem("pan123", item.slug, "failed", msg);
-        fatalStopReason = msg;
-        workerLogger.error("pan123", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
-        break;
-      }
-      const cooldownMs = recordMirrorFailure(pan123FailureCooldown, item, error, msg);
-      const cooldownLabel = cooldownMs >= 3600_000 ? `${Math.round(cooldownMs / 3600_000)} 小时` : `${Math.round(cooldownMs / 60_000)} 分钟`;
-      workerStatus.upsertQueueItem("pan123", item.slug, "failed", `${msg}（已冷却 ${cooldownLabel}，继续后续）`);
-      workerLogger.warn("pan123", `123pan sync failed for ${item.slug}`, {
-        error: msg,
-        cooldownMinutes: Math.round(cooldownMs / 60_000),
-      });
-    } finally {
-      workerStatus.clearCurrentTask("pan123");
-    }
-  }
-  return { synced, fatalStopReason };
-}
-
 async function runRemoteMirrorsParallel(
   config: WorkerConfig,
   queuedBaidu: NonNullable<RemoteWorkerState["baiduTargets"]>,
-  queuedPan123: NonNullable<RemoteWorkerState["pan123Targets"]>,
   isStopping: () => boolean,
   updatePhase = false,
-): Promise<{ baiduSynced: number; pan123Synced: number; fatalStopReason?: string }> {
+): Promise<{ baiduSynced: number; fatalStopReason?: string }> {
   workerStatus.setQueue(
     "baidu",
     queuedBaidu.map((i) => i.slug),
   );
-  workerStatus.setQueue(
-    "pan123",
-    queuedPan123.map((i) => i.slug),
-  );
-  if (updatePhase && (queuedBaidu.length > 0 || queuedPan123.length > 0)) {
-    workerStatus.setPhase(queuedBaidu.length > 0 ? "baidu" : "pan123");
+  if (updatePhase && queuedBaidu.length > 0) {
+    workerStatus.setPhase("baidu");
   }
-  // 百度网盘与 123 云盘上传目标服务器完全独立，并行上传 + 共享本地包缓存（single-flight）
-  const [baiduRes, pan123Res] = await Promise.all([
-    runRemoteBaiduTargets(config, queuedBaidu, isStopping),
-    runRemotePan123Targets(config, queuedPan123, isStopping),
-  ]);
+  const baiduRes = await runRemoteBaiduTargets(config, queuedBaidu, isStopping);
   return {
     baiduSynced: baiduRes.synced,
-    pan123Synced: pan123Res.synced,
-    fatalStopReason: baiduRes.fatalStopReason ?? pan123Res.fatalStopReason,
+    fatalStopReason: baiduRes.fatalStopReason,
   };
 }
 
@@ -1927,38 +1708,29 @@ export async function runAiPipelineSweep(
   return { discovered, readmesSynced, summarized: summarized + notesSummarized + wiki.updated, llmFailed: failed + wiki.failed };
 }
 
-/** 独立网盘镜像流水线（网络 IO 密集）：百度与 123 云盘并行上传，与 GPU 发现/总结解耦 */
+/** 独立网盘镜像流水线（网络 IO 密集）：百度网盘上传，与 GPU 发现/总结解耦 */
 export async function runMirrorPipelineOnce(
   config: WorkerConfig,
   isStopping: () => boolean,
-): Promise<{ baiduSynced: number; pan123Synced: number; fatalStopReason?: string }> {
-  if (!config.baidu && !config.pan123) return { baiduSynced: 0, pan123Synced: 0 };
+): Promise<{ baiduSynced: number; fatalStopReason?: string }> {
+  if (!config.baidu) return { baiduSynced: 0 };
   if (config.siteUrl) {
     const state = await fetchRemoteState(config);
     const queuedBaidu = (state.baiduTargets ?? [])
       .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
       .filter((item) => item.packages.length > 0);
-    const queuedPan123 = (state.pan123Targets ?? [])
-      .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
-      .filter((item) => item.packages.length > 0);
-    return runRemoteMirrorsParallel(config, queuedBaidu, queuedPan123, isStopping, false);
+    return runRemoteMirrorsParallel(config, queuedBaidu, isStopping, false);
   }
   let baiduSynced = 0;
-  let pan123Synced = 0;
   let fatalStopReason: string | undefined;
-  const [baiduRes, pan123Res] = await Promise.allSettled([
-    baiduSyncStage(config, isStopping),
-    pan123SyncStage(config, isStopping),
-  ]);
-  if (baiduRes.status === "fulfilled") baiduSynced = baiduRes.value;
-  else if (baiduRes.reason instanceof ShareLinkError) fatalStopReason = baiduRes.reason.message;
-  else workerLogger.warn("baidu", `local baidu stage error: ${String(baiduRes.reason)}`);
+  try {
+    baiduSynced = await baiduSyncStage(config, isStopping);
+  } catch (error) {
+    if (error instanceof ShareLinkError) fatalStopReason = error.message;
+    else workerLogger.warn("baidu", `local baidu stage error: ${String(error)}`);
+  }
 
-  if (pan123Res.status === "fulfilled") pan123Synced = pan123Res.value;
-  else if (pan123Res.reason instanceof ShareLinkError) fatalStopReason ??= pan123Res.reason.message;
-  else workerLogger.warn("pan123", `local pan123 stage error: ${String(pan123Res.reason)}`);
-
-  return { baiduSynced, pan123Synced, fatalStopReason };
+  return { baiduSynced, fatalStopReason };
 }
 
 /** 后台非阻塞巡检：8 并发检测全库 GitHub Release 更新 + 4 并发刷新 Star/快照，绝不阻塞 AI 与网盘上传 */
@@ -1989,20 +1761,14 @@ async function runRemoteWorkerSweep(
   const queuedBaidu = (state.baiduTargets ?? [])
     .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
     .filter((item) => item.packages.length > 0);
-  const queuedPan123 = (state.pan123Targets ?? [])
-    .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
-    .filter((item) => item.packages.length > 0);
 
   const aiRes = await runRemoteAiStages(config, state, isStopping);
   for (const target of aiRes.discoveredBaidu) {
     if (!queuedBaidu.some((t) => t.slug === target.slug)) queuedBaidu.push(target);
   }
-  for (const target of aiRes.discoveredPan123) {
-    if (!queuedPan123.some((t) => t.slug === target.slug)) queuedPan123.push(target);
-  }
 
   const { packagesSynced } = await runRemotePackagesAndMetaStages(config, state, isStopping);
-  const mirrorRes = await runRemoteMirrorsParallel(config, queuedBaidu, queuedPan123, isStopping, true);
+  const mirrorRes = await runRemoteMirrorsParallel(config, queuedBaidu, isStopping, true);
   await runSnapshotMirrorCleanup(config, isStopping);
 
   return {
@@ -2011,13 +1777,12 @@ async function runRemoteWorkerSweep(
     readmesSynced: aiRes.readmesSynced,
     summarized: aiRes.summarized,
     baiduSynced: mirrorRes.baiduSynced,
-    pan123Synced: mirrorRes.pan123Synced,
     llmFailed: aiRes.llmFailed,
     ...(mirrorRes.fatalStopReason ? { fatalStopReason: mirrorRes.fatalStopReason } : {}),
   };
 }
 
-/** 按顺序编排一轮完整的 GitHub 采集、包同步、README 拉取、LangChain AI 打标总结、百度网盘与 123云盘并行上传任务 */
+/** 按顺序编排一轮完整的 GitHub 采集、包同步、README 拉取、LangChain AI 打标总结与百度网盘上传任务 */
 export async function runWorkerSweep(
   config: WorkerConfig,
   isStopping: () => boolean,
@@ -2042,7 +1807,6 @@ export async function runWorkerSweep(
     readmesSynced,
     summarized: summarized + notesSummarized + wiki.updated,
     baiduSynced: mirrorRes.baiduSynced,
-    pan123Synced: mirrorRes.pan123Synced,
     llmFailed: failed + wiki.failed,
     ...(mirrorRes.fatalStopReason ? { fatalStopReason: mirrorRes.fatalStopReason } : {}),
   };

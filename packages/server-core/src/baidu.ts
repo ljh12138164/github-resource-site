@@ -27,7 +27,7 @@ const BAIDU_INVALID_PAGE_RE =
   /此链接分享内容可能因为涉及|分享的文件已经被取消|啊哦，你来晚了|该分享已失效|涉及侵权|涉嫌违规|包含违规内容|页面不存在/;
 const BAIDU_INVALID_VERIFY_ERRNOS = new Set([-9, -12, 105, 115, 9019]);
 
-/** 识别百度网盘高频触发「资源违规」封禁的敏感软件（如代理/翻墙客户端），用于跳过百度镜像并交由 123云盘/官方源分发 */
+/** 识别百度网盘高频触发「资源违规」封禁的敏感软件（如代理/翻墙客户端），用于跳过百度镜像并交由迅雷网盘/官方源分发 */
 export function isBaiduSensitiveSoftware(input: {
   slug: string;
   name?: string;

@@ -11,7 +11,6 @@ const BUNDLED_ENV_KEY_PATTERNS = [
   /^GITHUB_TOKEN$/,
   /^GITHUB_DOWNLOAD_PROXY$/,
   /^CHROME_PATH$/,
-  /^PAN123_/,
   /^BAIDU_/,
   /^XUNLEI_/,
   /^AI_/,

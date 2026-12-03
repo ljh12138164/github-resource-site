@@ -18,7 +18,9 @@ cd "$STACK"
 exec 9>/run/lock/openpick-deploy.lock
 flock -n 9 || exit 3
 
-TEMP=$(mktemp -d /tmp/openpick-release.XXXXXX)
+mkdir -p "$STACK/.tmp"
+chmod 700 "$STACK/.tmp"
+TEMP=$(mktemp -d "$STACK/.tmp/openpick-release.XXXXXX")
 trap 'rm -rf "$TEMP"' EXIT
 
 cat > "$TEMP/bundle.tar.gz"

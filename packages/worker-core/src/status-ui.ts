@@ -24,7 +24,6 @@ const PHASE_META: Record<WorkerPhase, { label: string; tone: string }> = {
   readme: { label: "拉取 README", tone: "run" },
   summarize: { label: "AI 总结打标", tone: "run" },
   baidu: { label: "百度网盘上传", tone: "run" },
-  pan123: { label: "123云盘上传", tone: "run" },
   sleeping: { label: "休眠待命", tone: "ok" },
   stopping: { label: "正在优雅退出", tone: "warn" },
   stopped: { label: "已停止", tone: "mut" },
@@ -36,7 +35,6 @@ const QUEUE_META: Array<{ key: QueueName; title: string; icon: typeof Package }>
   { key: "readmes", title: "README 补拉", icon: FileText },
   { key: "summarize", title: "AI 总结打标", icon: Sparkles },
   { key: "baidu", title: "百度网盘上传", icon: CloudUpload },
-  { key: "pan123", title: "123云盘上传", icon: CloudUpload },
 ];
 
 const STATUS_LABEL: Record<QueueItemStatus, string> = {
@@ -172,7 +170,7 @@ function WorkerDashboardBody({ snapshot }: { snapshot: WorkerStatusSnapshot }) {
           ? h(
               "span",
               { className: "count" },
-              `上轮统计：发现 ${m.discovered} · 包 ${m.packagesSynced} · README ${m.readmesSynced} · AI ${m.summarized} · 百度 ${m.baiduSynced} · 123盘 ${m.pan123Synced}（${Math.round(m.durationMs / 1000)}s）`,
+              `上轮统计：发现 ${m.discovered} · 包 ${m.packagesSynced} · README ${m.readmesSynced} · AI ${m.summarized} · 百度 ${m.baiduSynced}（${Math.round(m.durationMs / 1000)}s）`,
             )
           : null,
       ),

@@ -10,7 +10,7 @@ import type {
 } from "@openpick/shared/software";
 
 export type CatalogSort = "default" | "stars" | "updated" | "clicks" | "trending";
-export type CatalogMirror = "" | "any" | "pan123" | "baidu" | "xunlei";
+export type CatalogMirror = "" | "any" | "baidu" | "xunlei";
 
 export type InitialPageData =
   | {

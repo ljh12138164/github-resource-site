@@ -203,7 +203,7 @@ export default {
       const platform = url.searchParams.get("platform") ?? "";
       const rawMirror = url.searchParams.get("mirror");
       const mirror: CatalogMirror =
-        rawMirror === "any" || rawMirror === "pan123" || rawMirror === "baidu" || rawMirror === "xunlei"
+        rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei"
           ? rawMirror
           : "";
       const rawSort = url.searchParams.get("sort");

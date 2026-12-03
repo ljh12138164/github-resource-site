@@ -54,7 +54,7 @@ export default function Catalog() {
   const platform = searchParams.get("platform") ?? "";
   const rawMirror = searchParams.get("mirror");
   const mirror: CatalogMirror =
-    rawMirror === "any" || rawMirror === "pan123" || rawMirror === "baidu" || rawMirror === "xunlei"
+    rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei"
       ? rawMirror
       : "";
   const rawSort = searchParams.get("sort");

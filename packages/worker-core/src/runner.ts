@@ -174,7 +174,6 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
   const mirrorGate = createWakeableGate(loopController.signal);
   let fatalStopFromBackground: string | undefined;
   let bgBaiduSynced = 0;
-  let bgPan123Synced = 0;
   let bgPackagesSynced = 0;
 
   let mirrorLoopPromise: Promise<void> | null = null;
@@ -182,14 +181,13 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
 
   const isLoopStopping = () => signal.aborted || loopController.signal.aborted;
 
-  if (isDaemonConcurrent && (config.baidu || config.pan123)) {
+  if (isDaemonConcurrent && config.baidu) {
     mirrorLoopPromise = (async () => {
-      workerLogger.info("lifecycle", "independent netdisk mirror loop started (Baidu + 123Pan parallel)");
+      workerLogger.info("lifecycle", "independent netdisk mirror loop started (Baidu)");
       while (!isLoopStopping()) {
         try {
           const res = await runMirrorPipelineOnce(config, isLoopStopping);
           bgBaiduSynced += res.baiduSynced;
-          bgPan123Synced += res.pan123Synced;
           if (res.fatalStopReason) {
             fatalStopFromBackground = res.fatalStopReason;
             workerLogger.error("lifecycle", "网盘分享链接创建/转存失败，停止所有任务（退出码 78）", {
@@ -199,16 +197,16 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
             return;
           }
           if (isLoopStopping()) break;
-          if (res.baiduSynced > 0 || res.pan123Synced > 0) {
+          if (res.baiduSynced > 0) {
             await runSnapshotMirrorCleanup(
-              { ...config, baidu: config.baidu && res.baiduSynced > 0, pan123: config.pan123 && res.pan123Synced > 0 },
+              { ...config, baidu: config.baidu && res.baiduSynced > 0 },
               isLoopStopping,
               { includeXunlei: false },
             );
           }
           if (isLoopStopping()) break;
           // 有待同步积压时短休 5 秒立即续传，空闲时等待主循环新入库唤醒或定时轮询
-          const waitMs = res.baiduSynced + res.pan123Synced > 0 ? 5_000 : config.intervalMs;
+          const waitMs = res.baiduSynced > 0 ? 5_000 : config.intervalMs;
           await mirrorGate.wait(waitMs);
         } catch (error) {
           if (isLoopStopping()) break;
@@ -264,7 +262,7 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
       if (isLoopStopping()) break;
       const startedAt = Date.now();
       workerStatus.beginSweep(
-        isDaemonConcurrent ? { preserveQueues: ["baidu", "pan123", "packages"] } : undefined,
+        isDaemonConcurrent ? { preserveQueues: ["baidu", "packages"] } : undefined,
       );
       try {
         let metrics;
@@ -273,10 +271,8 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
             onNewMirrorTargets: () => mirrorGate.wake(),
           });
           const baiduDelta = bgBaiduSynced;
-          const pan123Delta = bgPan123Synced;
           const packagesDelta = bgPackagesSynced;
           bgBaiduSynced = 0;
-          bgPan123Synced = 0;
           bgPackagesSynced = 0;
           metrics = {
             discovered: ai.discovered,
@@ -284,7 +280,6 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
             readmesSynced: ai.readmesSynced,
             summarized: ai.summarized,
             baiduSynced: baiduDelta,
-            pan123Synced: pan123Delta,
             llmFailed: ai.llmFailed,
             ...(fatalStopFromBackground ? { fatalStopReason: fatalStopFromBackground } : {}),
           };
@@ -303,7 +298,6 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
           readmesSynced: metrics.readmesSynced,
           summarized: metrics.summarized,
           baiduSynced: metrics.baiduSynced,
-          pan123Synced: metrics.pan123Synced,
           consecutiveFailures,
         });
 
@@ -328,7 +322,6 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
             readmesSynced: 0,
             summarized: 0,
             baiduSynced: 0,
-            pan123Synced: 0,
             llmFailed: 0,
           },
           consecutiveFailures,

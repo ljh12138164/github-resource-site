@@ -43,7 +43,6 @@ export function HistoryPage({ state }: HistoryPageProps) {
                   <th className="py-1.5 pr-3">包</th>
                   <th className="py-1.5 pr-3">AI</th>
                   <th className="py-1.5 pr-3">百度</th>
-                  <th className="py-1.5 pr-3">123盘</th>
                   <th className="py-1.5">耗时</th>
                 </tr>
               </thead>
@@ -85,7 +84,6 @@ export function HistoryPage({ state }: HistoryPageProps) {
                     <td className="py-1.5 pr-3">{s.packagesSynced}</td>
                     <td className="py-1.5 pr-3">{s.summarized}</td>
                     <td className="py-1.5 pr-3">{s.baiduSynced}</td>
-                    <td className="py-1.5 pr-3">{s.pan123Synced}</td>
                     <td className="py-1.5 text-slate-400">
                       {(s.durationMs / 1000).toFixed(1)}s
                     </td>

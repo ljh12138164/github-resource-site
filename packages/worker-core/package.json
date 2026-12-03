@@ -14,7 +14,6 @@
     "./media-rehost": "./src/media-rehost.ts",
     "./mirror-cleanup": "./src/mirror-cleanup.ts",
     "./package-cache": "./src/package-cache.ts",
-    "./pan123": "./src/pan123.ts",
     "./remote-http": "./src/remote-http.ts",
     "./review": "./src/review.ts",
     "./runner": "./src/runner.ts",

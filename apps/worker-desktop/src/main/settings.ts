@@ -22,7 +22,6 @@ export function getDefaultDesktopSettings(
     autoStartXunlei: true,
     discover: true,
     baidu: true,
-    pan123: true,
     dryRun: false,
     minimizeToTray: true,
     intervalMs: num(env.AI_WORKER_INTERVAL_MS, 30_000, 5_000, 3_600_000),
@@ -69,7 +68,6 @@ export function sanitizeDesktopSettings(
     discover:
       typeof input.discover === 'boolean' ? input.discover : base.discover,
     baidu: typeof input.baidu === 'boolean' ? input.baidu : base.baidu,
-    pan123: typeof input.pan123 === 'boolean' ? input.pan123 : base.pan123,
     dryRun: typeof input.dryRun === 'boolean' ? input.dryRun : base.dryRun,
     minimizeToTray:
       typeof input.minimizeToTray === 'boolean'

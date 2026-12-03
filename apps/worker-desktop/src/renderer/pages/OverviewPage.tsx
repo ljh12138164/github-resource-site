@@ -111,7 +111,6 @@ export function OverviewPage({
                 <span>包 {workerSnap.lastMetrics.packagesSynced}</span>
                 <span>AI {workerSnap.lastMetrics.summarized}</span>
                 <span>百度 {workerSnap.lastMetrics.baiduSynced}</span>
-                <span>123盘 {workerSnap.lastMetrics.pan123Synced}</span>
                 <span>
                   耗时 {Math.round(workerSnap.lastMetrics.durationMs / 1000)}s
                 </span>

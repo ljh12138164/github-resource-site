@@ -2147,7 +2147,7 @@ async function main(): Promise<number> {
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     console.error(
-      `[xunlei-browser] 迅雷网盘同步失败，已仅停止迅雷任务（累计完成 ${totalCompleted}；退出码 ${XUNLEI_FATAL_EXIT_CODE}，不影响主 Worker 的 123云盘 / 百度网盘 / 版本更新）：${msg}`,
+      `[xunlei-browser] 迅雷网盘同步失败，已仅停止迅雷任务（累计完成 ${totalCompleted}；退出码 ${XUNLEI_FATAL_EXIT_CODE}，不影响主 Worker 的百度网盘 / 版本更新）：${msg}`,
     );
     return XUNLEI_FATAL_EXIT_CODE;
   }

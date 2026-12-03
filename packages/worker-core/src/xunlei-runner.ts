@@ -98,7 +98,7 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 /**
  * 独立的迅雷网盘同步控制器：
  * - 在 Electron 主进程内与主 Worker 并行但完全隔离运行
- * - 迅雷登录过期/验证码/分享失败时自动独立停止，绝不影响主 Worker 的 123云盘 / 百度网盘 / AI 总结
+ * - 迅雷登录过期/验证码/分享失败时自动独立停止，绝不影响主 Worker 的百度网盘 / AI 总结
  * - 支持将每条迅雷同步任务写入共享的 SQLite `worker_tasks`（stage = "xunlei"）以便看板统一展示历史
  */
 export class XunleiSyncController {
@@ -523,7 +523,6 @@ export class XunleiSyncController {
                   readmesSynced: 0,
                   summarized: 0,
                   baiduSynced: 0,
-                  pan123Synced: 0,
                   llmFailed: 0,
                   status: "failed",
                 });
@@ -567,7 +566,6 @@ export class XunleiSyncController {
                 readmesSynced: 0,
                 summarized: 0,
                 baiduSynced: 0,
-                pan123Synced: 0,
                 llmFailed: 0,
                 status: ctrl.signal.aborted ? "stopped" : "done",
               });
@@ -617,7 +615,6 @@ export class XunleiSyncController {
               readmesSynced: 0,
               summarized: 0,
               baiduSynced: 0,
-              pan123Synced: 0,
               llmFailed: 0,
               status: "failed",
             });
@@ -637,7 +634,7 @@ export class XunleiSyncController {
         this.nextSweepAt = null;
         this.pushLog(
           "error",
-          `迅雷同步已独立停止（不影响主 Worker 的 123云盘 / 百度网盘 / AI 总结）：${msg}`,
+          `迅雷同步已独立停止（不影响主 Worker 的百度网盘 / AI 总结）：${msg}`,
         );
         return XUNLEI_FATAL_EXIT_CODE;
       } finally {
