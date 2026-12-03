@@ -17,6 +17,10 @@ export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — Gi
 export const SITE_DEFAULT_DESC =
   "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度网盘国内高速下载。";
 
+export function hasLegacyCatalogQuery(params: URLSearchParams): boolean {
+  return ["q", "category", "tag", "platform", "mirror", "sort", "page"].some((key) => params.has(key));
+}
+
 export const PUBLISHER_SAME_AS = [
   "https://ljhboard.cn",
   "https://news.ljhboard.cn/",
@@ -101,7 +105,7 @@ function buildPublisherSchema(origin: string): Record<string, unknown> {
   };
 }
 
-function buildCatalogUrl(
+export function buildCatalogUrl(
   origin: string,
   paramsInput: { category?: string; tag?: string; platform?: string; page?: number },
 ): string {
@@ -210,11 +214,6 @@ export function buildCatalogSeo(
         description: SITE_DEFAULT_DESC,
         inLanguage: "zh-CN",
         publisher: buildPublisherSchema(origin),
-        potentialAction: {
-          "@type": "SearchAction",
-          target: `${origin}/catalog?q={search_term_string}`,
-          "query-input": "required name=search_term_string",
-        },
       },
       {
         "@context": "https://schema.org",
@@ -308,7 +307,15 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
           .map((m) => m.shortLabel)
           .join("/")}网盘`
       : "开源最新版";
-  const title = `${item.name} 下载与中文介绍（${shortOs} · ${mirrorBadge}） - ${SITE_BRAND_NAME}`;
+  const searchContext: Record<string, string> = {
+    motty: "桌面 SSH 客户端",
+    libreget: "音视频下载管理器",
+    songloft: "自托管音乐服务器",
+  };
+  const context = searchContext[item.slug];
+  const title = context
+    ? `${item.name} ${context}下载（${shortOs}） - ${SITE_BRAND_NAME}`
+    : `${item.name} 下载与中文介绍（${shortOs} · ${mirrorBadge}） - ${SITE_BRAND_NAME}`;
   const mirrorDesc =
     mirrors.length > 0
       ? `提供${mirrors.map((m) => m.label).join("、")}国内高速下载与官方源，`
@@ -338,9 +345,7 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
     isAccessibleForFree: true,
     inLanguage: "zh-CN",
     url: canonicalUrl,
-    downloadUrl: `${canonicalUrl}#downloads`,
     sameAs: [item.repositoryUrl],
-    publisher: buildPublisherSchema(origin),
     offers: {
       "@type": "Offer",
       price: "0",
@@ -508,7 +513,7 @@ export function buildCompareSeo(entries: CompareSoftwareEntry[], origin = "", sl
       description: `客观对比 ${names.join("、")} 的 GitHub Star、最近活跃度、支持平台、开源协议与安装包格式。`,
       canonicalUrl,
       image: origin ? `${origin}/og/compare-${encodeURIComponent(pairSlug)}.png` : undefined,
-      robots: "index, follow",
+      robots: "noindex, follow",
       jsonLd: [
         {
           "@context": "https://schema.org",

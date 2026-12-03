@@ -5,7 +5,7 @@ import { CommandSearch } from "./components/CommandSearch.tsx";
 import { CompareBar } from "./components/CompareBar.tsx";
 import { CompareProvider } from "./lib/compare.tsx";
 import { SITE_BRAND_EN, SITE_BRAND_NAME, SITE_BRAND_ZH, SITE_ICON_URL, SITE_SUBTITLE } from "./lib/seo.ts";
-import { InitialDataProvider, type InitialPageData } from "./lib/ssr-data.ts";
+import { InitialDataProvider, useInitialData, type InitialPageData } from "./lib/ssr-data.ts";
 import { useTheme, type ThemeMode } from "./lib/theme.ts";
 import Catalog from "./pages/Catalog.tsx";
 import Chat from "./pages/Chat.tsx";
@@ -14,6 +14,7 @@ import Collections from "./pages/Collections.tsx";
 import Compare from "./pages/Compare.tsx";
 import Detail from "./pages/Detail.tsx";
 import Home from "./pages/Home.tsx";
+import SitePolicy from "./pages/SitePolicy.tsx";
 
 function BrandLogo() {
   return (
@@ -89,6 +90,8 @@ const FOOTER_ECOSYSTEM_LINKS = [
 
 export function AppShell() {
   const { pathname, search } = useLocation();
+  const initialData = useInitialData();
+  const isSsrNotFound = initialData?.route === "not-found" && pathname === initialData.pathname;
   const { mode, setMode } = useTheme();
   const [commandOpen, setCommandOpen] = useState(false);
   const [chatAvailable, setChatAvailable] = useState(false);
@@ -230,17 +233,22 @@ export function AppShell() {
       </header>
 
       <main className="flex-1 flex flex-col bg-paper">
-        <Routes>
-          <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
-          <Route path="/catalog" element={<Catalog />} />
-          <Route path="/collections" element={<Collections />} />
-          <Route path="/collections/:slug" element={<CollectionDetail />} />
-          <Route path="/compare" element={<Compare />} />
-          <Route path="/compare/:pair" element={<Compare />} />
-          <Route path="/chat" element={<Chat />} />
-          <Route path="/software/:slug" element={<Detail />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        {isSsrNotFound ? (
+          <NotFound />
+        ) : (
+          <Routes>
+            <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
+            <Route path="/catalog" element={<Catalog />} />
+            <Route path="/collections" element={<Collections />} />
+            <Route path="/collections/:slug" element={<CollectionDetail />} />
+            <Route path="/compare" element={<Compare />} />
+            <Route path="/compare/:pair" element={<Compare />} />
+            <Route path="/chat" element={<Chat />} />
+            <Route path="/about" element={<SitePolicy />} />
+            <Route path="/software/:slug" element={<Detail />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        )}
       </main>
 
       <footer className="border-t border-ink-faint bg-paper-dim">
@@ -320,6 +328,9 @@ export function AppShell() {
               </Link>
               <Link to="/compare" className="hover:text-ink transition-colors">
                 软件对比
+              </Link>
+              <Link to="/about" className="hover:text-ink transition-colors">
+                关于与说明
               </Link>
               <a
                 href="/rss.xml"

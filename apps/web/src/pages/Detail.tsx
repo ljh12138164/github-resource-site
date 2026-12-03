@@ -512,7 +512,7 @@ export default function Detail() {
                               {verifiedDate && (
                                 <span className="ml-1 inline-flex items-center gap-1 text-[11px] text-ink-muted">
                                   <ShieldCheck size={12} className="text-verified-text shrink-0" aria-hidden="true" />
-                                  <span>同步校验于 {verifiedDate}</span>
+                                  <span>资料更新于 {verifiedDate}</span>
                                 </span>
                               )}
                             </div>
@@ -706,7 +706,7 @@ export default function Detail() {
                       <button
                         type="button"
                         onClick={() => setLightboxOpen(true)}
-                        className="block w-full bg-paper text-left cursor-zoom-in"
+                        className="block w-full aspect-[16/10] max-h-[460px] bg-paper text-left cursor-zoom-in overflow-hidden"
                         aria-label={`放大查看 ${item.name} 界面快照`}
                       >
                         <img
@@ -721,7 +721,7 @@ export default function Detail() {
                               setSnapshotBroken(true);
                             }
                           }}
-                          className="block w-full max-h-[460px] object-contain bg-paper mx-auto"
+                          className="block w-full h-full object-contain bg-paper mx-auto"
                         />
                       </button>
                     </Card>
@@ -1013,9 +1013,9 @@ export default function Detail() {
                                           type="button"
                                           onClick={() => void copyText(pkg.sha256, copyId)}
                                           className="font-mono text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
-                                          title={`SHA-256: ${pkg.sha256}`}
+                                          title={`SHA-256 校验值（建议对照发布页核验）: ${pkg.sha256}`}
                                         >
-                                          {copiedKey === copyId ? "已复制" : "SHA-256"}
+                                          {copiedKey === copyId ? "已复制" : "SHA-256 校验"}
                                         </button>
                                       )}
                                       <Button asChild variant="outline" size="xs">

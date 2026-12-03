@@ -71,6 +71,7 @@ export function renderSafeMarkdownHtml(content: string, repositoryUrl: string): 
   }
 
   const components: Components = {
+    h1: ({ node: _node, ...props }) => createElement("h3", props),
     a: ({ node: _node, href, children, ...props }) => {
       const resolved = resolveGithubAsset(href, repositoryUrl, "blob");
       const isHash = resolved?.startsWith("#");

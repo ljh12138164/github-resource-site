@@ -79,7 +79,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     catalogPage.headers.get("cloudflare-cdn-cache-control"),
     "public, max-age=600, stale-while-revalidate=3600",
   );
-  for (const query of ["?q=Notepad4", "?category=network", "?page=2"]) {
+  for (const query of ["?q=Notepad4", `?category=${encodeURIComponent("文件传输")}`, "?page=1"]) {
     const variant = await fetch(`${origin}/catalog${query}`);
     assert.equal(variant.status, 200);
     assert.equal(variant.headers.get("cloudflare-cdn-cache-control"), null);
@@ -156,6 +156,21 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal(comparePageRes.status, 200);
   const compareHtml = await comparePageRes.text();
   assert.match(compareHtml, /LocalSend vs Notepad4/);
+  assert.match(compareHtml, /name="robots" content="noindex, follow"/);
+  const reversed = await fetch(`${origin}/compare/notepad4-vs-localsend`, { redirect: "manual" });
+  assert.equal(reversed.status, 301);
+  assert.equal(reversed.headers.get("location"), `${origin}/compare/localsend-vs-notepad4`);
+  for (const invalid of ["/compare/localsend-vs-unknown", "/compare/localsend-vs-localsend",
+    "/catalog?page=9999", "/catalog?page=bad", "/catalog?category=NoSuchCategory", "/catalog?platform=invalid"]) {
+    const result = await fetch(`${origin}${invalid}`);
+    assert.equal(result.status, 404, invalid);
+    assert.match(await result.text(), /name="robots" content="noindex, nofollow"/);
+  }
+  assert.equal((await fetch(`${origin}/?utm_source=seo-audit`, { redirect: "manual" })).status, 200);
+  assert.equal((await fetch(`${origin}/catalog/`, { redirect: "manual" })).status, 301);
+  const policy = await fetch(`${origin}/about`);
+  assert.equal(policy.status, 200);
+  assert.match(await policy.text(), /收录原则与下载校验说明/);
 
   const trendingApiRes = await fetch(`${origin}/api/software?sort=trending`);
   assert.equal(trendingApiRes.status, 200);

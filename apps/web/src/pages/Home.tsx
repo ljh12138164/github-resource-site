@@ -9,7 +9,7 @@ import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { api } from "../lib/api.ts";
 import { cleanLicense, formatExactNumber, formatStarCount, parsePlatforms } from "../lib/format.ts";
-import { applyCatalogSeo } from "../lib/seo.ts";
+import { applyCatalogSeo, hasLegacyCatalogQuery } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
 
 if (typeof window !== "undefined") {
@@ -65,7 +65,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   const skipInitialFetchRef = useRef(Boolean(matchedHome));
 
   useEffect(() => {
-    if (searchParams.toString()) {
+    if (hasLegacyCatalogQuery(searchParams)) {
       navigate(`/catalog?${searchParams.toString()}`, { replace: true });
     }
   }, [searchParams, navigate]);
@@ -149,23 +149,6 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
     if (!pageRef.current) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const ctx = gsap.context(() => {
-      gsap.from(".hero-reveal", {
-        y: 20,
-        opacity: 0,
-        duration: 0.62,
-        stagger: 0.08,
-        ease: "power3.out",
-        clearProps: "transform,opacity",
-      });
-      gsap.from(".hero-showcase-enter", {
-        y: 24,
-        opacity: 0,
-        scale: 0.985,
-        duration: 0.72,
-        delay: 0.1,
-        ease: "power3.out",
-        clearProps: "transform,opacity",
-      });
       gsap.utils.toArray<HTMLElement>(".home-scroll-section").forEach((section) => {
         gsap.from(section, {
           y: 22,
@@ -362,7 +345,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                           <img
                             src={activeSnapshotSrc}
                             alt={`${activeShowcase.name} 软件界面快照`}
-                            loading="eager"
+                            loading={showcaseIndex === 0 ? "eager" : "lazy"}
+                            fetchPriority={showcaseIndex === 0 ? "high" : "auto"}
+                            decoding="async"
                             referrerPolicy={imageReferrerPolicy(activeSnapshotSrc)}
                             onError={() => {
                               if (activeSnapshotUsingProxy) {

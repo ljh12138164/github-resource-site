@@ -3,6 +3,7 @@ import { defineHandler } from "nitro";
 import { db, software } from "@openpick/server-core/db";
 import { queryCatalogStats, queryCategoryCounts, queryCollections } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
+import { buildCatalogUrl } from "../../src/lib/seo.ts";
 
 export default defineHandler(async (event) => {
   const origin = resolvePublicOrigin(event.req, event.url);
@@ -92,7 +93,7 @@ export default defineHandler(async (event) => {
           "## 主要分类",
           "",
           ...categories.map(
-            (cat) => `- [${cat.name}（${cat.count} 款）](${origin}/catalog?category=${encodeURIComponent(cat.name)})`,
+              (cat) => `- [${cat.name}（${cat.count} 款）](${buildCatalogUrl(origin, { category: cat.name })})`,
           ),
           "",
         ]

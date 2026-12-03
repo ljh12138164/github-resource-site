@@ -303,9 +303,17 @@ function buildCatalogOrder(
   return [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)];
 }
 
+const catalogSearchAliases = new Map([
+  ["局域网互传", "文件传输"],
+  ["局域网传文件", "文件传输"],
+  ["本地优先笔记", "笔记与知识库"],
+]);
+
 export async function queryPublishedSoftwarePage(
   filters: PublishedSoftwareFilters = {},
 ): Promise<PublishedSoftwarePage> {
+  const category = !filters.category ? catalogSearchAliases.get(filters.q?.trim() ?? "") : undefined;
+  if (category) filters = { ...filters, category, q: "" };
   const useTrgm = filters.q?.trim() ? await hasPgTrgmExtension() : false;
   const conditions = buildCatalogConditions(filters, useTrgm);
   const orderBy = buildCatalogOrder(filters.sort, filters.q, useTrgm);
@@ -550,6 +558,7 @@ export async function queryCollectionDetail(slug: string): Promise<CollectionDet
         .orderBy(desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id))
     : [];
   const matched = matchCollectionItems(col, candidateRows.map(attachImageProxyUrls));
+  if (matched.length === 0) return null;
   return {
     slug: col.slug,
     title: col.title,

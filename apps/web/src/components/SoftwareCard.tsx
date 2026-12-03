@@ -65,13 +65,13 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
                 onClick={handleToggleCompare}
                 aria-pressed={inCompare}
                 title={inCompare ? "从对比列表移除" : "加入横向对比"}
-                className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`shrink-0 inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                   inCompare
                     ? "border-signal/45 bg-signal-bg text-signal-hover"
                     : "border-ink-faint bg-well text-ink-muted hover:border-border-hover hover:text-ink"
                 }`}
               >
-                {inCompare ? <Check size={11} /> : <Scale size={11} />}
+                {inCompare ? <Check size={12} /> : <Scale size={12} />}
                 <span>{inCompare ? "已对比" : "对比"}</span>
               </button>
             </div>

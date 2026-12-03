@@ -3,7 +3,7 @@ export const MAX_COMPARE_ITEMS = 3;
 export function buildCompareHref(slugs: readonly string[]): string {
   const clean = Array.from(
     new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean)),
-  ).slice(0, MAX_COMPARE_ITEMS);
+  ).slice(0, MAX_COMPARE_ITEMS).sort();
   if (clean.length >= 2) {
     return `/compare/${clean.map((s) => encodeURIComponent(s)).join("-vs-")}`;
   }
@@ -12,12 +12,13 @@ export function buildCompareHref(slugs: readonly string[]): string {
 
 export function parseComparePairParam(pair: string | undefined): string[] {
   if (!pair) return [];
-  return Array.from(
-    new Set(
-      pair
-        .split("-vs-")
-        .map((s) => decodeURIComponent(s).trim().toLowerCase())
-        .filter((s) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)),
-    ),
-  ).slice(0, MAX_COMPARE_ITEMS);
+  try {
+    const slugs = pair.split("-vs-").map((slug) => decodeURIComponent(slug).toLowerCase());
+    if (slugs.length < 2 || slugs.length > MAX_COMPARE_ITEMS ||
+      new Set(slugs).size !== slugs.length ||
+      slugs.some((slug) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug))) return [];
+    return slugs.sort();
+  } catch {
+    return [];
+  }
 }

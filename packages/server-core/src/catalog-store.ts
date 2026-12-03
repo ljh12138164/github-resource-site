@@ -4,6 +4,7 @@ import { PRESET_TAGS, type MirrorProvider, type MirrorVersions } from "@openpick
 import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
+  classifyReleaseAsset,
   extractReadmeSnapshotUrl,
   fetchGithubReadme,
   fetchGithubReleasePackages,
@@ -94,13 +95,15 @@ async function writePackages(
 ) {
   if (!packages.length) return;
   for (const pkg of packages) {
+    const detectedArch = classifyReleaseAsset(pkg.fileName, pkg.os)?.arch;
+    const arch = detectedArch === "arm32" || detectedArch === "x86" ? detectedArch : pkg.arch;
     await tx
       .insert(softwarePackages)
       .values({
         softwareId,
         version,
         os: pkg.os,
-        arch: pkg.arch,
+        arch,
         format: pkg.format,
         fileName: pkg.fileName,
         sizeLabel: pkg.sizeLabel,
@@ -111,7 +114,7 @@ async function writePackages(
         target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
         set: {
           os: pkg.os,
-          arch: pkg.arch,
+          arch,
           format: pkg.format,
           sizeLabel: pkg.sizeLabel,
           officialUrl: pkg.officialUrl,

@@ -391,11 +391,24 @@ export default function Catalog() {
     return list;
   }, [page, totalPages]);
 
+const CATEGORY_SELECTION_INTRO: Record<string, string> = {
+  文件传输: "选型关注局域网直传、跨端互通与大文件断点续传，优先对比支持免登录配对与开源协议透明的工具。",
+  笔记与知识库: "选型关注本地 Markdown 存储、双向链接与离线可用性，避免被单一云服务格式锁定。",
+  文件搜索: "选型关注索引速度、全文检索能力与系统资源占用，优先选择持续维护的轻量桌面客户端。",
+};
+
   return (
     <div className="bg-paper">
       <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 lg:py-10">
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="m-0 text-2xl sm:text-3xl font-bold tracking-tight text-ink">{pageTitle}</h1>
+          <div className="flex flex-col gap-1.5">
+            <h1 className="m-0 text-2xl sm:text-3xl font-bold tracking-tight text-ink">{pageTitle}</h1>
+            {category && CATEGORY_SELECTION_INTRO[category] && (
+              <p className="m-0 text-xs sm:text-sm text-ink-muted leading-relaxed">
+                {CATEGORY_SELECTION_INTRO[category]}
+              </p>
+            )}
+          </div>
           <span className="font-mono tabular-nums text-xs text-ink-muted">
             共 {displayMatchedCount}
             {effectiveTotal > displayMatchedCount ? ` / ${effectiveTotal}` : ""} 款开源软件

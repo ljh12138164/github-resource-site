@@ -40,7 +40,7 @@ const AUX_FILE_RE =
 export interface ParsedReleaseAsset {
   fileName: string;
   os: "Windows" | "macOS" | "Linux" | "Android" | "iOS";
-  arch: "x64" | "arm64" | "x86" | "universal" | "";
+  arch: "x64" | "arm64" | "arm32" | "x86" | "universal" | "";
   format: string;
   sizeLabel: string;
   officialUrl: string;
@@ -130,9 +130,8 @@ export function classifyReleaseAsset(
   if (/universal|all-arch/.test(lower)) arch = "universal";
   else if (/arm64|arm-64|arm_64|aarch64|armv8|apple-silicon/.test(lower)) arch = "arm64";
   else if (/x86_64|x86-64|x64|amd64|win64|avx2|avx512/.test(lower)) arch = "x64";
-  else if (/arm32|arm-32|armeabi|armv7/.test(lower)) arch = "x86";
-  else if (/x86|i386|i686|win32|ia32/.test(lower)) arch = "x86";
-  else if (os === "Windows" && (format === "EXE" || format === "MSI" || format === "ZIP")) arch = "x64";
+  else if (/arm32|arm[-_]32|armeabi|armv[67]|armhf|armel/.test(lower)) arch = "arm32";
+  else if (/x86|(?:^|[-_.])i?[3-6]86(?=[-_.]|$)|win32|ia32/.test(lower)) arch = "x86";
   else if (os === "macOS" && format === "DMG") arch = "universal";
 
   return { os, arch, format };

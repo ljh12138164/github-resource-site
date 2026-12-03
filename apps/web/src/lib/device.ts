@@ -1,7 +1,7 @@
 import type { SoftwarePackage } from "@openpick/shared/software";
 
 export type DeviceOs = "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "Unknown";
-export type DeviceArch = "x64" | "arm64" | "x86" | "";
+export type DeviceArch = "x64" | "arm64" | "arm32" | "x86" | "";
 
 export interface DetectedDevice {
   os: DeviceOs;
@@ -30,7 +30,7 @@ function hintFor(os: DeviceOs, arch: DeviceArch): string {
       if (arch === "arm64") return "Linux arm64 / aarch64（.AppImage / .deb / .tar.gz）";
       return "Linux x86_64（.AppImage / .deb / .rpm / .tar.gz）";
     case "Android":
-      return "Android（.apk，推荐 arm64-v8a）";
+      return arch === "arm32" ? "Android ARM32（armeabi-v7a .apk）" : "Android（.apk，按设备架构选择）";
     case "iOS":
       return "iOS（App Store / .ipa）";
     default:
@@ -61,7 +61,9 @@ function detectSync(): DetectedDevice {
 
   let arch: DeviceArch = "";
   let ambiguousMacArch = false;
-  if (/aarch64|arm64/i.test(ua) || rawPlat.includes("arm")) {
+  if (/armv[67]|arm32/i.test(ua + rawPlat)) {
+    arch = "arm32";
+  } else if (/aarch64|arm64/i.test(ua) || rawPlat.includes("arm")) {
     arch = "arm64";
   } else if (os === "macOS" && !nav.userAgentData?.getHighEntropyValues) {
     // Safari and Firefox on Apple Silicon report "Intel Mac OS X", so arch is ambiguous without Client Hints.
@@ -86,6 +88,7 @@ export async function detectClientDevice(): Promise<DetectedDevice> {
     const rawArch = (values.architecture || "").toLowerCase();
     const bitness = values.bitness || "";
     if (rawArch === "arm" && bitness === "64") arch = "arm64";
+    else if (rawArch === "arm" && bitness === "32") arch = "arm32";
     else if (rawArch === "x86" && bitness === "64") arch = "x64";
     else if (rawArch === "x86" && bitness === "32") arch = "x86";
     const label = arch && base.os !== "Unknown" ? `${base.os} (${arch})` : base.label;
@@ -133,7 +136,5 @@ export function matchPackagesForDevice(packages: SoftwarePackage[], device: Dete
   const filtered = device.arch
     ? sameOs.filter((pkg) => pkg.arch === device.arch || pkg.arch === "universal" || pkg.arch === "")
     : sameOs;
-  const pool = filtered.length > 0 ? filtered : sameOs;
-
-  return [...pool].sort((a, b) => scorePackageForDevice(b, device) - scorePackageForDevice(a, device)).slice(0, 3);
+  return filtered.sort((a, b) => scorePackageForDevice(b, device) - scorePackageForDevice(a, device)).slice(0, 3);
 }

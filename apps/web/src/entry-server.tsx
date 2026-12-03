@@ -21,7 +21,7 @@ import {
 } from "../server/catalog-queries.ts";
 import { resolvePublicOrigin } from "../server/public-origin.ts";
 import { AppShell } from "./App.tsx";
-import { CompareProvider, parseComparePairParam } from "./lib/compare.tsx";
+import { CompareProvider, buildCompareHref, parseComparePairParam } from "./lib/compare.tsx";
 import {
   SITE_BRAND_NAME,
   SITE_ICON_URL,
@@ -32,6 +32,7 @@ import {
   buildCompareSeo,
   buildDetailSeo,
   buildNotFoundSeo,
+  hasLegacyCatalogQuery,
   type SeoMetadata,
 } from "./lib/seo.ts";
 import { buildEarlyHintsLinkHeader, SECURITY_HEADERS } from "./lib/early-hints.ts";
@@ -171,6 +172,9 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const origin = resolvePublicOrigin(request, url);
+    if (/^\/(?:catalog|collections(?:\/[^/]+)?|compare(?:\/[^/]+)?|software\/[^/]+|about)\/$/.test(pathname)) {
+      return Response.redirect(`${origin}${pathname.slice(0, -1)}${url.search}`, 301);
+    }
     const publicHref = `${origin}${url.pathname}${url.search}`;
     const assetTags = renderAssetTags();
 
@@ -179,7 +183,7 @@ export default {
     let seo: SeoMetadata = buildNotFoundSeo(origin, publicHref);
 
     if (pathname === "/") {
-      if (url.searchParams.toString()) {
+      if (hasLegacyCatalogQuery(url.searchParams)) {
         return Response.redirect(`${origin}/catalog?${url.searchParams.toString()}`, 302);
       }
       const [items, categories, collectionsList, stats] = await Promise.all([
@@ -211,36 +215,46 @@ export default {
         rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
           ? rawSort
           : "default";
-      const parsedPage = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
-      const requestedPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+      const rawPage = url.searchParams.get("page") ?? "1";
+      const requestedPage = Number(rawPage);
 
       const [pageResult, categories, tags, stats] = await Promise.all([
-        queryPublishedSoftwarePage({ q, category, tag, platform, mirror, sort, page: requestedPage }),
+        queryPublishedSoftwarePage({ q, category, tag, platform, mirror, sort,
+          page: Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1 }),
         queryCategoryCounts(),
         queryTagCounts(),
         queryCatalogStats(),
       ]);
 
-      initialData = {
-        route: "catalog",
-        items: pageResult.items,
-        total: pageResult.total,
-        page: pageResult.page,
-        pageSize: pageResult.pageSize,
-        totalPages: pageResult.totalPages,
-        categories,
-        tags,
-        stats,
-        query: { q, category, tag, platform, mirror, sort, page: pageResult.page },
-      };
-      seo = buildCatalogSeo(pageResult.items, tag, category, origin, publicHref, {
-        pathname: "/catalog",
-        query: q,
-        platform,
-        mirror,
-        page: pageResult.page,
-        totalPages: pageResult.totalPages,
-      });
+      const invalidCatalog = !/^\d+$/.test(rawPage) || !Number.isSafeInteger(requestedPage) ||
+        requestedPage < 1 || requestedPage > pageResult.totalPages ||
+        (category !== "" && !categories.some(({ name }) => name === category)) ||
+        (tag !== "" && !tags.some(({ name }) => name === tag)) ||
+        (platform !== "" && !stats.platforms.some(({ name }) => name === platform));
+      if (invalidCatalog) {
+        status = 404;
+      } else {
+        initialData = {
+          route: "catalog",
+          items: pageResult.items,
+          total: pageResult.total,
+          page: pageResult.page,
+          pageSize: pageResult.pageSize,
+          totalPages: pageResult.totalPages,
+          categories,
+          tags,
+          stats,
+          query: { q, category, tag, platform, mirror, sort, page: pageResult.page },
+        };
+        seo = buildCatalogSeo(pageResult.items, tag, category, origin, publicHref, {
+          pathname: "/catalog",
+          query: q,
+          platform,
+          mirror,
+          page: pageResult.page,
+          totalPages: pageResult.totalPages,
+        });
+      }
     } else if (pathname === "/collections") {
       const collectionsList = await queryCollections();
       initialData = {
@@ -272,13 +286,22 @@ export default {
         slugs.length > 0 ? queryCompareSoftware(slugs) : Promise.resolve([]),
         queryPublishedSoftware({ sort: "default", limit: 24 }),
       ]);
-      initialData = {
-        route: "compare",
-        slugs,
-        entries,
-        suggestions,
+      if (pathname !== "/compare" && (slugs.length < 2 || entries.length !== slugs.length)) {
+        status = 404;
+      } else {
+        const canonicalPath = buildCompareHref(slugs);
+        if (pathname !== canonicalPath) return Response.redirect(`${origin}${canonicalPath}${url.search}`, 301);
+        initialData = { route: "compare", slugs, entries, suggestions };
+        seo = buildCompareSeo(entries, origin, slugs);
+      }
+    } else if (pathname === "/about") {
+      initialData = { route: "about" };
+      seo = {
+        title: `收录与下载说明 — ${SITE_BRAND_NAME}`,
+        description: "了解软架如何收录软件、整理官方安装包与网盘镜像，以及如何反馈资料错误。",
+        canonicalUrl: `${origin}/about`,
+        jsonLd: [],
       };
-      seo = buildCompareSeo(entries, origin, slugs);
     } else if (pathname === "/chat") {
       initialData = { route: "chat" };
       seo = {
@@ -331,7 +354,10 @@ export default {
     if (status === 200 && assetTags.earlyHintsLink) {
       responseHeaders.link = assetTags.earlyHintsLink;
     }
-    if (pathname === "/catalog" && !url.search && !request.headers.has("authorization")) {
+    if (status >= 400) {
+      responseHeaders["cache-control"] = "no-store";
+    }
+    if (status === 200 && pathname === "/catalog" && !url.search && !request.headers.has("authorization")) {
       responseHeaders["cloudflare-cdn-cache-control"] = "public, max-age=600, stale-while-revalidate=3600";
     }
     return new Response(html, {

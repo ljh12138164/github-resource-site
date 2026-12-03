@@ -310,6 +310,16 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     arch: "universal",
     format: "DMG",
   });
+  for (const [name, arch] of [
+    ["LocalSend-android-arm32v7.apk", "arm32"],
+    ["SoloMD_armeabi-v7a.apk", "arm32"],
+    ["backtrace-windows-386.exe", "x86"],
+    ["tool-windows-i386.exe", "x86"],
+    ["tool-windows-ia32.exe", "x86"],
+    ["tool-windows-x86_64.exe", "x64"],
+    ["tool-android-arm64-v8a.apk", "arm64"],
+    ["tool-windows-setup.exe", ""],
+  ]) assert.equal(classifyReleaseAsset(name)?.arch, arch, name);
   assert.equal(classifyReleaseAsset("checksums.sha256"), null);
   assert.equal(classifyReleaseAsset("Notepad4_de_x64_r5716.zip"), null);
 
@@ -956,10 +966,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   const catalogSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?sort=stars`, { pathname: "/catalog" });
   assert.equal(catalogSeo.canonicalUrl, `${origin}/catalog`);
   assert.equal(catalogSeo.robots, "index, follow");
-  assert.equal(
-    (catalogSeo.jsonLd[0] as { potentialAction: { target: string } }).potentialAction.target,
-    `${origin}/catalog?q={search_term_string}`,
-  );
+  assert.equal((catalogSeo.jsonLd[0] as Record<string, unknown>).potentialAction, undefined);
 
   const searchSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?q=localsend`, {
     pathname: "/catalog",
@@ -1451,7 +1458,7 @@ test("server-side Markdown pre-rendering sanitizes XSS and resolves GitHub asset
   ].join("\n");
 
   const html = renderSafeMarkdownHtml(markdown, repo);
-  assert.match(html, /<h1>Title<\/h1>/);
+  assert.match(html, /<h3>Title<\/h3>/);
   assert.match(html, /<table>.*<th>Col A<\/th>.*<td>2<\/td>.*<\/table>/s);
   assert.match(
     html,
@@ -2369,11 +2376,14 @@ test("Dynamic branded OG card renders crisp 1200x630 PNG with CJK text", async (
 test("Compare URL helpers and query schema validate slugs cleanly", async () => {
   const { buildCompareHref, parseComparePairParam } = await import("../apps/web/src/lib/compare-url.ts");
   assert.equal(buildCompareHref(["localsend", "notepad4"]), "/compare/localsend-vs-notepad4");
+  assert.equal(buildCompareHref(["notepad4", "localsend"]), "/compare/localsend-vs-notepad4");
   assert.deepEqual(parseComparePairParam("localsend-vs-notepad4-vs-flow-launcher"), [
+    "flow-launcher",
     "localsend",
     "notepad4",
-    "flow-launcher",
   ]);
+  assert.deepEqual(parseComparePairParam("localsend-vs-localsend"), []);
+  assert.deepEqual(parseComparePairParam("localsend-vs-%"), []);
   const bad = await app.request("/api/compare?slugs=INVALID!SLUG");
   assert.equal(bad.status, 400);
 });

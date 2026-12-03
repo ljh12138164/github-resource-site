@@ -21,7 +21,6 @@ export default defineHandler((event) => {
     "Allow: /",
     "Disallow: /api/",
     "Disallow: /stats/",
-    "Disallow: /catalog?*q=",
     "",
   ]);
   const body = [
@@ -31,7 +30,6 @@ export default defineHandler((event) => {
     "Disallow: /api/",
     "Disallow: /api/mcp",
     "Disallow: /stats/",
-    "Disallow: /catalog?*q=",
     "",
     `Sitemap: ${origin}/sitemap.xml`,
     "",

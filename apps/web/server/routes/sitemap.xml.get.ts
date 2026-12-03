@@ -3,6 +3,7 @@ import { defineHandler } from "nitro";
 import { db, software } from "@openpick/server-core/db";
 import { queryCollections } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
+import { buildCatalogUrl } from "../../src/lib/seo.ts";
 
 const SITEMAP_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
@@ -40,7 +41,10 @@ export default defineHandler(async (event) => {
     rows = softwareRows;
     collectionRows = cols.map((col) => ({ slug: col.slug, updatedAt: col.updatedAt }));
   } catch {
-    // Fallback to homepage-only sitemap if DB is temporarily unavailable.
+    return new Response("Sitemap temporarily unavailable", {
+      status: 503,
+      headers: { "Cache-Control": "no-store", "Retry-After": "60" },
+    });
   }
 
   const nowIso = new Date().toISOString();
@@ -72,15 +76,16 @@ export default defineHandler(async (event) => {
     urlNode(`${origin}/catalog`, latestMod, "daily", "0.9"),
     urlNode(`${origin}/collections`, latestMod, "weekly", "0.85"),
     urlNode(`${origin}/compare`, latestMod, "weekly", "0.6"),
+    urlNode(`${origin}/about`, latestMod, "monthly", "0.4"),
     ...collectionRows.map((col) => {
       const mod = col.updatedAt ? new Date(col.updatedAt).toISOString() : latestMod;
       return urlNode(`${origin}/collections/${encodeURIComponent(col.slug)}`, mod, "weekly", "0.8");
     }),
     ...Array.from(categoryLatest.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([cat, mod]) => urlNode(`${origin}/catalog?category=${encodeURIComponent(cat)}`, mod, "weekly", "0.7")),
+      .map(([cat, mod]) => urlNode(buildCatalogUrl(origin, { category: cat }), mod, "weekly", "0.7")),
     ...SITEMAP_PLATFORMS.filter((plat) => platformLatest.has(plat)).map((plat) =>
-      urlNode(`${origin}/catalog?platform=${encodeURIComponent(plat)}`, platformLatest.get(plat)!, "weekly", "0.7"),
+      urlNode(buildCatalogUrl(origin, { platform: plat }), platformLatest.get(plat)!, "weekly", "0.7"),
     ),
     ...rows.map((row) => {
       const mod = row.updatedAt ? new Date(row.updatedAt).toISOString() : nowIso;

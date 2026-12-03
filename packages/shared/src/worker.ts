@@ -66,7 +66,7 @@ export const workerPackageInput = z.object({
     .max(200)
     .regex(SAFE_PACKAGE_FILE_NAME_RE, "文件名包含非法路径字符"),
   os: z.enum(["Windows", "macOS", "Linux", "Android", "iOS"]),
-  arch: z.enum(["x64", "arm64", "x86", "universal", ""]),
+  arch: z.enum(["x64", "arm64", "arm32", "x86", "universal", ""]),
   format: z.string().trim().max(32),
   sizeLabel: z.string().trim().max(64),
   officialUrl: z
