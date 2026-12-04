@@ -2,7 +2,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { ChatPromptTemplate } from "@langchain/core/prompts";
 import { StringOutputParser } from "@langchain/core/output_parsers";
 import { z } from "zod";
-import { PRESET_TAGS } from "@openpick/shared/software";
+import { catalogCategories, PRESET_TAGS, resolveCatalogCategory } from "@openpick/shared/software";
 
 let cachedModelId = "";
 let cachedModelBase = "";
@@ -403,6 +403,7 @@ export function cleanReadmeForPrompt(rawReadme: string, maxChars = 6_000): strin
 
 export const llmSummaryPayloadSchema = z.object({
   oneLineSummary: z.string().trim().min(1, "缺少一句话简介").max(180),
+  category: z.string().trim().optional().catch(undefined),
   tags: z
     .array(z.string().trim().min(2).max(12))
     .min(1, "至少需要 1 个软件类型标签")
@@ -422,6 +423,7 @@ export function parseLlmSummaryJson(rawText: string): LlmSummaryPayload {
 export const llmSummaryResultSchema = z.object({
   aiSummary: z.string().min(1).max(19_000),
   oneLineSummary: z.string().max(200),
+  category: z.enum(catalogCategories),
   tags: z.array(z.string().min(1).max(24)).max(4),
   model: z.string().min(1),
 });
@@ -494,6 +496,7 @@ const SUMMARIZE_PROMPT = ChatPromptTemplate.fromMessages([
       "  <name>{name}</name>",
       "  <current_summary>{summary}</current_summary>",
       "  <platform>{platform}</platform>",
+      "  <category_pool>{categoryPool}</category_pool>",
       "  <tag_pool>{tagPool}</tag_pool>",
       "</input>",
       "",
@@ -504,11 +507,13 @@ const SUMMARIZE_PROMPT = ChatPromptTemplate.fromMessages([
       "  <schema>",
       "    {{",
       "      \"oneLineSummary\": \"一句话中文简介（20～45 字，平实说明核心用途，不要宣传语）\",",
-      "      \"tags\": [\"类型1\", \"类型2\"],",
+      "      \"category\": \"category_pool 中的一个原样名称\",",
+      "      \"tags\": [\"细分用途1\", \"细分用途2\"],",
       "      \"aiSummary\": \"200～450 字简体中文项目概要（支持 Markdown 简短分点，说明主要解决什么问题、核心功能、适用条件及使用前需要注意的限制或前提）\"",
       "    }}",
       "  </schema>",
-      "  <tags_rule>tags 为 1～3 个最贴切的「软件类型」标签（每个 2～6 字）；禁止「跨平台」「免安装」「开源」「隐私离线」等属性词；优先复用 tag_pool，若无合适类型则新建 1 个简短中文类型标签。</tags_rule>",
+      "  <category_rule>category 只选一个已有一级分类，以用户用它完成的主要任务为准。不要复制第一个标签或按技术栈、界面形态选分类。例：AI 辅助的 SQL 客户端归「数据库与分析」，AI 编程代理归「AI 工具」，Tauri 代理客户端归「网络工具」，下载视频的软件归「下载管理」。确实无法归类的系统实用程序才选「系统工具」。</category_rule>",
+      "  <tags_rule>tags 为 1～3 个有助于搜索的细分用途（每个 2～12 字）。优先复用含义准确的 tag_pool 词条，避免重复一级分类和「开源软件」「桌面应用」「跨平台」等泛词。确有不同细分用途时，可以新增一个简明标签。</tags_rule>",
       "</output_format>",
       "",
       "<writing_rules>",
@@ -597,6 +602,7 @@ export async function summarizeReadmeWithLocalModel(input: {
       name: input.name,
       summary: input.summary,
       platform: input.platform,
+      categoryPool: catalogCategories.join("、"),
       tagPool,
       readme:
         attempt === 0
@@ -613,10 +619,11 @@ export async function summarizeReadmeWithLocalModel(input: {
     }
 
     try {
-      const { oneLineSummary, tags, aiSummary } = parseLlmSummaryJson(content);
+      const { oneLineSummary, category, tags, aiSummary } = parseLlmSummaryJson(content);
       return llmSummaryResultSchema.parse({
         aiSummary: aiSummary.slice(0, 19_000),
         oneLineSummary: oneLineSummary || input.summary,
+        category: resolveCatalogCategory(category ?? "", tags),
         tags,
         model: modelName,
       });

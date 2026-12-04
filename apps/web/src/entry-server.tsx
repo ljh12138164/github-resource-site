@@ -18,6 +18,7 @@ import {
   queryRelatedSoftware,
   querySoftwareDetail,
   queryTagCounts,
+  resolveLegacyCatalogFilter,
 } from "../server/catalog-queries.ts";
 import { resolvePublicOrigin } from "../server/public-origin.ts";
 import { AppShell } from "./App.tsx";
@@ -225,6 +226,15 @@ export default {
         queryTagCounts(),
         queryCatalogStats(),
       ]);
+
+      const legacy = resolveLegacyCatalogFilter(category, categories);
+      if (legacy.category !== undefined) {
+        url.searchParams.delete("page");
+        if (legacy.category) url.searchParams.set("category", legacy.category);
+        else url.searchParams.delete("category");
+        if (legacy.tag && !tag) url.searchParams.set("tag", legacy.tag);
+        return Response.redirect(`${origin}/catalog${url.search}`, 308);
+      }
 
       const invalidCatalog = !/^\d+$/.test(rawPage) || !Number.isSafeInteger(requestedPage) ||
         requestedPage < 1 || requestedPage > pageResult.totalPages ||

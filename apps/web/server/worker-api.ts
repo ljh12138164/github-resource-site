@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { idParam, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
+import { idParam, resolveCatalogCategory, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
 import {
   PACKAGE_SYNC_BATCH_SIZE,
   mirrorCleanupClaimInput,
@@ -386,7 +386,7 @@ export const workerApi = new Hono()
             name: payload.name,
             summary: payload.summary,
             description: payload.description,
-            category: payload.category,
+            category: resolveCatalogCategory(payload.category, payload.tags),
             tags: payload.tags,
             repositoryUrl: payload.repositoryUrl,
             license: payload.license,

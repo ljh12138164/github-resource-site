@@ -231,7 +231,7 @@ export async function discoverGithubSoftwareStage(
 
       const readme = cand.readme?.trim() ? cand.readme : (await fetchGithubReadme(cand.repositoryUrl)).readme;
       const existingTags = await getDictionaryTagNames();
-      const { aiSummary, oneLineSummary, tags, model } = await summarizeReadmeWithLocalModel({
+      const { aiSummary, oneLineSummary, category, tags, model } = await summarizeReadmeWithLocalModel({
         name: cand.name,
         summary: cand.description,
         platform: cand.platform,
@@ -257,7 +257,7 @@ export async function discoverGithubSoftwareStage(
           name: cand.name,
           summary: (oneLineSummary || cand.description).slice(0, 190),
           description: cand.description,
-          category: finalTags[0] || "系统工具",
+          category,
           tags: finalTags,
           repositoryUrl: cand.repositoryUrl,
           license: cand.license,
@@ -979,7 +979,7 @@ async function runRemoteAiStages(
       workerStatus.setCurrentTask("discover", cand.slug, `由本地模型总结打标并入库（★ ${cand.stars}）`);
       try {
         const readme = cand.readme?.trim() ? cand.readme : (await fetchGithubReadme(cand.repositoryUrl)).readme;
-        const { aiSummary, oneLineSummary, tags, model } = await summarizeReadmeWithLocalModel({
+        const { aiSummary, oneLineSummary, category, tags, model } = await summarizeReadmeWithLocalModel({
           name: cand.name,
           summary: cand.description,
           platform: cand.platform,
@@ -1037,7 +1037,7 @@ async function runRemoteAiStages(
           name: cand.name,
           summary: (oneLineSummary || cand.description).slice(0, 190),
           description: cand.description,
-          category: finalTags[0] || "系统工具",
+          category,
           tags: finalTags,
           repositoryUrl: cand.repositoryUrl,
           license: cand.license,
