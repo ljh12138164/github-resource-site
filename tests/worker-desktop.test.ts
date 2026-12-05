@@ -1973,3 +1973,189 @@ test("fetchSiteWithRetry retries Cloudflare 525 and transient timeouts, and does
   assert.equal(shouldPersistDiscoverRejection(new Error("回传远程写入失败 (discover:digup): HTTP 525")), false);
   assert.equal(shouldPersistDiscoverRejection(new Error("模型未返回合法 JSON 对象")), true);
 });
+
+test("remote wiki stage refreshes targets after summary mutations, falls back cleanly on 404, and skips 409 conflicts", async (t) => {
+  const { runAiPipelineSweep, updateWikiStage } = await import("@openpick/worker-core/tasks");
+  const prevEnv = {
+    LLM_URL: process.env.LLM_URL,
+    LLM_MODEL: process.env.LLM_MODEL,
+    EMBED_URL: process.env.EMBED_URL,
+    WORKER_TOKEN: process.env.WORKER_TOKEN,
+  };
+  process.env.LLM_URL = "http://127.0.0.1:18080/v1";
+  process.env.LLM_MODEL = "qwen-test";
+  delete process.env.EMBED_URL;
+  process.env.WORKER_TOKEN = "test-worker-token";
+  t.after(() => {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  const sse = (content: string) =>
+    new Response(
+      `data: ${JSON.stringify({ id: "cmpl-1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n` +
+        `data: ${JSON.stringify({ id: "cmpl-1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } })}\n\n` +
+        `data: [DONE]\n\n`,
+      { status: 200, headers: { "Content-Type": "text/event-stream" } },
+    );
+
+  const summaryJson = JSON.stringify({
+    oneLineSummary: "智能目录跳转命令工具",
+    tags: ["效率工具"],
+    aiSummary: "智能记录常用目录并快速跳转，显著减少终端 cd 输入，支持主流 Shell 集成与跨平台使用。",
+  });
+
+  const baseConfig = {
+    ...loadWorkerConfig(["--once", "--no-discover", "--no-baidu"]),
+    siteUrl: "http://worker-wiki-test.local",
+    workerToken: "test-worker-token",
+    summarizeLimit: 5,
+  };
+
+  // 1. updateWikiStage: HTTP 409 should be skipped without counting as failed; other 4xx still fail.
+  const revConflict = "11111111-1111-4111-8111-111111111111";
+  const revBad = "22222222-2222-4222-8222-222222222222";
+  const fetchMock1 = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
+    if (url.origin === "http://127.0.0.1:18080") {
+      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5-9b" }] });
+      return sse("终端快速跳转目录工具");
+    }
+    if (url.pathname === "/api/worker/ingest") {
+      const body = (await req.json()) as { slug: string };
+      if (body.slug === "zoxide") {
+        return Response.json({ error: "软件已修改，请重新生成 Wiki" }, { status: 409 });
+      }
+      return Response.json({ error: "bad payload" }, { status: 400 });
+    }
+    throw new Error(`unexpected fetch: ${req.url}`);
+  });
+  const stageRes = await updateWikiStage(baseConfig, () => false, [
+    { slug: "zoxide", revision: revConflict, source: "zoxide" },
+    { slug: "broken", revision: revBad, source: "broken" },
+  ]);
+  fetchMock1.mock.restore();
+  assert.deepEqual(stageRes, { updated: 0, failed: 1 });
+
+  // 2. runAiPipelineSweep: refreshes /api/worker/wiki-targets after summary updates revision.
+  const revOld = "33333333-3333-4333-8333-333333333333";
+  const revFresh = "44444444-4444-4444-8444-444444444444";
+  const ingestedWiki: Array<{ slug: string; revision: string }> = [];
+  const fetchMock2 = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
+    if (url.origin === "http://127.0.0.1:18080") {
+      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5-9b" }] });
+      const body = (await req.json()) as { messages?: Array<{ content?: string }> };
+      const sys = body.messages?.[0]?.content ?? "";
+      return sse(sys.includes("中文用途短语") ? "终端快速跳转目录工具" : summaryJson);
+    }
+    if (url.pathname === "/api/worker/state") {
+      return Response.json({
+        existingSlugs: ["zoxide"],
+        existingRepos: ["https://github.com/ajeetdsouza/zoxide"],
+        tagPool: ["效率工具"],
+        syncPackageTargets: [],
+        missingReadmeTargets: [],
+        summarizeTargets: [
+          {
+            id: 1,
+            slug: "zoxide",
+            name: "zoxide",
+            summary: "smarter cd",
+            platform: "Cross-platform",
+            readme: "# zoxide\nA smarter cd command.",
+            readmeUpdatedAt: "2026-01-01T00:00:00.000Z",
+            tags: [],
+          },
+        ],
+        wikiTargets: [{ slug: "zoxide", revision: revOld, source: "old source" }],
+        wikiEmbeddingTargets: [],
+        releaseNotesTargets: [],
+        baiduTargets: [],
+        metaTargets: [],
+      });
+    }
+    if (url.pathname === "/api/worker/wiki-targets") {
+      assert.equal(url.searchParams.get("kind"), "wiki");
+      return Response.json({ items: [{ slug: "zoxide", revision: revFresh, source: "fresh source" }] });
+    }
+    if (url.pathname === "/api/worker/ingest") {
+      const body = (await req.json()) as { action: string; slug: string; revision?: string };
+      if (body.action === "wiki") {
+        ingestedWiki.push({ slug: body.slug, revision: body.revision ?? "" });
+        return body.revision === revFresh
+          ? Response.json({ ok: true }, { status: 200 })
+          : Response.json({ error: "软件已修改，请重新生成 Wiki" }, { status: 409 });
+      }
+      return Response.json({ ok: true }, { status: 200 });
+    }
+    throw new Error(`unexpected fetch: ${req.url}`);
+  });
+  const sweepRes = await runAiPipelineSweep(baseConfig, () => false);
+  fetchMock2.mock.restore();
+  assert.deepEqual(ingestedWiki, [{ slug: "zoxide", revision: revFresh }]);
+  assert.equal(sweepRes.llmFailed, 0);
+  assert.equal(sweepRes.summarized, 2);
+
+  // 3. Fallback on legacy server (404 on /api/worker/wiki-targets): skips slug mutated by summary in same sweep.
+  const ingestedFallback: string[] = [];
+  const fetchMock3 = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
+    if (url.origin === "http://127.0.0.1:18080") {
+      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5-9b" }] });
+      const body = (await req.json()) as { messages?: Array<{ content?: string }> };
+      const sys = body.messages?.[0]?.content ?? "";
+      return sse(sys.includes("中文用途短语") ? "轻量桌面播放器" : summaryJson);
+    }
+    if (url.pathname === "/api/worker/state") {
+      return Response.json({
+        existingSlugs: ["zoxide", "boxplayer"],
+        existingRepos: ["https://github.com/ajeetdsouza/zoxide", "https://github.com/example/boxplayer"],
+        tagPool: ["效率工具"],
+        syncPackageTargets: [],
+        missingReadmeTargets: [],
+        summarizeTargets: [
+          {
+            id: 1,
+            slug: "zoxide",
+            name: "zoxide",
+            summary: "smarter cd",
+            platform: "Cross-platform",
+            readme: "# zoxide\nA smarter cd command.",
+            readmeUpdatedAt: "2026-01-01T00:00:00.000Z",
+            tags: [],
+          },
+        ],
+        wikiTargets: [
+          { slug: "zoxide", revision: revOld, source: "stale zoxide" },
+          { slug: "boxplayer", revision: revFresh, source: "boxplayer" },
+        ],
+        wikiEmbeddingTargets: [],
+        releaseNotesTargets: [],
+        baiduTargets: [],
+        metaTargets: [],
+      });
+    }
+    if (url.pathname === "/api/worker/wiki-targets") {
+      return new Response("Not Found", { status: 404 });
+    }
+    if (url.pathname === "/api/worker/ingest") {
+      const body = (await req.json()) as { action: string; slug: string };
+      if (body.action === "wiki") ingestedFallback.push(body.slug);
+      return Response.json({ ok: true }, { status: 200 });
+    }
+    throw new Error(`unexpected fetch: ${req.url}`);
+  });
+  const fallbackRes = await runAiPipelineSweep(baseConfig, () => false);
+  fetchMock3.mock.restore();
+  assert.deepEqual(ingestedFallback, ["boxplayer"]);
+  assert.equal(fallbackRes.llmFailed, 0);
+});

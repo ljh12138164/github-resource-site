@@ -528,3 +528,94 @@ html[data-theme="light"] {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Dialog 硬件面板弹出动效 + 毛玻璃背板 */
+  .rack-dialog::backdrop {
+    background: rgba(8, 9, 12, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: rack-backdrop-in 180ms ease-out;
+  }
+
+  .rack-dialog[open] {
+    animation: rack-dialog-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @keyframes rack-backdrop-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes rack-dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.975);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  /* 细窄无箭头的机架滚动槽（覆盖 Windows 原生箭头） */
+  .rack-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .rack-scroll::-webkit-scrollbar {
+    width: 6px;
+  }
+  .rack-scroll::-webkit-scrollbar-button {
+    display: none;
+  }
+  .rack-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .rack-scroll::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 9999px;
+  }
+  .rack-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--accent-signal);
+  }
+/* AI 流式检索时的三段信号均衡器动效 */
+  @keyframes rack-eq {
+    0%, 100% { transform: scaleY(0.35); opacity: 0.55; }
+    50% { transform: scaleY(1); opacity: 1; }
+  }
+
+  .rack-eq-bar {
+    width: 2.5px;
+    height: 12px;
+    border-radius: 9999px;
+    background-color: var(--accent-signal);
+    transform-origin: bottom;
+    animation: rack-eq 880ms ease-in-out infinite;
+  }
+
+  .rack-eq-bar:nth-child(2) {
+    animation-delay: 160ms;
+  }
+
+  .rack-eq-bar:nth-child(3) {
+    animation-delay: 320ms;
+  }
+
+  /* 首页 Hero 监视器 5.5s 自动切频进度条 */
+  @keyframes rack-channel-scan {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  .rack-scan-bar {
+    transform-origin: left center;
+    animation: rack-channel-scan 5500ms linear forwards;
+  }
+
+  /* Hero 背景微弱工程点阵 */
+  .hero-dot-grid {
+    background-image: radial-gradient(var(--border-faint) 1px, transparent 1px);
+    background-size: 22px 22px;
+    mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, #000 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, #000 35%, transparent 100%);
+  }

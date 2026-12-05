@@ -1,8 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
-import { ChevronLeft, ChevronRight, Filter, Loader2, Search, X } from "lucide-react";
+import {
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownLeft,
+  Flame,
+  LayoutGrid,
+  Loader2,
+  Monitor,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import { PRESET_TAGS, type CatalogStats, type SoftwareListItem } from "@openpick/shared/software";
+import type { CatalogStats, SoftwareListItem } from "@openpick/shared/software";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -14,6 +28,7 @@ import { applyCatalogSeo } from "../lib/seo.ts";
 import { type CatalogMirror, type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
 
 const CATALOG_PAGE_SIZE = 48;
+const HOT_CATEGORY_LIMIT = 6;
 
 const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
   { value: "default", label: "综合推荐" },
@@ -24,6 +39,12 @@ const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
 ];
 
 const PLATFORM_OPTIONS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
+
+const CATEGORY_SELECTION_INTRO: Record<string, string> = {
+  文件传输: "选型关注局域网直传、跨端互通与大文件断点续传，优先对比支持免登录配对与开源协议透明的工具。",
+  笔记与知识库: "选型关注本地 Markdown 存储、双向链接与离线可用性，避免被单一云服务格式锁定。",
+  文件搜索: "选型关注索引速度、全文检索能力与系统资源占用，优先选择持续维护的轻量桌面客户端。",
+};
 
 function buildCatalogPageHref(params: {
   q: string;
@@ -46,6 +67,19 @@ function buildCatalogPageHref(params: {
   return qs ? `/catalog?${qs}` : "/catalog";
 }
 
+function HighlightMatch({ text, query }: { text: string; query: string }) {
+  if (!query) return <>{text}</>;
+  const idx = text.toLowerCase().indexOf(query.toLowerCase());
+  if (idx === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="rounded bg-signal-bg px-0.5 text-signal-hover">{text.slice(idx, idx + query.length)}</mark>
+      {text.slice(idx + query.length)}
+    </>
+  );
+}
+
 export default function Catalog() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeQuery = searchParams.get("q") ?? "";
@@ -54,9 +88,7 @@ export default function Catalog() {
   const platform = searchParams.get("platform") ?? "";
   const rawMirror = searchParams.get("mirror");
   const mirror: CatalogMirror =
-    rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei"
-      ? rawMirror
-      : "";
+    rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei" ? rawMirror : "";
   const rawSort = searchParams.get("sort");
   const sort: CatalogSort =
     rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
@@ -96,21 +128,20 @@ export default function Catalog() {
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number> | null>(
     () => initialCategoryState?.counts ?? null,
   );
-  const [tagEntries, setTagEntries] = useState<Array<{ name: string; count: number }>>(() =>
-    matchedInitial?.tags.length
-      ? matchedInitial.tags
-      : PRESET_TAGS.map((name) => ({ name, count: 0 })),
-  );
   const [stats, setStats] = useState<CatalogStats | null>(() => matchedInitial?.stats ?? null);
   const [totalCount, setTotalCount] = useState<number>(() => initialCategoryState?.total ?? 0);
   const [draftQuery, setDraftQuery] = useState(activeQuery);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [categorySearch, setCategorySearch] = useState("");
+  const [categorySort, setCategorySort] = useState<"count" | "name">("count");
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
   const [loading, setLoading] = useState(!matchedInitial);
   const [error, setError] = useState("");
 
   const gridRef = useRef<HTMLDivElement>(null);
-  const filterDrawerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const categoryDialogRef = useRef<HTMLDialogElement>(null);
+  const categorySearchRef = useRef<HTMLInputElement>(null);
+  const categoryListRef = useRef<HTMLDivElement>(null);
   const slashFocusAtRef = useRef<number>(0);
   const skipInitialMetaRef = useRef(Boolean(matchedInitial));
   const skipInitialListRef = useRef(Boolean(matchedInitial));
@@ -178,15 +209,6 @@ export default function Catalog() {
         }
         setCategoryCounts(counts);
         setTotalCount(total);
-      })
-      .catch(() => {});
-
-    api.api.tags
-      .$get({}, { init: { signal: controller.signal } })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data || !Array.isArray(data.items) || !data.items.length) return;
-        setTagEntries(data.items);
       })
       .catch(() => {});
 
@@ -267,10 +289,14 @@ export default function Catalog() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (categoryDialogRef.current?.open) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
       ) {
         return;
       }
@@ -281,19 +307,6 @@ export default function Catalog() {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
-
-  useEffect(() => {
-    if (!filtersOpen || !filterDrawerRef.current) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const tween = gsap.fromTo(
-      filterDrawerRef.current,
-      { opacity: 0, y: -6 },
-      { opacity: 1, y: 0, duration: 0.22, ease: "power2.out", clearProps: "transform,opacity" },
-    );
-    return () => {
-      tween.kill();
-    };
-  }, [filtersOpen]);
 
   useEffect(() => {
     if (!gridRef.current || !items.length) return;
@@ -326,7 +339,6 @@ export default function Catalog() {
     searchInputRef.current?.focus();
   };
 
-  // 清空筛选留在当前目录页 /catalog，绝不跳回首页
   const handleResetFilters = () => {
     setDraftQuery("");
     const next = new URLSearchParams();
@@ -334,23 +346,68 @@ export default function Catalog() {
     setSearchParams(next, { replace: true });
   };
 
-  const preferredCats = ["文件传输", "办公效率", "开发工具"];
-  const rawCats = categoryCounts
-    ? Object.keys(categoryCounts)
-    : Array.from(new Set(items.map((item) => item.category)));
-  const displayCategories = [
-    ...preferredCats.filter((c) => rawCats.includes(c)),
-    ...rawCats.filter((c) => !preferredCats.includes(c)),
-  ];
+  const categoriesByCount = useMemo(
+    () =>
+      categoryCounts
+        ? Object.keys(categoryCounts).sort((a, b) => categoryCounts[b] - categoryCounts[a])
+        : Array.from(new Set(items.map((item) => item.category))),
+    [categoryCounts, items],
+  );
 
-  const availableTags = useMemo(() => {
-    const withCount = tagEntries.filter((t) => t.count > 0).sort((a, b) => b.count - a.count);
-    return withCount.length > 0 ? withCount : tagEntries;
-  }, [tagEntries]);
+  const hotCategories = useMemo(() => categoriesByCount.slice(0, HOT_CATEGORY_LIMIT), [categoriesByCount]);
+
+  const maxCategoryCount = useMemo(() => {
+    if (!categoryCounts) return 1;
+    let max = 1;
+    for (const val of Object.values(categoryCounts)) {
+      if (val > max) max = val;
+    }
+    return max;
+  }, [categoryCounts]);
+
+  const categorySearchTerm = categorySearch.trim().toLowerCase();
+
+  const matchingCategories = useMemo(() => {
+    const filtered = categoriesByCount.filter((cat) => cat.toLowerCase().includes(categorySearchTerm));
+    if (categorySort === "name") {
+      return [...filtered].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    }
+    return filtered;
+  }, [categoriesByCount, categorySearchTerm, categorySort]);
+
+  // 弹窗顶部高亮展示的 6 个高频通道（仅在未输入搜索且按热度排序时拆分展示）
+  const showHotDeck = !categorySearchTerm && categorySort === "count" && hotCategories.length > 0;
+  const remainingCategories = useMemo(
+    () => (showHotDeck ? matchingCategories.slice(HOT_CATEGORY_LIMIT) : matchingCategories),
+    [showHotDeck, matchingCategories],
+  );
+
+  const matchedSoftwareSum = useMemo(() => {
+    if (!categoryCounts) return null;
+    return matchingCategories.reduce((sum, cat) => sum + (categoryCounts[cat] ?? 0), 0);
+  }, [categoryCounts, matchingCategories]);
+
+  useEffect(() => {
+    setHighlightedIdx(0);
+  }, [categorySearchTerm, categorySort]);
+
+  const openCategoryDialog = () => {
+    setHighlightedIdx(0);
+    categoryDialogRef.current?.showModal();
+    categoryListRef.current?.scrollTo(0, 0);
+    window.requestAnimationFrame(() => {
+      categorySearchRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  const selectCategoryFromDialog = (cat: string) => {
+    const isSame = category === cat;
+    categoryDialogRef.current?.close();
+    applyFilter({ category: isSame ? "" : cat, tag: "" });
+  };
 
   const effectiveTotal = stats?.totalCount ?? (categoryCounts ? totalCount : matchedTotal);
   const displayMatchedCount = matchedTotal || items.length;
-  const activeFacetCount = (category ? 1 : 0) + (activeTag ? 1 : 0) + (platform ? 1 : 0);
   const fromSearch = searchParams.toString() ? `?${searchParams.toString()}` : "";
 
   const activeChips: Array<{ key: string; label: string; onClear: () => void }> = [];
@@ -391,11 +448,7 @@ export default function Catalog() {
     return list;
   }, [page, totalPages]);
 
-const CATEGORY_SELECTION_INTRO: Record<string, string> = {
-  文件传输: "选型关注局域网直传、跨端互通与大文件断点续传，优先对比支持免登录配对与开源协议透明的工具。",
-  笔记与知识库: "选型关注本地 Markdown 存储、双向链接与离线可用性，避免被单一云服务格式锁定。",
-  文件搜索: "选型关注索引速度、全文检索能力与系统资源占用，优先选择持续维护的轻量桌面客户端。",
-};
+  const isCategoryOutsideHot = Boolean(category) && !hotCategories.includes(category);
 
   return (
     <div className="bg-paper">
@@ -416,199 +469,550 @@ const CATEGORY_SELECTION_INTRO: Record<string, string> = {
           </span>
         </div>
 
-        {/* Search + embedded Filter button + Mirror toggle + Sort */}
-        <form
-          className="flex flex-wrap sm:flex-nowrap items-center gap-2.5"
-          onSubmit={handleSubmit}
-          role="search"
-          aria-label="软件搜索"
-        >
-          <label className="sr-only" htmlFor="catalog-search">
-            搜索软件名称、标签或功能
-          </label>
-          <div className="relative flex-1 min-w-[240px] flex items-center">
-            <span className="pointer-events-none absolute left-3.5 text-ink-muted flex items-center" aria-hidden="true">
-              {loading ? <Loader2 size={16} className="animate-spin text-signal-hover" /> : <Search size={16} />}
-            </span>
-            <Input
-              id="catalog-search"
-              ref={searchInputRef}
-              className="pl-10 pr-28"
-              type="text"
-              value={draftQuery}
-              onChange={(event) => {
-                let next = event.target.value;
-                if (Date.now() - slashFocusAtRef.current < 120 && draftQuery === "" && next.startsWith("/")) {
-                  next = next.slice(1);
-                }
-                slashFocusAtRef.current = 0;
-                setDraftQuery(next);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && draftQuery) {
-                  event.preventDefault();
-                  handleClearSearch();
-                }
-              }}
-              placeholder="搜索软件名称、用途、平台或标签…（按 / 聚焦）"
-            />
-            <div className="absolute right-1.5 flex items-center gap-1">
-              {draftQuery && (
+        {/* 主控制台筛选卡片 */}
+        <Card className="p-3 sm:p-4">
+          <form
+            className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"
+            onSubmit={handleSubmit}
+            role="search"
+            aria-label="软件搜索"
+          >
+            <label className="sr-only" htmlFor="catalog-search">
+              搜索软件名称、标签或功能
+            </label>
+            <div className="relative flex min-w-0 items-center">
+              <span className="pointer-events-none absolute left-3.5 text-ink-muted flex items-center" aria-hidden="true">
+                {loading ? <Loader2 size={16} className="animate-spin text-signal-hover" /> : <Search size={16} />}
+              </span>
+              <Input
+                id="catalog-search"
+                ref={searchInputRef}
+                className="pl-10 pr-12"
+                type="text"
+                value={draftQuery}
+                onChange={(event) => {
+                  let next = event.target.value;
+                  if (Date.now() - slashFocusAtRef.current < 120 && draftQuery === "" && next.startsWith("/")) {
+                    next = next.slice(1);
+                  }
+                  slashFocusAtRef.current = 0;
+                  setDraftQuery(next);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && draftQuery) {
+                    event.preventDefault();
+                    handleClearSearch();
+                  }
+                }}
+                placeholder="搜索软件名称、用途或标签…"
+              />
+              <div className="absolute right-2 flex items-center gap-1">
+                {draftQuery ? (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
+                    aria-label="清空搜索词"
+                  >
+                    <X size={14} />
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex h-5 min-w-5 items-center justify-center rounded border border-ink-faint bg-surface-elevated px-1 font-mono text-[10px] text-ink-muted">
+                    /
+                  </kbd>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+              <Select
+                value={platform || "__all__"}
+                onValueChange={(value) => applyFilter({ platform: value === "__all__" ? "" : value })}
+              >
+                <SelectTrigger
+                  aria-label="适用平台"
+                  className="min-w-0 gap-1.5 rounded-[10px] px-2.5 text-xs data-[active=true]:border-signal data-[active=true]:bg-signal-bg data-[active=true]:text-signal-hover sm:w-auto sm:min-w-[118px]"
+                  data-active={Boolean(platform)}
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Monitor size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{platform || "全部平台"}</span>
+                  </span>
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value="__all__">全部平台</SelectItem>
+                  {PLATFORM_OPTIONS.map((name) => {
+                    const count = stats?.platforms.find((entry) => entry.name === name)?.count;
+                    return (
+                      <SelectItem key={name} value={name} className="min-h-10 sm:min-h-0">
+                        <span className="flex items-center justify-between gap-4">
+                          <span>{name}</span>
+                          {count !== undefined && (
+                            <span className="font-mono text-xs text-ink-muted tabular-nums">{count}</span>
+                          )}
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+
+              <Select value={sort} onValueChange={(val) => applyFilter({ sort: val as CatalogSort })}>
+                <SelectTrigger aria-label="排序方式" className="w-full sm:w-auto sm:min-w-[116px] text-xs">
+                  <SelectValue placeholder="综合推荐">
+                    {SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? "综合推荐"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {SORT_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* 硬件频道快捷栏 + 矩阵选择器入口 */}
+            <div
+              role="group"
+              aria-label="软件分类筛选"
+              className="sm:col-span-2 flex items-center gap-2 pt-2 border-t border-ink-faint"
+            >
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-controls="catalog-category-picker"
+                onClick={openCategoryDialog}
+                data-active={isCategoryOutsideHot}
+                className="channel-key shrink-0 inline-flex h-9 cursor-pointer items-center gap-2 rounded-[10px] px-3 text-xs font-semibold text-ink"
+              >
+                <LayoutGrid
+                  size={14}
+                  className={category ? "text-signal" : "text-ink-muted"}
+                  aria-hidden="true"
+                />
+                <span className="max-w-[9rem] truncate">
+                  {isCategoryOutsideHot ? category : "全部分类"}
+                </span>
+                <span className="rounded bg-well px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+                  {categoriesByCount.length || "—"}
+                </span>
+              </button>
+
+              <div className="h-4 w-px shrink-0 bg-ink-faint" aria-hidden="true" />
+
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5">
                 <button
                   type="button"
-                  onClick={handleClearSearch}
-                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
-                  aria-label="清空搜索词"
+                  data-active={!category}
+                  onClick={() => applyFilter({ category: "", tag: "" })}
+                  className="channel-key shrink-0 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink"
                 >
-                  <X size={14} />
+                  <span>全部</span>
+                  {effectiveTotal > 0 && (
+                    <span className="font-mono text-[10px] text-ink-muted tabular-nums">{effectiveTotal}</span>
+                  )}
                 </button>
-              )}
-              <Button
+                {hotCategories.map((cat) => {
+                  const active = category === cat;
+                  const count = categoryCounts?.[cat];
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      data-active={active}
+                      onClick={() => applyFilter({ category: active ? "" : cat, tag: "" })}
+                      className="channel-key shrink-0 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink"
+                    >
+                      <span>{cat}</span>
+                      {count !== undefined && (
+                        <span className="font-mono text-[10px] text-ink-muted tabular-nums">{count}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </form>
+        </Card>
+
+        {/* ============================================================
+            SoftRack 模块化频道矩阵弹窗 (Category Matrix Dialog)
+           ============================================================ */}
+        <dialog
+          id="catalog-category-picker"
+          ref={categoryDialogRef}
+          aria-labelledby="catalog-category-title"
+          onClose={() => {
+            setCategorySearch("");
+            setHighlightedIdx(0);
+          }}
+          onClick={(event) => {
+            // 点击外部遮罩直接关闭
+            if (event.target === event.currentTarget) {
+              event.currentTarget.close();
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.close();
+            }
+          }}
+          className="rack-dialog instrument-housing rack-ticks fixed inset-0 m-auto max-h-[min(86dvh,46rem)] w-[calc(100%-1.5rem)] max-w-3xl flex-col overflow-hidden rounded-2xl p-0 text-ink open:flex"
+        >
+          {/* 顶部装饰信号线 */}
+          <div
+            className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
+            aria-hidden="true"
+          />
+
+          {/* 1. 仪表盘顶栏 (Faceplate Header) */}
+          <div className="shrink-0 px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="mb-1 flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
+                  <span className="led-dot" aria-hidden="true" />
+                  <span>SOFTRACK // CHANNEL MATRIX</span>
+                  <span className="text-ink-faint">·</span>
+                  <span className="tabular-nums">{categoriesByCount.length} CHANNELS</span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <h2 id="catalog-category-title" className="m-0 text-xl font-bold tracking-tight text-ink">
+                    软件分类矩阵
+                  </h2>
+                  {category ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-signal/40 bg-signal-bg px-2.5 py-0.5 text-xs font-medium text-signal-hover">
+                      <span className="h-1.5 w-1.5 rounded-full bg-signal" />
+                      当前：{category}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-xs text-ink-muted tabular-nums">
+                      共收录 {effectiveTotal} 款开源项目
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <button
                 type="button"
-                variant={filtersOpen || activeFacetCount > 0 ? "default" : "secondary"}
-                size="sm"
-                onClick={() => setFiltersOpen((prev) => !prev)}
-                aria-expanded={filtersOpen}
-                className="h-8 px-2.5 text-xs"
+                aria-label="关闭软件分类"
+                onClick={() => categoryDialogRef.current?.close()}
+                className="keycap-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs text-ink-muted hover:text-ink"
               >
-                <Filter size={13} />
-                <span>筛选{activeFacetCount > 0 ? ` (${activeFacetCount})` : ""}</span>
-              </Button>
+                <span className="hidden font-mono text-[10px] sm:inline">ESC</span>
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* 2. 凹陷玻璃搜索槽 + 排序拨片开关 */}
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="instrument-screen relative flex min-w-0 flex-1 items-center rounded-xl">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute left-3.5 text-ink-muted"
+                  aria-hidden="true"
+                />
+                <input
+                  ref={categorySearchRef}
+                  type="text"
+                  aria-label="搜索分类"
+                  placeholder="输入关键词快速过滤，例如「AI」「笔记」「下载」…"
+                  value={categorySearch}
+                  onChange={(event) => {
+                    setCategorySearch(event.target.value);
+                    categoryListRef.current?.scrollTo(0, 0);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setHighlightedIdx((prev) =>
+                        matchingCategories.length ? (prev + 1) % matchingCategories.length : 0,
+                      );
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setHighlightedIdx((prev) =>
+                        matchingCategories.length
+                          ? (prev - 1 + matchingCategories.length) % matchingCategories.length
+                          : 0,
+                      );
+                    } else if (event.key === "Enter" && matchingCategories.length > 0) {
+                      event.preventDefault();
+                      const picked = matchingCategories[highlightedIdx] ?? matchingCategories[0];
+                      if (picked) selectCategoryFromDialog(picked);
+                    }
+                  }}
+                  className="h-10 w-full bg-transparent pr-24 pl-10 text-sm text-ink placeholder:text-ink-muted/70 focus:outline-none"
+                />
+                <div className="absolute right-2.5 flex items-center gap-1.5">
+                  {categorySearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategorySearch("");
+                        categorySearchRef.current?.focus();
+                      }}
+                      className="rounded-md p-1 text-ink-muted hover:bg-surface-focus hover:text-ink cursor-pointer"
+                      aria-label="清空分类搜索"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                  <span
+                    role="status"
+                    className="rounded-md border border-ink-faint bg-paper-dim/80 px-1.5 py-0.5 font-mono text-[11px] text-ink-muted tabular-nums"
+                  >
+                    {matchingCategories.length}/{categoriesByCount.length}
+                  </span>
+                </div>
+              </div>
+
+              {/* 硬件双态排序拨片 */}
+              <div
+                role="group"
+                aria-label="分类排序方式"
+                className="inline-flex shrink-0 items-center rounded-xl border border-ink-faint bg-well p-1"
+              >
+                <button
+                  type="button"
+                  aria-pressed={categorySort === "count"}
+                  onClick={() => setCategorySort("count")}
+                  className={`inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors sm:flex-none ${
+                    categorySort === "count"
+                      ? "bg-surface-elevated text-ink shadow-sm ring-1 ring-ink-faint"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  <ArrowDownWideNarrow size={13} aria-hidden="true" />
+                  <span>热度</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={categorySort === "name"}
+                  onClick={() => setCategorySort("name")}
+                  className={`inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors sm:flex-none ${
+                    categorySort === "name"
+                      ? "bg-surface-elevated text-ink shadow-sm ring-1 ring-ink-faint"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  <ArrowDownAZ size={13} aria-hidden="true" />
+                  <span>名称</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <Select value={sort} onValueChange={(val) => applyFilter({ sort: val as CatalogSort })}>
-            <SelectTrigger aria-label="排序方式" className="w-full sm:w-auto">
-              <SelectValue placeholder="综合推荐">
-                {SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? "综合推荐"}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {SORT_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </form>
-
-        {/* Expandable 3-column Faceted Filter Panel */}
-        {filtersOpen && (
-          <Card ref={filterDrawerRef} className="mt-3 p-5 flex flex-col gap-5">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between text-xs font-bold text-ink">
-                  <span>软件分类</span>
-                  {category && (
-                    <button
-                      type="button"
-                      onClick={() => applyFilter({ category: "" })}
-                      className="text-signal-hover hover:underline cursor-pointer font-medium"
-                    >
-                      清除
-                    </button>
-                  )}
+          {/* 3. 主内容矩阵区 */}
+          <div
+            ref={categoryListRef}
+            className="rack-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain border-y border-ink-faint bg-paper/45 px-5 py-4 sm:px-6"
+          >
+            {matchingCategories.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-14 text-center">
+                <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-ink-faint bg-surface-elevated text-ink-muted">
+                  <Search size={18} />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {displayCategories.map((cat) => {
-                    const active = category === cat;
-                    const count = categoryCounts?.[cat] ?? 0;
-                    return (
-                      <Button
-                        key={cat}
-                        type="button"
-                        variant={active ? "default" : "outline"}
-                        size="xs"
-                        onClick={() => applyFilter({ category: active ? "" : cat, tag: "" })}
-                      >
-                        <span>{cat}</span>
-                        {count > 0 && <span className="font-mono opacity-75">({count})</span>}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between text-xs font-bold text-ink">
-                  <span>适用平台</span>
-                  {platform && (
-                    <button
-                      type="button"
-                      onClick={() => applyFilter({ platform: "" })}
-                      className="text-signal-hover hover:underline cursor-pointer font-medium"
-                    >
-                      清除
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PLATFORM_OPTIONS.map((plat) => {
-                    const active = platform === plat;
-                    const count = stats?.platforms.find((p) => p.name === plat)?.count;
-                    return (
-                      <Button
-                        key={plat}
-                        type="button"
-                        variant={active ? "default" : "outline"}
-                        size="xs"
-                        onClick={() => applyFilter({ platform: active ? "" : plat })}
-                      >
-                        <span className="font-mono">{plat}</span>
-                        {count !== undefined && <span className="font-mono opacity-75">({count})</span>}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between text-xs font-bold text-ink">
-                  <span>功能标签</span>
-                  {activeTag && (
-                    <button
-                      type="button"
-                      onClick={() => applyFilter({ tag: "" })}
-                      className="text-signal-hover hover:underline cursor-pointer font-medium"
-                    >
-                      清除
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {availableTags.slice(0, 12).map((tag) => {
-                    const active = activeTag === tag.name;
-                    return (
-                      <Button
-                        key={tag.name}
-                        type="button"
-                        variant={active ? "default" : "outline"}
-                        size="xs"
-                        onClick={() => applyFilter({ tag: active ? "" : tag.name, category: "" })}
-                      >
-                        <span>{tag.name}</span>
-                        {tag.count > 0 && <span className="font-mono opacity-75">({tag.count})</span>}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {activeChips.length > 0 && (
-              <div className="pt-3 border-t border-ink-faint flex justify-end">
+                <p className="m-0 text-sm font-semibold text-ink">未找到「{categorySearch}」相关分类</p>
+                <p className="mt-1 mb-4 text-xs text-ink-muted">试试更简短的关键词，或直接浏览全部 92 个频道</p>
                 <button
                   type="button"
-                  onClick={handleResetFilters}
-                  className="text-xs text-ink-muted hover:text-ink underline underline-offset-4 cursor-pointer"
+                  onClick={() => {
+                    setCategorySearch("");
+                    categorySearchRef.current?.focus();
+                  }}
+                  className="keycap-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                 >
-                  清空筛选条件
+                  <RotateCcw size={12} />
+                  <span>清空搜索词</span>
                 </button>
               </div>
+            ) : (
+              <div className="space-y-5">
+                {/* 高频通道区 (Top 6 硬件键帽 + 信号体量条) */}
+                {showHotDeck && (
+                  <section aria-label="热门高频分类">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                        <Flame size={12} className="text-signal" aria-hidden="true" />
+                        HOT CHANNELS · 高频精选
+                      </span>
+                      <span className="font-mono text-[10px] text-ink-muted">相对收录体量</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {hotCategories.map((cat, idx) => {
+                        const active = category === cat;
+                        const count = categoryCounts?.[cat] ?? 0;
+                        const pct = Math.max(8, Math.round((count / maxCategoryCount) * 100));
+                        const channelNo = String(idx + 1).padStart(2, "0");
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            data-active={active}
+                            aria-pressed={active}
+                            onClick={() => selectCategoryFromDialog(cat)}
+                            className="channel-key group flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl p-3 text-left"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`font-mono text-[10px] tracking-wider ${
+                                  active ? "text-signal" : "text-ink-muted"
+                                }`}
+                              >
+                                CH {channelNo}
+                              </span>
+                              <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-ink tabular-nums">
+                                {active && <Check size={12} className="text-signal" aria-hidden="true" />}
+                                {count}
+                              </span>
+                            </div>
+
+                            <div className="truncate text-sm font-bold text-ink group-hover:text-signal-hover transition-colors">
+                              {cat}
+                            </div>
+
+                            {/* 微缩 VU 信号条 */}
+                            <div className="h-1 w-full overflow-hidden rounded-full bg-well">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  active ? "bg-signal" : "bg-ink-muted/45 group-hover:bg-signal/75"
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 全部/搜索结果 3 列 Patch-Bay 矩阵 */}
+                <section aria-label={categorySearchTerm ? "搜索匹配的分类" : "其余软件分类"}>
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                      {categorySearchTerm
+                        ? `MATCHED CHANNELS · 找到 ${matchingCategories.length} 个结果`
+                        : showHotDeck
+                          ? `ALL CHANNELS · 更多分类 (${remainingCategories.length})`
+                          : `ALL CHANNELS · 全部 ${matchingCategories.length} 个分类`}
+                    </span>
+                    {matchedSoftwareSum !== null && categorySearchTerm && (
+                      <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                        涵盖 {matchedSoftwareSum} 款软件
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 md:grid-cols-3">
+                    {remainingCategories.map((cat, localIdx) => {
+                      const globalIdx = showHotDeck ? localIdx + HOT_CATEGORY_LIMIT : localIdx;
+                      const active = category === cat;
+                      const isKeyFocused = Boolean(categorySearchTerm) && highlightedIdx === globalIdx;
+                      const count = categoryCounts?.[cat];
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          aria-pressed={active}
+                          onMouseEnter={() => {
+                            if (categorySearchTerm) setHighlightedIdx(globalIdx);
+                          }}
+                          onClick={() => selectCategoryFromDialog(cat)}
+                          className={`group relative flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-all ${
+                            active
+                              ? "border-signal/60 bg-signal-bg text-signal-hover shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                              : isKeyFocused
+                                ? "border-signal/50 bg-surface-focus text-ink"
+                                : "border-ink-faint bg-paper-dim/75 text-ink hover:border-border-hover hover:bg-surface-elevated"
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${
+                                active
+                                  ? "bg-signal shadow-[0_0_6px_rgba(255,90,31,0.8)]"
+                                  : isKeyFocused
+                                    ? "bg-signal/80"
+                                    : "bg-ink-muted/35 group-hover:bg-signal/70"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate text-[13px] font-medium">
+                              <HighlightMatch text={cat} query={categorySearch.trim()} />
+                            </span>
+                          </span>
+
+                          <span className="leader-line !mx-1 opacity-50" aria-hidden="true" />
+
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {isKeyFocused && !active && (
+                              <CornerDownLeft size={11} className="text-signal" aria-hidden="true" />
+                            )}
+                            {active && <Check size={13} className="text-signal" aria-hidden="true" />}
+                            {count !== undefined && (
+                              <span
+                                className={`font-mono text-xs tabular-nums ${
+                                  active ? "font-semibold text-signal-hover" : "text-ink-muted group-hover:text-ink"
+                                }`}
+                              >
+                                {count}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
             )}
-          </Card>
-        )}
+          </div>
+
+          {/* 4. 底部遥测状态条 (Telemetry Footer) */}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-paper-dim px-5 py-3 sm:px-6">
+            <div className="hidden items-center gap-3 font-mono text-[11px] text-ink-muted sm:flex">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-ink-faint bg-surface-elevated px-1.5 py-0.5 text-[10px]">↑↓</kbd>
+                <span>定位</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-ink-faint bg-surface-elevated px-1.5 py-0.5 text-[10px]">↵</kbd>
+                <span>直达</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-ink-faint bg-surface-elevated px-1.5 py-0.5 text-[10px]">ESC</kbd>
+                <span>关闭</span>
+              </span>
+            </div>
+
+            <div className="ml-auto flex items-center gap-2">
+              {category && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    categoryDialogRef.current?.close();
+                    applyFilter({ category: "", tag: "" });
+                  }}
+                  className="keycap-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink"
+                >
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>查看全部软件 ({effectiveTotal})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => categoryDialogRef.current?.close()}
+                className="inline-flex h-8 cursor-pointer items-center rounded-lg px-3 text-xs font-medium text-ink-muted hover:bg-surface-focus hover:text-ink"
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        </dialog>
 
         {/* Active Filter Chips Bar */}
         {activeChips.length > 0 && (
@@ -722,7 +1126,7 @@ const CATEGORY_SELECTION_INTRO: Record<string, string> = {
                 ))}
               </div>
 
-              {/* Crawlable Pagination Bar (eliminates >100 orphan pages) */}
+              {/* Crawlable Pagination Bar */}
               {totalPages > 1 && (
                 <nav
                   className="mt-10 pt-6 border-t border-ink-faint flex flex-wrap items-center justify-center gap-2"
