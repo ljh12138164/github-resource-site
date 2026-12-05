@@ -9,7 +9,6 @@ import {
   Copy,
   Download,
   ExternalLink,
-  History,
   Maximize2,
   Package,
   Scale,
@@ -471,145 +470,130 @@ export default function Detail() {
                   {/* Primary Header & Netdisk-First Direct Action Housing */}
                   <div ref={heroCardRef}>
                     <section
-                      className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink"
+                      className="surface-card rounded-2xl p-6 max-[720px]:p-4 flex flex-col gap-5"
                       aria-labelledby="detail-heading"
                     >
-                      <div
-                        className="h-[2px] w-full bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
-                        aria-hidden="true"
-                      />
-                      <div className="px-5 max-[720px]:px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 min-w-0 font-mono text-[10px] tracking-[0.13em] text-ink-muted uppercase">
-                          <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
-                          <span className="shrink-0">SOFTRACK // MODULE SPEC</span>
-                          <span className="text-ink-faint hidden sm:inline" aria-hidden="true">·</span>
-                          <span className="truncate lowercase hidden sm:inline text-ink">{item.slug}</span>
+                      <div className="flex items-start gap-4">
+                        <ProjectAvatar
+                          key={item.repositoryUrl}
+                          repositoryUrl={item.repositoryUrl}
+                          avatarUrl={item.avatarUrl}
+                          avatarProxyUrl={item.avatarProxyUrl}
+                          name={item.name}
+                          eager
+                          className="shrink-0 w-15 h-15 p-2 max-[720px]:w-12 max-[720px]:h-12"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h1 id="detail-heading" className="detail-title m-0 font-bold text-ink [overflow-wrap:anywhere]">
+                              {item.name}
+                            </h1>
+                            {interfaceType && <InterfaceBadge type={interfaceType} verbose />}
+                            <Badge variant="mono">{item.version}</Badge>
+                            <Link to={`/catalog?category=${encodeURIComponent(item.category)}`}>
+                              <Badge className="hover:border-border-hover hover:text-ink">{item.category}</Badge>
+                            </Link>
+                          </div>
+
+                          {/* Self-contained citable overview for GEO & users */}
+                          <p className="mt-2 mb-0 text-[15px] leading-[1.68] text-ink-muted">
+                            {item.summary}
+                          </p>
+
+                          {parsedPlatforms.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                              {parsedPlatforms.map((plat) => (
+                                <Link
+                                  key={plat.key}
+                                  to={`/catalog?platform=${encodeURIComponent(plat.key)}`}
+                                  className="px-2 py-0.5 rounded-md border border-ink-faint bg-well font-mono text-[11px] text-ink-muted hover:border-border-hover hover:text-ink transition-colors"
+                                >
+                                  {plat.key}
+                                </Link>
+                              ))}
+                              {verifiedDate && (
+                                <span className="ml-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted">
+                                  <ShieldCheck size={12} className="text-verified-text shrink-0" aria-hidden="true" />
+                                  <span>资料更新于 {verifiedDate}</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        {interfaceType && <InterfaceBadge type={interfaceType} verbose />}
                       </div>
 
-                      <div className="p-6 max-[720px]:p-4 flex flex-col gap-5">
-                        <div className="flex items-start gap-4">
-                          <ProjectAvatar
-                            key={item.repositoryUrl}
-                            repositoryUrl={item.repositoryUrl}
-                            avatarUrl={item.avatarUrl}
-                            avatarProxyUrl={item.avatarProxyUrl}
-                            name={item.name}
-                            eager
-                            className="shrink-0 w-15 h-15 p-2 max-[720px]:w-12 max-[720px]:h-12"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h1 id="detail-heading" className="detail-title m-0 font-bold text-ink [overflow-wrap:anywhere]">
-                                {item.name}
-                              </h1>
-                              <Badge variant="mono">{item.version}</Badge>
-                              <Link to={`/catalog?category=${encodeURIComponent(item.category)}`}>
-                                <Badge className="hover:border-border-hover hover:text-ink">{item.category}</Badge>
-                              </Link>
-                            </div>
-
-                            {/* Self-contained citable overview for GEO & users */}
-                            <p className="mt-2 mb-0 text-[15px] leading-[1.68] text-ink-muted">
-                              {item.summary}
-                            </p>
-
-                            {parsedPlatforms.length > 0 && (
-                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                                {parsedPlatforms.map((plat) => (
-                                  <Link
-                                    key={plat.key}
-                                    to={`/catalog?platform=${encodeURIComponent(plat.key)}`}
-                                    className="px-2 py-0.5 rounded-md border border-ink-faint bg-well font-mono text-[11px] text-ink-muted hover:border-border-hover hover:text-ink transition-colors"
-                                  >
-                                    {plat.key}
-                                  </Link>
-                                ))}
-                                {verifiedDate && (
-                                  <span className="ml-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted">
-                                    <ShieldCheck size={12} className="text-verified-text shrink-0" aria-hidden="true" />
-                                    <span>资料更新于 {verifiedDate}</span>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Netdisk-First Direct Action Bar */}
-                        <div className="pt-4 border-t border-ink-faint flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            {primaryMirrorAction ? (
-                              <>
-                                <Button asChild size="sm">
-                                  <a
-                                    href={primaryMirrorAction.href}
-                                    target="_blank"
-                                    rel="nofollow noopener noreferrer"
-                                    onClick={recordLocalClick}
-                                    {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "hero")}
-                                  >
-                                    <Cloud size={14} />
-                                    <span>{primaryMirrorAction.label}</span>
-                                    <ArrowUpRight size={13} />
-                                  </a>
-                                </Button>
-                                <Button type="button" variant="secondary" size="sm" onClick={jumpToDownloads}>
-                                  <Download size={13} />
-                                  <span>
-                                    {itemMirrors.length > 1 ? "其他网盘与全部版本" : "查看全部版本"}
-                                  </span>
-                                </Button>
+                      {/* Netdisk-First Direct Action Bar */}
+                      <div className="pt-4 border-t border-ink-faint flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {primaryMirrorAction ? (
+                            <>
+                              <Button asChild size="sm">
+                                <a
+                                  href={primaryMirrorAction.href}
+                                  target="_blank"
+                                  rel="nofollow noopener noreferrer"
+                                  onClick={recordLocalClick}
+                                  {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "hero")}
+                                >
+                                  <Cloud size={14} />
+                                  <span>{primaryMirrorAction.label}</span>
+                                  <ArrowUpRight size={13} />
+                                </a>
+                              </Button>
+                              <Button type="button" variant="secondary" size="sm" onClick={jumpToDownloads}>
+                                <Download size={13} />
+                                <span>
+                                  {itemMirrors.length > 1 ? "其他网盘与全部版本" : "查看全部版本"}
+                                </span>
+                              </Button>
+                              <a
+                                href={buildDownloadHref(item.slug, "official")}
+                                target="_blank"
+                                rel="nofollow noopener noreferrer"
+                                onClick={recordLocalClick}
+                                {...umamiDownloadProps(item.slug, "official", "hero")}
+                                className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors ml-0.5"
+                              >
+                                <span>GitHub 官方源</span>
+                                <ExternalLink size={12} />
+                              </a>
+                            </>
+                          ) : (
+                            <>
+                              <Button type="button" size="sm" onClick={jumpToDownloads}>
+                                <Download size={14} />
+                                <span>前往下载</span>
+                              </Button>
+                              <Button asChild variant="secondary" size="sm">
                                 <a
                                   href={buildDownloadHref(item.slug, "official")}
                                   target="_blank"
                                   rel="nofollow noopener noreferrer"
                                   onClick={recordLocalClick}
                                   {...umamiDownloadProps(item.slug, "official", "hero")}
-                                  className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors ml-0.5"
                                 >
-                                  <span>GitHub 官方源</span>
-                                  <ExternalLink size={12} />
+                                  <span>GitHub Release</span>
+                                  <ExternalLink size={13} />
                                 </a>
-                              </>
-                            ) : (
-                              <>
-                                <Button type="button" size="sm" onClick={jumpToDownloads}>
-                                  <Download size={14} />
-                                  <span>前往下载</span>
-                                </Button>
-                                <Button asChild variant="secondary" size="sm">
-                                  <a
-                                    href={buildDownloadHref(item.slug, "official")}
-                                    target="_blank"
-                                    rel="nofollow noopener noreferrer"
-                                    onClick={recordLocalClick}
-                                    {...umamiDownloadProps(item.slug, "official", "hero")}
-                                  >
-                                    <span>GitHub Release</span>
-                                    <ExternalLink size={13} />
-                                  </a>
-                                </Button>
-                              </>
-                            )}
-                          </div>
+                              </Button>
+                            </>
+                          )}
+                        </div>
 
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                            {device && device.os !== "Unknown" && recommendedPackages.length > 0 ? (
-                              <span className="inline-flex items-center gap-1.5">
-                                <span>已适配</span>
-                                <Badge variant="mono" className="text-signal-hover border-signal/35 bg-signal-bg">
-                                  {device.label}
-                                </Badge>
-                              </span>
-                            ) : packages.length > 0 ? (
-                              <span className="inline-flex items-center gap-1 font-mono">
-                                <Package size={13} />
-                                <span>{packages.length} 个平台安装包</span>
-                              </span>
-                            ) : null}
-                          </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                          {device && device.os !== "Unknown" && recommendedPackages.length > 0 ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>已适配</span>
+                              <Badge variant="mono" className="text-signal-hover border-signal/35 bg-signal-bg">
+                                {device.label}
+                              </Badge>
+                            </span>
+                          ) : packages.length > 0 ? (
+                            <span className="inline-flex items-center gap-1 font-mono">
+                              <Package size={13} />
+                              <span>{packages.length} 个平台安装包</span>
+                            </span>
+                          ) : null}
                         </div>
                       </div>
                     </section>
@@ -618,42 +602,37 @@ export default function Detail() {
                   {/* Content Card: Both AI Summary & Original README stay in SSR DOM for full SEO/GEO indexing */}
                   <Card className="p-6 max-[720px]:p-4">
                     <div className="pb-4 mb-5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <span className="hidden sm:inline font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                          DOCS //
-                        </span>
-                        <div
-                          className="inline-flex flex-wrap items-center gap-1.5"
-                          role="tablist"
-                          aria-label="软件介绍内容切换"
+                      <div
+                        className="inline-flex flex-wrap items-center gap-1.5"
+                        role="tablist"
+                        aria-label="软件介绍内容切换"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={contentTab === "summary"}
+                          aria-controls="panel-summary"
+                          data-active={contentTab === "summary"}
+                          onClick={() => setContentTab("summary")}
+                          className={`channel-key h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                            contentTab === "summary" ? "text-ink" : "text-ink-muted hover:text-ink"
+                          }`}
                         >
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={contentTab === "summary"}
-                            aria-controls="panel-summary"
-                            data-active={contentTab === "summary"}
-                            onClick={() => setContentTab("summary")}
-                            className={`channel-key h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                              contentTab === "summary" ? "text-ink" : "text-ink-muted hover:text-ink"
-                            }`}
-                          >
-                            中文介绍与导读
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={contentTab === "readme"}
-                            aria-controls="panel-readme"
-                            data-active={contentTab === "readme"}
-                            onClick={() => setContentTab("readme")}
-                            className={`channel-key h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                              contentTab === "readme" ? "text-ink" : "text-ink-muted hover:text-ink"
-                            }`}
-                          >
-                            原版 README
-                          </button>
-                        </div>
+                          中文介绍与导读
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={contentTab === "readme"}
+                          aria-controls="panel-readme"
+                          data-active={contentTab === "readme"}
+                          onClick={() => setContentTab("readme")}
+                          className={`channel-key h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                            contentTab === "readme" ? "text-ink" : "text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          原版 README
+                        </button>
                       </div>
 
                       <a
@@ -714,12 +693,11 @@ export default function Detail() {
                       className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink"
                       aria-label="软件界面快照"
                     >
+                      <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80" aria-hidden="true" />
                       <div className="px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0 font-mono text-[10px] tracking-[0.13em] text-ink-muted uppercase">
-                          <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
-                          <span className="shrink-0">MONITOR // 16:10</span>
-                          <span className="text-ink-faint" aria-hidden="true">·</span>
-                          <span className="truncate font-sans text-xs font-semibold tracking-normal normal-case text-ink">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="led-dot !size-1.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate text-xs font-semibold text-ink">
                             {item.name} · 界面快照
                           </span>
                         </div>
@@ -764,20 +742,14 @@ export default function Detail() {
                   {(releaseNotesSummaryHtml || releaseNotesHtml) && (
                     <Card className="p-6 max-[720px]:p-4 flex flex-col gap-4" aria-label="版本更新日志">
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-ink-faint">
-                        <div>
-                          <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                            <History size={11} className="text-signal" aria-hidden="true" />
-                            <span>CHANGELOG // RELEASE NOTES</span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="m-0 text-base font-bold text-ink">版本更新日志</h2>
-                            <Badge variant="mono">{item.releaseNotesVersion || item.version}</Badge>
-                            {releaseNotesSummaryHtml && (
-                              <Badge className="bg-signal-bg text-signal-hover border-signal/35 text-[11px]">
-                                中文亮点摘要
-                              </Badge>
-                            )}
-                          </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="m-0 text-base font-bold text-ink">版本更新日志</h2>
+                          <Badge variant="mono">{item.releaseNotesVersion || item.version}</Badge>
+                          {releaseNotesSummaryHtml && (
+                            <Badge className="bg-signal-bg text-signal-hover border-signal/35 text-[11px]">
+                              中文亮点摘要
+                            </Badge>
+                          )}
                         </div>
                         {releaseNotesSummaryHtml && releaseNotesHtml && (
                           <button
@@ -816,19 +788,11 @@ export default function Detail() {
                   {/* Dedicated Lower Download Section (Hardware Download Bay) */}
                   <div id="downloads" ref={downloadsSectionRef} className="scroll-mt-[120px]">
                     <section
-                      className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink"
+                      className="surface-card rounded-2xl p-6 max-[720px]:p-4 flex flex-col gap-4"
                       aria-label="下载安装包"
                     >
-                      <div
-                        className="h-[2px] w-full bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
-                        aria-hidden="true"
-                      />
-                      <div className="px-5 max-[720px]:px-4 min-h-11 py-2 border-b border-ink-faint bg-well/90 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                      <div className="pb-3.5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
                         <div className="flex items-center gap-2 min-w-0 max-w-full">
-                          <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
-                          <span className="hidden sm:inline font-mono text-[10px] tracking-[0.13em] text-ink-muted uppercase shrink-0">
-                            DOWNLOAD BAY //
-                          </span>
                           <h2 className="m-0 text-sm font-bold text-ink truncate">
                             {item.name} 下载
                           </h2>
@@ -851,7 +815,6 @@ export default function Detail() {
                         </a>
                       </div>
 
-                      <div className="p-6 max-[720px]:p-4 flex flex-col gap-4">
                       {previousMirrors.length > 0 && (
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="text-ink-muted">旧版网盘下载</span>
@@ -1096,7 +1059,6 @@ export default function Detail() {
                           </div>
                         </div>
                       )}
-                      </div>
                     </section>
                   </div>
 
@@ -1107,9 +1069,6 @@ export default function Detail() {
                       <section aria-labelledby="detail-faq-heading">
                         <Card className="p-5 sm:p-6 flex flex-col gap-3">
                           <div className="pb-2.5 border-b border-ink-faint">
-                            <div className="mb-1 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                              FAQ // 常见问题
-                            </div>
                             <h2 id="detail-faq-heading" className="m-0 text-base font-bold tracking-tight text-ink">
                               关于 {item.name} 的常见问题
                             </h2>
@@ -1142,161 +1101,120 @@ export default function Detail() {
 
                 {/* Right Sticky Sidebar: Instrument Spec Console */}
                 <aside className="flex flex-col gap-5 lg:sticky lg:top-[76px]">
-                  <section className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink">
-                    <div className="px-4 h-9 border-b border-ink-faint bg-well/90 flex items-center font-mono text-[10px] tracking-[0.13em] text-ink-muted uppercase">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="led-dot !h-1.5 !w-1.5" aria-hidden="true" />
-                        <span>TELEMETRY // SPECS</span>
-                      </span>
+                  <section className="surface-card rounded-2xl p-5 flex flex-col gap-5">
+                    {/* Recessed GitHub Stars telemetry screen */}
+                    <div className="instrument-screen rounded-xl p-3.5">
+                      <div className="flex items-center gap-2">
+                        <Star size={19} className="text-star fill-star shrink-0" aria-hidden="true" />
+                        <span className="font-mono tabular-nums text-2xl font-bold tracking-tight text-ink leading-none">
+                          {item.stars > 0 ? formatExactNumber(item.stars) : "—"}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 font-mono text-[11px] text-ink-muted">
+                        GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
+                      </div>
+                      {starTrendRepositoryPath && (
+                        <a href="#star-trend" className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-signal-hover transition-colors">
+                          查看 Star 趋势 <ChevronDown size={13} aria-hidden="true" />
+                        </a>
+                      )}
                     </div>
 
-                    <div className="p-5 flex flex-col gap-5">
-                      {/* Recessed GitHub Stars telemetry screen */}
-                      <div className="instrument-screen rounded-xl p-3.5">
-                        <div className="flex items-center gap-2">
-                          <Star size={19} className="text-star fill-star shrink-0" aria-hidden="true" />
-                          <span className="font-mono tabular-nums text-2xl font-bold tracking-tight text-ink leading-none">
-                            {item.stars > 0 ? formatExactNumber(item.stars) : "—"}
-                          </span>
+                    {/* Leader-line Specs */}
+                    <dl className="m-0 flex flex-col gap-2.5 text-xs">
+                      {interfaceType && (
+                        <div className="flex items-center">
+                          <dt className="text-ink-muted shrink-0">界面形态</dt>
+                          <span className="leader-line" aria-hidden="true" />
+                          <dd className="m-0 shrink-0">
+                            <InterfaceBadge type={interfaceType} verbose />
+                          </dd>
                         </div>
-                        <div className="mt-1.5 font-mono text-[11px] text-ink-muted">
-                          GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
-                        </div>
-                        {starTrendRepositoryPath && (
-                          <a href="#star-trend" className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-signal-hover transition-colors">
-                            查看 Star 趋势 <ChevronDown size={13} aria-hidden="true" />
-                          </a>
-                        )}
+                      )}
+                      <div className="flex items-center">
+                        <dt className="text-ink-muted shrink-0">所属分类</dt>
+                        <span className="leader-line" aria-hidden="true" />
+                        <dd className="m-0 font-semibold text-ink shrink-0">
+                          <Link
+                            className="hover:text-signal-hover transition-colors"
+                            to={`/catalog?category=${encodeURIComponent(item.category)}`}
+                          >
+                            {item.category}
+                          </Link>
+                        </dd>
                       </div>
+                      <div className="flex items-center">
+                        <dt className="text-ink-muted shrink-0">开源协议</dt>
+                        <span className="leader-line" aria-hidden="true" />
+                        <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">{item.license}</dd>
+                      </div>
+                      <div className="flex items-center">
+                        <dt className="text-ink-muted shrink-0">国内镜像</dt>
+                        <span className="leader-line" aria-hidden="true" />
+                        <dd className="m-0 text-ink text-right">
+                          {itemMirrors.map((m) => m.label).join(" / ") || "暂无"}
+                        </dd>
+                      </div>
+                      <div className="flex items-center">
+                        <dt className="text-ink-muted shrink-0">本站点击</dt>
+                        <span className="leader-line" aria-hidden="true" />
+                        <dd className="m-0 font-mono tabular-nums text-ink shrink-0">
+                          {formatExactNumber(item.clickCount)} 次
+                        </dd>
+                      </div>
+                    </dl>
 
-                      {/* Leader-line Specs */}
-                      <dl className="m-0 flex flex-col gap-2.5 text-xs">
-                        {interfaceType && (
-                          <div className="flex items-center">
-                            <dt className="text-ink-muted shrink-0">界面形态</dt>
-                            <span className="leader-line" aria-hidden="true" />
-                            <dd className="m-0 shrink-0">
-                              <InterfaceBadge type={interfaceType} verbose />
-                            </dd>
-                          </div>
-                        )}
-                        <div className="flex items-center">
-                          <dt className="text-ink-muted shrink-0">所属分类</dt>
-                          <span className="leader-line" aria-hidden="true" />
-                          <dd className="m-0 font-semibold text-ink shrink-0">
-                            <Link
-                              className="hover:text-signal-hover transition-colors"
-                              to={`/catalog?category=${encodeURIComponent(item.category)}`}
-                            >
-                              {item.category}
-                            </Link>
-                          </dd>
-                        </div>
-                        <div className="flex items-center">
-                          <dt className="text-ink-muted shrink-0">开源协议</dt>
-                          <span className="leader-line" aria-hidden="true" />
-                          <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">{item.license}</dd>
-                        </div>
-                        <div className="flex items-center">
-                          <dt className="text-ink-muted shrink-0">国内镜像</dt>
-                          <span className="leader-line" aria-hidden="true" />
-                          <dd className="m-0 text-ink text-right">
-                            {itemMirrors.map((m) => m.label).join(" / ") || "暂无"}
-                          </dd>
-                        </div>
-                        <div className="flex items-center">
-                          <dt className="text-ink-muted shrink-0">本站点击</dt>
-                          <span className="leader-line" aria-hidden="true" />
-                          <dd className="m-0 font-mono tabular-nums text-ink shrink-0">
-                            {formatExactNumber(item.clickCount)} 次
-                          </dd>
-                        </div>
-                      </dl>
+                    <DownloadGuide
+                      key={item.slug}
+                      slug={item.slug}
+                      version={item.version}
+                      officialUrl={item.officialUrl}
+                      packages={latestVersionPackages}
+                      device={device}
+                      onDownload={recordLocalClick}
+                      onCopy={copyText}
+                      copiedKey={copiedKey}
+                    />
 
-                      <DownloadGuide
-                        key={item.slug}
-                        slug={item.slug}
-                        version={item.version}
-                        officialUrl={item.officialUrl}
-                        packages={latestVersionPackages}
-                        device={device}
-                        onDownload={recordLocalClick}
-                        onCopy={copyText}
-                        copiedKey={copiedKey}
-                      />
-
-                      <div className="flex flex-col gap-2 pt-1">
-                        {primaryMirrorAction ? (
-                          <Button asChild size="default" className="w-full">
-                            <a
-                              href={primaryMirrorAction.href}
-                              target="_blank"
-                              rel="nofollow noopener noreferrer"
-                              onClick={recordLocalClick}
-                              {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "sidebar")}
-                            >
-                              <Cloud size={15} />
-                              <span>{primaryMirrorAction.label}</span>
-                              <ArrowUpRight size={15} />
-                            </a>
-                          </Button>
-                        ) : (
-                          <Button type="button" size="default" className="w-full" onClick={jumpToDownloads}>
-                            <Download size={15} />
-                            <span>前往下载安装包</span>
-                          </Button>
-                        )}
-                        <Button asChild variant="secondary" size="sm" className="w-full">
-                          <a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer">
-                            <span>访问 GitHub 仓库</span>
-                            <ArrowUpRight size={14} />
+                    <div className="flex flex-col gap-2 pt-1">
+                      {primaryMirrorAction ? (
+                        <Button asChild size="default" className="w-full">
+                          <a
+                            href={primaryMirrorAction.href}
+                            target="_blank"
+                            rel="nofollow noopener noreferrer"
+                            onClick={recordLocalClick}
+                            {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "sidebar")}
+                          >
+                            <Cloud size={15} />
+                            <span>{primaryMirrorAction.label}</span>
+                            <ArrowUpRight size={15} />
                           </a>
                         </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="w-full"
-                          onClick={() => void copyText(window.location.href, "sidebar-url")}
-                        >
-                          {copiedKey === "sidebar-url" ? (
-                            <>
-                              <Check size={14} className="text-verified-text" />
-                              <span>已复制分享链接</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={14} />
-                              <span>复制本页链接</span>
-                            </>
-                          )}
+                      ) : (
+                        <Button type="button" size="default" className="w-full" onClick={jumpToDownloads}>
+                          <Download size={15} />
+                          <span>前往下载安装包</span>
                         </Button>
-                      </div>
+                      )}
+                      <Button asChild variant="secondary" size="sm" className="w-full">
+                        <a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer">
+                          <span>访问 GitHub 仓库</span>
+                          <ArrowUpRight size={14} />
+                        </a>
+                      </Button>
                     </div>
-                  </section>
-
-                  <Card className="p-4">
-                    <div className="mb-1 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                      NOTICE // LICENSE
-                    </div>
-                    <h2 className="mt-0 mb-1.5 text-xs font-bold text-ink">开源声明</h2>
-                    <p className="m-0 text-xs leading-[1.68] text-ink-muted">
+                    <p className="m-0 pt-3 border-t border-ink-faint text-[11px] leading-relaxed text-ink-muted">
                       软件版权与许可归属原开源项目作者。国内网盘镜像均同步自 GitHub 官方发布页，纯净原包无二次捆绑。
                     </p>
-                  </Card>
+                  </section>
                 </aside>
               </div>
 
               {related.length > 0 && (
                 <section className="mt-12 pt-8 pb-8 border-t border-ink-faint" aria-label="同类开源软件推荐">
                   <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
-                    <div>
-                      <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                        <span className="h-1.5 w-1.5 rounded-full bg-signal" aria-hidden="true" />
-                        <span>SIMILAR MODULES // {item.category}</span>
-                      </div>
-                      <h2 className="m-0 text-lg font-bold tracking-tight text-ink">更多同类开源软件</h2>
-                    </div>
+                    <h2 className="m-0 text-lg font-bold tracking-tight text-ink">更多同类开源软件</h2>
                     <Link
                       className="text-xs font-semibold text-signal hover:underline underline-offset-4 transition-colors"
                       to={`/catalog?category=${encodeURIComponent(item.category)}`}
@@ -1330,6 +1248,7 @@ export default function Detail() {
           }}
           className="rack-dialog instrument-housing rack-ticks fixed inset-0 m-auto max-h-[90dvh] max-w-[92vw] flex-col overflow-hidden rounded-2xl p-0 text-ink open:flex"
         >
+          <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80" aria-hidden="true" />
           <div className="px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />

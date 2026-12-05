@@ -1,20 +1,14 @@
-import { useEffect, useState } from "react";
-import { Monitor, Moon, Rss, Search, Sun } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Monitor, Moon, Rss, Search, Sparkles, Sun } from "lucide-react";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import { CommandSearch } from "./components/CommandSearch.tsx";
 import { CompareBar } from "./components/CompareBar.tsx";
 import { CompareProvider } from "./lib/compare.tsx";
+import { deferredPages, warmDeferredPages, type LoadedPage } from "./lib/page-routes.ts";
 import { SITE_BRAND_EN, SITE_BRAND_NAME, SITE_BRAND_ZH, SITE_ICON_URL, SITE_SUBTITLE } from "./lib/seo.ts";
 import { InitialDataProvider, useInitialData, type InitialPageData } from "./lib/ssr-data.ts";
 import { useTheme, type ThemeMode } from "./lib/theme.ts";
-import Catalog from "./pages/Catalog.tsx";
-import Chat from "./pages/Chat.tsx";
-import CollectionDetail from "./pages/CollectionDetail.tsx";
-import Collections from "./pages/Collections.tsx";
-import Compare from "./pages/Compare.tsx";
-import Detail from "./pages/Detail.tsx";
 import Home from "./pages/Home.tsx";
-import SitePolicy from "./pages/SitePolicy.tsx";
 
 function BrandLogo() {
   return (
@@ -37,7 +31,7 @@ function ThemeToggle({ mode, setMode }: { mode: ThemeMode; setMode: (next: Theme
 
   return (
     <div
-      className="inline-flex items-center rounded-xl border border-ink-faint bg-paper-dim p-0.5"
+      className="inline-flex items-center rounded-[10px] border border-ink-faint bg-well p-0.5"
       role="group"
       aria-label="切换显示主题"
     >
@@ -52,7 +46,7 @@ function ThemeToggle({ mode, setMode }: { mode: ThemeMode; setMode: (next: Theme
             aria-label={label}
             aria-pressed={active}
             className={`inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors cursor-pointer ${
-              active ? "bg-surface-focus text-ink shadow-xs" : "text-ink-muted hover:text-ink"
+              active ? "bg-surface-elevated text-ink ring-1 ring-ink-faint shadow-xs" : "text-ink-muted hover:text-ink"
             }`}
           >
             <Icon size={14} aria-hidden="true" />
@@ -65,15 +59,14 @@ function ThemeToggle({ mode, setMode }: { mode: ThemeMode; setMode: (next: Theme
 
 function NotFound() {
   return (
-    <section className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-20 flex flex-col items-start gap-4">
-      <h1 className="detail-title m-0 font-bold text-ink">页面不存在</h1>
-      <p className="m-0 text-base text-ink-muted">没有找到这个页面或对应的软件记录。</p>
-      <Link
-        className="inline-flex items-center justify-center h-10 px-4 rounded-xl border border-ink-faint bg-paper-dim text-sm font-semibold text-ink hover:border-border-hover hover:bg-surface-focus transition-colors"
-        to="/catalog"
-      >
-        回到软件目录
-      </Link>
+    <section className="w-full max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-20">
+      <div className="surface-card flex flex-col items-start gap-4 rounded-2xl p-6">
+        <h1 className="detail-title m-0 font-bold text-ink">页面不存在</h1>
+        <p className="m-0 text-base text-ink-muted">没有找到这个页面或对应的软件记录。</p>
+        <Link className="keycap-primary inline-flex h-10 items-center rounded-xl px-4 text-sm font-semibold" to="/catalog">
+          回到软件目录
+        </Link>
+      </div>
     </section>
   );
 }
@@ -88,7 +81,24 @@ const FOOTER_ECOSYSTEM_LINKS = [
   { label: "LLMs 目录索引", href: "/llms.txt", external: false },
 ] as const;
 
-export function AppShell() {
+function RouteLoadError() {
+  return (
+    <div className="w-full max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8" role="alert">
+      页面资源加载失败。
+      <button type="button" className="ml-2 cursor-pointer text-signal-hover underline" onClick={() => window.location.reload()}>
+        重新加载
+      </button>
+    </div>
+  );
+}
+
+const lazyPages = deferredPages.map(({ route, path, load }) => ({
+  route,
+  path,
+  Component: lazy(() => load().catch(() => ({ default: RouteLoadError }))),
+}));
+
+export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
   const { pathname, search } = useLocation();
   const initialData = useInitialData();
   const isSsrNotFound = initialData?.route === "not-found" && pathname === initialData.pathname;
@@ -117,6 +127,8 @@ export function AppShell() {
   const isCompareView = pathname === "/compare" || pathname.startsWith("/compare/");
   const isChatView = pathname === "/chat";
   const isCatalogMain = pathname === "/catalog" && !isStarsView && !isTrendingView;
+
+  useEffect(() => isHome ? warmDeferredPages() : undefined, [isHome]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -161,52 +173,47 @@ export function AppShell() {
               aria-label="主导航"
             >
               <Link
-                className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isHome ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
-                }`}
+                className="nav-channel whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium"
+                data-active={isHome}
                 to="/"
               >
                 首页
               </Link>
               <Link
-                className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isCatalogMain ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
-                }`}
+                className="nav-channel whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium"
+                data-active={isCatalogMain}
                 to="/catalog"
               >
                 软件目录
               </Link>
               <Link
-                className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isCollectionsView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
-                }`}
+                className="nav-channel whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium"
+                data-active={isCollectionsView}
                 to="/collections"
               >
                 平替合集
               </Link>
               <Link
-                className={`hidden md:inline-flex whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isTrendingView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
-                }`}
+                className="nav-channel hidden md:inline-flex whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium"
+                data-active={isTrendingView}
                 to="/catalog?sort=trending"
               >
                 本周热门
               </Link>
               <Link
-                className={`hidden lg:inline-flex whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  isCompareView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
-                }`}
+                className="nav-channel hidden lg:inline-flex whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium"
+                data-active={isCompareView}
                 to="/compare"
               >
                 软件对比
               </Link>
               {chatAvailable && (
                 <Link
-                  className={`whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                    isChatView ? "bg-surface-focus text-ink" : "text-ink-muted hover:text-ink hover:bg-surface-focus"
-                  }`}
+                  className="nav-channel inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-sm font-medium"
+                  data-active={isChatView}
                   to="/chat"
                 >
+                  <Sparkles size={13} className="text-signal" aria-hidden="true" />
                   AI 找软件
                 </Link>
               )}
@@ -236,18 +243,16 @@ export function AppShell() {
         {isSsrNotFound ? (
           <NotFound />
         ) : (
-          <Routes>
-            <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
-            <Route path="/catalog" element={<Catalog />} />
-            <Route path="/collections" element={<Collections />} />
-            <Route path="/collections/:slug" element={<CollectionDetail />} />
-            <Route path="/compare" element={<Compare />} />
-            <Route path="/compare/:pair" element={<Compare />} />
-            <Route path="/chat" element={<Chat />} />
-            <Route path="/about" element={<SitePolicy />} />
-            <Route path="/software/:slug" element={<Detail />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <Suspense fallback={<p className="w-full max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 text-sm text-ink-muted" role="status">正在加载页面…</p>}>
+            <Routes>
+              <Route path="/" element={<Home onOpenCommandSearch={() => setCommandOpen(true)} />} />
+              {lazyPages.map(({ route, path, Component }) => {
+                const Page = initialPage?.route === route ? initialPage.Component : Component;
+                return <Route key={route} path={path} element={<Page />} />;
+              })}
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
         )}
       </main>
 
@@ -265,9 +270,10 @@ export function AppShell() {
               <p className="m-0 text-xs leading-[1.75] text-ink-muted">
                 精选持续维护的 GitHub 开源桌面与跨端软件，自动匹配系统架构，提供中文功能导读与国内网盘高速下载。
               </p>
-              <div className="pt-1">
-                <ThemeToggle mode={mode} setMode={setMode} />
-              </div>
+              <p className="m-0 inline-flex items-center gap-2 pt-1 text-xs text-ink-muted">
+                <span className="led-dot !size-1.5 shrink-0" aria-hidden="true" />
+                GitHub 官方源 · 纯净无捆绑
+              </p>
             </div>
 
             <div className="flex flex-col gap-3">
@@ -361,12 +367,12 @@ export function AppShell() {
   );
 }
 
-export default function App({ initialData = null }: { initialData?: InitialPageData | null }) {
+export default function App({ initialData = null, initialPage }: { initialData?: InitialPageData | null; initialPage?: LoadedPage }) {
   return (
     <InitialDataProvider value={initialData}>
       <CompareProvider>
         <BrowserRouter>
-          <AppShell />
+          <AppShell initialPage={initialPage} />
         </BrowserRouter>
       </CompareProvider>
     </InitialDataProvider>

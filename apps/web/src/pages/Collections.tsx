@@ -25,12 +25,13 @@ function CollectionCard({ col }: { col: CollectionSummary }) {
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-semibold ${
               isAlt
                 ? "border-signal/35 bg-signal-bg text-ink"
                 : "border-ink-faint bg-well text-ink-muted"
             }`}
           >
+            <span className={`size-1.5 shrink-0 rounded-full ${isAlt ? "bg-signal" : "bg-ink-muted"}`} aria-hidden="true" />
             {isAlt ? (col.replacesName ? `替代 ${col.replacesName}` : "开源平替") : "场景合集"}
           </span>
           <span className="shrink-0 font-mono tabular-nums text-xs text-ink-muted">{col.itemCount} 款软件</span>
@@ -109,12 +110,8 @@ export default function Collections() {
   return (
     <div className="bg-paper">
       <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 lg:py-10 flex flex-col gap-8">
-        <header className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink">
-          <div
-            className="h-[2px] w-full bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
-            aria-hidden="true"
-          />
-          <div className="flex flex-col gap-2 p-5 sm:p-7">
+        <header className="flex flex-col justify-between gap-5 border-b border-ink-faint pb-6 lg:flex-row lg:items-end">
+          <div className="flex flex-col gap-2">
             <h1 className="m-0 text-balance text-2xl sm:text-3xl font-bold tracking-tight text-ink">
               开源平替与场景装机合集
             </h1>
@@ -124,7 +121,7 @@ export default function Collections() {
           </div>
 
           <div
-            className="flex flex-wrap items-center gap-2 border-t border-ink-faint bg-well/90 px-5 py-3 sm:px-7"
+            className="flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-xl border border-ink-faint bg-well p-1"
             role="group"
             aria-label="筛选专题类型"
           >
@@ -139,7 +136,7 @@ export default function Collections() {
                 aria-pressed={filter === key}
                 data-active={filter === key}
                 onClick={() => setFilter(key)}
-                className="channel-key inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-3 text-xs font-semibold text-ink-muted hover:text-ink aria-pressed:text-ink"
+                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink aria-pressed:bg-surface-elevated aria-pressed:text-ink aria-pressed:shadow-xs aria-pressed:ring-1 aria-pressed:ring-ink-faint sm:px-3"
               >
                 <span>{label}</span>
                 <span className="rounded bg-well px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">

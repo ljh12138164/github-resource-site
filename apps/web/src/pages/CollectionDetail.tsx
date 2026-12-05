@@ -116,61 +116,50 @@ export default function CollectionDetail() {
           </Card>
         ) : (
           <>
-            <section className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink">
-              <div
-                className="h-[2px] w-full bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
-                aria-hidden="true"
-              />
-              <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-ink-faint bg-well/90 px-5 py-2 text-xs text-ink-muted sm:px-6">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 wrap-anywhere">
-                    {collection.kind === "alternative"
-                      ? collection.replacesName
-                        ? `替代 ${collection.replacesName}`
-                        : "商业软件开源平替"
-                      : "场景装机合集"}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-                  <span>{collection.itemCount} 款软件</span>
-                  {interfaceCounts.gui > 0 && <span>GUI {interfaceCounts.gui}</span>}
-                  {interfaceCounts.cli > 0 && <span>CLI {interfaceCounts.cli}</span>}
+            <section className="surface-card flex flex-col gap-4 rounded-2xl p-6 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-ink-muted">
+                <Badge>
+                  {collection.kind === "alternative"
+                    ? collection.replacesName
+                      ? `替代 ${collection.replacesName}`
+                      : "商业软件开源平替"
+                    : "场景装机合集"}
+                </Badge>
+                <div className="font-mono tabular-nums">
+                  {collection.itemCount} 款软件 · GUI {interfaceCounts.gui} · CLI {interfaceCounts.cli}
                 </div>
               </div>
 
-              <div className="p-6 sm:p-8 flex flex-col gap-4">
-                <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
-                  <div className="flex flex-col gap-2.5 min-w-0 flex-1">
-                    <h1 className="m-0 text-balance text-2xl sm:text-3xl font-bold tracking-tight text-ink">{collection.title}</h1>
-                    {description && (
-                      <p className="m-0 max-w-[74ch] text-sm sm:text-[15px] leading-[1.75] text-ink-muted">
-                        {description}
-                      </p>
-                    )}
-                  </div>
-
-                  {featuredCompareItems.length >= 2 && (
-                    <Link
-                      to={buildCompareHref(featuredCompareItems.map((item) => item.slug))}
-                      className="keycap-secondary inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-semibold"
-                    >
-                      <Scale size={14} aria-hidden="true" />
-                      <span>对比前 {featuredCompareItems.length} 款</span>
-                    </Link>
+              <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
+                <div className="flex flex-col gap-2.5 min-w-0 flex-1">
+                  <h1 className="m-0 text-balance text-2xl sm:text-3xl font-bold tracking-tight text-ink">{collection.title}</h1>
+                  {description && (
+                    <p className="m-0 max-w-[74ch] text-sm sm:text-[15px] leading-[1.75] text-ink-muted">
+                      {description}
+                    </p>
                   )}
                 </div>
 
-                {collection.filterTags.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-ink-faint">
-                    {collection.filterTags.map((tag) => (
-                      <Link key={tag} to={`/catalog?tag=${encodeURIComponent(tag)}`}>
-                        <Badge variant="mono" className="hover:border-border-hover hover:text-ink">#{tag}</Badge>
-                      </Link>
-                    ))}
-                  </div>
+                {featuredCompareItems.length >= 2 && (
+                  <Link
+                    to={buildCompareHref(featuredCompareItems.map((item) => item.slug))}
+                    className="keycap-secondary inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-semibold"
+                  >
+                    <Scale size={14} aria-hidden="true" />
+                    <span>对比前 {featuredCompareItems.length} 款</span>
+                  </Link>
                 )}
               </div>
+
+              {collection.filterTags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-ink-faint">
+                  {collection.filterTags.map((tag) => (
+                    <Link key={tag} to={`/catalog?tag=${encodeURIComponent(tag)}`}>
+                      <Badge variant="mono" className="hover:border-border-hover hover:text-ink">#{tag}</Badge>
+                    </Link>
+                  ))}
+                </div>
+              )}
             </section>
 
             {collection.items.length === 0 ? (

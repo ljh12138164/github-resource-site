@@ -5,7 +5,6 @@ import {
   Cloud,
   Copy,
   Flame,
-  Minus,
   Plus,
   Scale,
   Search,
@@ -200,11 +199,7 @@ export default function Compare() {
   return (
     <div className="bg-paper">
       <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 lg:py-10 flex flex-col gap-6">
-        <section className="instrument-housing rack-ticks overflow-hidden rounded-2xl">
-          <div
-            className="h-0.5 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
-            aria-hidden="true"
-          />
+        <section className="surface-card rounded-2xl">
           <header className="flex flex-wrap items-end justify-between gap-4 px-4 pt-5 sm:px-6 sm:pt-6">
             <div className="min-w-0">
               <h1 className="detail-title m-0 font-bold text-ink [overflow-wrap:anywhere]">
@@ -247,7 +242,6 @@ export default function Compare() {
                   const name = found?.name ?? slug;
                   return (
                     <div key={slug} className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-ink-faint bg-paper-dim p-1.5 pl-3">
-                      <span className="led-dot shrink-0" aria-hidden="true" />
                       {found && (
                         <ProjectAvatar {...found} className="h-6 w-6 shrink-0 rounded p-0.5" />
                       )}
@@ -301,16 +295,16 @@ export default function Compare() {
 
         {/* Main Comparison Matrix */}
         {loading ? (
-          <div className="instrument-housing flex min-h-32 items-center justify-center rounded-2xl p-6 text-sm text-ink-muted" role="status">
+          <div className="surface-card flex min-h-32 items-center justify-center rounded-2xl p-6 text-sm text-ink-muted" role="status">
             正在读取对比数据…
           </div>
         ) : entries.length >= 2 ? (
-          <section className="instrument-housing overflow-hidden rounded-2xl" aria-labelledby="comparison-matrix">
+          <section className="surface-card overflow-hidden rounded-2xl" aria-labelledby="comparison-matrix">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint px-4 py-3 sm:px-5">
               <h2 id="comparison-matrix" className="m-0 text-sm font-bold text-ink">对比结果</h2>
               <span className="text-xs text-ink-muted md:hidden">可横向滚动查看全部</span>
             </div>
-            <div className="overflow-x-auto focus-visible:outline-offset-[-2px]" role="region" aria-labelledby="comparison-matrix" tabIndex={0}>
+            <div className="relative overflow-x-auto focus-visible:outline-offset-[-2px]" role="region" aria-labelledby="comparison-matrix" tabIndex={0}>
               <table className="w-full min-w-[680px] table-fixed border-separate border-spacing-0 text-left">
                 <thead>
                   <tr className="bg-well">
@@ -318,7 +312,7 @@ export default function Compare() {
                     {entries.map((entry) => {
                       const mirrors = getCurrentMirrors(entry.item);
                       return (
-                        <th scope="col" key={entry.item.slug} className="border-b border-l border-ink-faint p-3 align-top sm:p-4">
+                        <th scope="col" key={entry.item.slug} className="border-b border-l border-ink-faint p-3 align-top">
                           <div className="flex items-start justify-between gap-2">
                             <Link
                               to={`/software/${encodeURIComponent(entry.item.slug)}`}
@@ -329,7 +323,7 @@ export default function Compare() {
                                 avatarUrl={entry.item.avatarUrl}
                                 avatarProxyUrl={entry.item.avatarProxyUrl}
                                 name={entry.item.name}
-                                className="w-10 h-10 p-1 shrink-0"
+                                className="size-9 p-1 shrink-0"
                               />
                               <div className="min-w-0">
                                 <div className="text-base font-bold text-ink group-hover:text-signal-hover transition-colors truncate">
@@ -347,10 +341,10 @@ export default function Compare() {
                               <X size={14} />
                             </button>
                           </div>
-                          <p className="mt-2.5 mb-3 text-xs font-normal leading-relaxed text-ink-muted line-clamp-2">
+                          <p className="mt-2 mb-2 text-xs font-normal text-ink-muted line-clamp-1">
                             {entry.item.summary}
                           </p>
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {mirrors[0] ? (
                               <Button asChild size="xs">
                                 <a
@@ -399,6 +393,12 @@ export default function Compare() {
                               </Badge>
                             )}
                           </div>
+                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-well" aria-hidden="true">
+                            <div
+                              className={`h-full rounded-full ${isLeader ? "bg-star" : "bg-ink-muted/55"}`}
+                              style={{ width: `${maxStars > 0 ? (entry.item.stars / maxStars) * 100 : 0}%` }}
+                            />
+                          </div>
                         </td>
                       );
                     })}
@@ -421,6 +421,12 @@ export default function Compare() {
                                 热门
                               </Badge>
                             )}
+                          </div>
+                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-well" aria-hidden="true">
+                            <div
+                              className={`h-full rounded-full ${isHot ? "bg-signal" : "bg-ink-muted/55"}`}
+                              style={{ width: `${maxWeekly > 0 ? (entry.weeklyClicks / maxWeekly) * 100 : 0}%` }}
+                            />
                           </div>
                         </td>
                       );
@@ -492,29 +498,50 @@ export default function Compare() {
                     })}
                   </tr>
 
-                  {PLATFORM_MATRIX.map((plat) => (
-                    <tr key={plat}>
-                      <th scope="row" className={ROW_LABEL}>{plat} 支持</th>
-                      {entries.map((entry) => {
-                        const supported = parsePlatforms(entry.item.platform).some((p) => p.key === plat);
-                        return (
-                          <td key={entry.item.slug} className="p-3.5 px-4 border-l border-ink-faint">
-                            {supported ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-verified-text">
-                                <Check size={14} />
-                                <span>支持</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
-                                <Minus size={13} />
-                                <span>未标明</span>
-                              </span>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                  <tr>
+                    <th scope="row" className={ROW_LABEL}>国内高速镜像</th>
+                    {entries.map(({ item }) => {
+                      const mirrors = getCurrentMirrors(item);
+                      return (
+                        <td key={item.slug} className="border-l border-ink-faint p-4">
+                          <div className="flex flex-wrap gap-1.5">
+                            {mirrors.length > 0 ? mirrors.map((mirror) => (
+                              <Badge key={mirror.kind} variant="verified">{mirror.label}</Badge>
+                            )) : <span className="text-xs text-ink-muted">仅官方源</span>}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <th scope="row" className={ROW_LABEL}>支持平台</th>
+                    {entries.map(({ item }) => {
+                      const platforms = parsePlatforms(item.platform);
+                      return (
+                        <td key={item.slug} className="border-l border-ink-faint p-4">
+                          <div className="flex flex-wrap gap-1.5">
+                            {PLATFORM_MATRIX.map((platform) => {
+                              const supported = platforms.some((p) => p.key === platform);
+                              return (
+                                <span
+                                  key={platform}
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+                                    supported
+                                      ? "border-verified/35 bg-verified-bg text-verified-text"
+                                      : "border-ink-faint bg-well/60 text-ink-muted/50 line-through"
+                                  }`}
+                                >
+                                  {supported && <Check size={11} aria-hidden="true" />}
+                                  <span className="sr-only">{supported ? "支持" : "未标明支持"} </span>
+                                  {platform}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -529,24 +556,27 @@ export default function Compare() {
             </div>
 
             {presetPairs.length > 0 && (
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {presetPairs.map(([a, b]) => (
-                  <Button
+                  <Link
                     key={`${a.slug}-${b.slug}`}
-                    asChild
-                    variant="secondary"
-                    size="sm"
-                    className="h-auto max-w-full flex-wrap whitespace-normal py-1.5 text-left"
+                    to={buildCompareHref([a.slug, b.slug])}
+                    className="channel-key grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-xl p-3"
                   >
-                    <Link to={buildCompareHref([a.slug, b.slug])}>
-                      <span className="break-words">
-                        {a.name} vs {b.name}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] text-ink-muted">
-                        ({formatStarCount(a.stars)} / {formatStarCount(b.stars)})
-                      </span>
-                    </Link>
-                  </Button>
+                    {[a, b].map((item, index) => (
+                      <div key={item.slug} className={`flex min-w-0 items-center gap-2 ${index === 1 ? "col-start-3 row-start-1" : ""}`}>
+                        <ProjectAvatar {...item} className="size-8 shrink-0 p-1" />
+                        <div className="min-w-0">
+                          <span className="block truncate text-xs font-semibold text-ink" title={item.name}>{item.name}</span>
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted">
+                            <Star size={11} className="fill-star text-star" aria-hidden="true" />
+                            {formatStarCount(item.stars)}<span className="sr-only"> Stars</span>
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                    <span className="col-start-2 row-start-1 font-mono text-xs text-ink-muted" aria-hidden="true">vs</span>
+                  </Link>
                 ))}
               </div>
             )}

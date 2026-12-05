@@ -62,12 +62,18 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(html, /name="baidu-site-verification" content="codeva-iemohIq8PX"/);
   assert.match(html, /LocalSend/);
   assert.doesNotMatch(html, /资源管理/);
+  const deferredRouteAsset = /\/assets\/(?:Catalog|Detail|Chat|Compare|Collections|CollectionDetail|SitePolicy)-[^"<>]+\.js/;
+  assert.doesNotMatch(html, deferredRouteAsset);
+  assert.doesNotMatch(homeRes.headers.get("link") ?? "", deferredRouteAsset);
 
   const detailHtmlRes = await fetch(`${origin}/software/localsend`);
   assert.equal(detailHtmlRes.status, 200);
   const detailHtml = await detailHtmlRes.text();
   assert.match(detailHtml, /<title>LocalSend /);
   assert.match(detailHtml, /application\/ld\+json/);
+  assert.match(detailHtml, /<link rel="modulepreload" href="\/assets\/Detail-[^"]+\.js"/);
+  assert.match(detailHtml, /id="panel-summary"/);
+  assert.match(detailHtml, /id="panel-readme"/);
 
   const filteredHtml = await (await fetch(`${origin}/?q=Notepad4`)).text();
   assert.match(filteredHtml, /Notepad4/);
@@ -120,7 +126,9 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
 
   const chatPage = await fetch(`${origin}/chat`);
   assert.equal(chatPage.status, 200);
-  assert.match(await chatPage.text(), /id="__INITIAL_DATA__"[^>]*>\{"route":"chat"\}/);
+  const chatHtml = await chatPage.text();
+  assert.match(chatHtml, /id="__INITIAL_DATA__"[^>]*>\{"route":"chat"\}/);
+  assert.match(chatHtml, /<link rel="modulepreload" href="\/assets\/Chat-[^"]+\.js"/);
   const chatStatus = await fetch(`${origin}/api/software-chat`);
   assert.equal(chatStatus.status, 200);
   assert.equal(typeof (await chatStatus.json()).available, "boolean");

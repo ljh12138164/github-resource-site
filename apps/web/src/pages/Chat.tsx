@@ -14,7 +14,6 @@ import {
   Plus,
   Search,
   Send,
-  Sparkles,
   Square,
   Terminal,
   Trash2,
@@ -167,7 +166,7 @@ function InlineScreenshot({ item }: { item: ChatSourceItem }) {
         </span>
       </div>
       <div className="flex items-center justify-between border-t border-ink-faint bg-paper-dim/90 px-2.5 py-1.5 font-mono text-[10px] text-ink-muted">
-        <span className="truncate">PREVIEW // {item.name}</span>
+        <span className="truncate">{item.name} · 界面快照</span>
         <span className="shrink-0 text-signal-hover opacity-80 group-hover:opacity-100">ZOOM</span>
       </div>
     </button>
@@ -740,7 +739,6 @@ export default function Chat() {
           <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-ink-faint bg-well text-ink-muted">
             <History size={15} aria-hidden="true" />
           </div>
-          <span className="font-mono text-[10px] tracking-wider text-ink-muted uppercase">MEMORY EMPTY</span>
           <p className="m-0 text-xs text-ink-muted leading-relaxed">
             发送首条提问后，会话记录会自动归档到本地记忆库
           </p>
@@ -883,13 +881,9 @@ export default function Chat() {
 
   if (available === false && sessions.length === 0) {
     return (
-      <section className="max-w-[780px] w-full mx-auto px-6 max-[720px]:px-4 py-14">
+      <section className="max-w-[1120px] w-full mx-auto px-6 max-[720px]:px-4 py-14">
         <div className="instrument-housing rack-ticks rounded-2xl p-7 sm:p-10">
-          <div className="inline-flex items-center gap-2 rounded-full border border-ink-faint bg-well px-3 py-1 font-mono text-[11px] text-ink-muted">
-            <span className="h-2 w-2 rounded-full bg-ink-muted" aria-hidden="true" />
-            <span>SOFTRACK AI // STANDBY</span>
-          </div>
-          <h1 className="detail-title mt-4 mb-2 font-bold text-ink">AI 找软件服务当前未开启</h1>
+          <h1 className="detail-title mt-0 mb-2 font-bold text-ink">AI 找软件服务当前未开启</h1>
           <p className="m-0 max-w-[540px] text-sm text-ink-muted leading-relaxed">
             当前站点尚未启用 AI 检索终端。你可以直接进入软件目录，通过分类矩阵、适用平台与关键词快速筛选全部开源项目。
           </p>
@@ -911,7 +905,7 @@ export default function Chat() {
   const nearCharLimit = input.length >= MAX_MESSAGE_CHARS * 0.85;
 
   return (
-    <section className="max-w-[1160px] w-full mx-auto px-6 max-[720px]:px-4 py-6 sm:py-8 flex-1 flex flex-col gap-5">
+    <section className="max-w-[1120px] w-full mx-auto px-6 max-[720px]:px-4 py-6 sm:py-8 flex-1 flex flex-col gap-5">
       {/* 顶部控制台铭牌栏 */}
       <header className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-ink-faint">
         <div className="min-w-0 flex flex-col gap-1">
@@ -926,10 +920,7 @@ export default function Chat() {
               }
               aria-hidden="true"
             />
-            <span>
-              SOFTRACK // AI SIGNAL TERMINAL ·{" "}
-              {available === true ? "ONLINE" : available === false ? "OFFLINE" : "SYNCING"}
-            </span>
+            <span>{available === true ? "在线" : available === false ? "离线" : "正在连接…"}</span>
           </div>
           <div className="flex flex-wrap items-baseline gap-2.5">
             <h1 className="m-0 text-2xl sm:text-[26px] font-bold tracking-tight text-ink">AI 找软件</h1>
@@ -987,11 +978,11 @@ export default function Chat() {
       {mobileHistoryOpen && (
         <aside
           aria-label="历史对话列表"
-          className="md:hidden instrument-housing rounded-2xl p-3 max-h-[300px] flex flex-col overflow-hidden"
+          className="md:hidden surface-card rounded-2xl p-3 max-h-[300px] flex flex-col overflow-hidden"
         >
           <div className="mb-2 flex items-center justify-between border-b border-ink-faint px-1.5 pb-2">
             <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-              MEMORY BANK · {sessions.length}
+              记忆库 · {sessions.length}
             </span>
             <button
               type="button"
@@ -1017,7 +1008,7 @@ export default function Chat() {
             <div className="flex items-center gap-2">
               <Terminal size={13} className="text-signal" aria-hidden="true" />
               <span className="font-mono text-[11px] font-semibold tracking-wider text-ink uppercase">
-                MEMORY BANK
+                记忆库
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1051,16 +1042,6 @@ export default function Chat() {
                     className="hero-ambient pointer-events-none absolute inset-0 opacity-90"
                   />
                   <div className="relative flex flex-col items-start gap-4">
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 rounded-full border border-signal/35 bg-signal-bg px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-signal-hover uppercase">
-                        <Sparkles size={11} aria-hidden="true" />
-                        <span>SOFTRACK INDEX READY</span>
-                      </span>
-                      <span className="hidden sm:inline font-mono text-[10px] text-ink-muted">
-                        CTX SLOT · {MAX_CONTEXT_MESSAGES} TURNS
-                      </span>
-                    </div>
-
                     <div className="max-w-[540px]">
                       <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
                         告诉我你想解决什么问题
@@ -1077,7 +1058,7 @@ export default function Chat() {
                   <div>
                     <div className="mb-2.5 flex items-center justify-between px-1">
                       <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-                        QUICK PRESETS · 试试这样提问
+                        试试这样提问
                       </span>
                       <span className="font-mono text-[10px] text-ink-muted">点击直接发送</span>
                     </div>
@@ -1135,9 +1116,6 @@ export default function Chat() {
                     return (
                       <article key={msg.id} className="flex justify-end gap-2.5">
                         <div className="max-w-[88%] sm:max-w-[76%] flex flex-col items-end gap-1">
-                          <span className="px-1 font-mono text-[10px] tracking-wider text-ink-muted uppercase">
-                            TX // QUERY
-                          </span>
                           <div className="relative overflow-hidden rounded-2xl rounded-tr-md border border-border-hover bg-surface-focus px-4 py-3 text-sm leading-relaxed text-ink shadow-sm">
                             <span
                               aria-hidden="true"
@@ -1171,13 +1149,8 @@ export default function Chat() {
                               </span>
                             ) : msg.error ? (
                               <span className="h-2 w-2 rounded-full bg-signal" aria-hidden="true" />
-                            ) : (
-                              <span className="led-dot !h-1.5 !w-1.5" aria-hidden="true" />
-                            )}
-                            <span>
-                              RX // SOFTRACK AI ·{" "}
-                              {isStreamingThis ? "RECEIVING" : msg.error ? "INTERRUPTED" : "VERIFIED"}
-                            </span>
+                            ) : null}
+                            <span>{isStreamingThis ? "正在检索…" : msg.error ? "检索中断" : "AI 回答"}</span>
                           </div>
 
                           {msg.content && !isStreamingThis && (
@@ -1233,7 +1206,7 @@ export default function Chat() {
                         {uniqueSources.length > 0 && (
                           <div className="border-t border-ink-faint bg-well/55 px-4 py-2.5 sm:px-5">
                             <div className="mb-2 flex items-center justify-between font-mono text-[10px] tracking-wider text-ink-muted uppercase">
-                              <span>MATCHED RACK · 站内命中 ({uniqueSources.length})</span>
+                              <span>站内命中 ({uniqueSources.length})</span>
                               <span>点击直达详情</span>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -1268,7 +1241,7 @@ export default function Chat() {
 
           {/* 底部指令控制台 (Command Deck Composer) */}
           {available === false ? (
-            <div className="instrument-housing rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-0.5">
                 <span className="text-xs font-bold text-ink">AI 找软件服务当前离线</span>
                 <span className="text-xs text-ink-muted">
@@ -1286,7 +1259,7 @@ export default function Chat() {
           ) : (
             <form
               onSubmit={handleSubmit}
-              className={`instrument-housing sticky bottom-3 z-20 overflow-hidden rounded-2xl transition-colors ${
+              className={`instrument-housing rack-ticks sticky bottom-3 z-20 overflow-hidden rounded-2xl transition-colors ${
                 composerFocused || streaming ? "border-border-hover" : ""
               }`}
             >

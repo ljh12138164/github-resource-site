@@ -12,7 +12,6 @@ import {
   Search,
   Sparkles,
   Star,
-  Terminal,
   Zap,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -33,22 +32,19 @@ const HOME_CATEGORY_TILES = 11;
 
 const VALUE_PILLARS = [
   {
-    code: "MOD 01",
-    spec: "AUTO-ARCH",
+    code: "01",
     icon: Cpu,
     title: "本机系统与架构自动匹配",
     desc: "自动识别 Windows / macOS (Apple Silicon / Intel) / Linux / Android，直接标出最适合当前设备的安装包。",
   },
   {
-    code: "MOD 02",
-    spec: "AI-DIGEST",
+    code: "02",
     icon: Sparkles,
     title: "中文 AI 概要与原版 README",
     desc: "既能快速看懂核心功能与适用场景，也完整保留 GitHub 原版 README 与界面快照，信息透明可溯源。",
   },
   {
-    code: "MOD 03",
-    spec: "CN-MIRROR",
+    code: "03",
     icon: FileCheck2,
     title: "国内网盘高速下载",
     desc: "优先提供迅雷、百度网盘国内免代理高速下载，安装包均源自 GitHub 官方发布页，纯净无捆绑。",
@@ -273,17 +269,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
         <div className="hero-dot-grid pointer-events-none absolute inset-0 opacity-75" aria-hidden="true" />
         <div className="hero-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
 
-        <div className="relative max-w-[1140px] mx-auto px-6 max-[720px]:px-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.06fr)] items-stretch">
+        <div className="relative max-w-[1120px] mx-auto px-6 max-[720px]:px-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.06fr)] items-stretch">
           {/* 左侧主控制面板 */}
           <div className="py-12 lg:py-20 lg:pr-10 lg:border-r border-ink-faint flex flex-col justify-center items-start gap-6">
-            {/* 硬件铭牌条 */}
-            <div className="inline-flex items-center gap-2 rounded-full border border-ink-faint bg-paper-dim/90 px-3 py-1 font-mono text-[10px] tracking-[0.13em] text-ink-muted uppercase shadow-xs">
-              <span className="led-dot !h-1.5 !w-1.5" aria-hidden="true" />
-              <span>SOFTRACK // OPEN-SOURCE RACK</span>
-              <span className="text-ink-faint">·</span>
-              <span className="text-signal-hover font-semibold">MIRROR VERIFIED</span>
-            </div>
-
             <h1 className="hero-headline m-0 font-bold text-ink">
               发现真正好用的
               <br />
@@ -337,33 +325,21 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
             <div className="instrument-screen mt-2 w-full rounded-xl">
               <div className="grid grid-cols-3 divide-x divide-ink-faint">
                 <div className="px-3.5 py-3 sm:px-4">
-                  <div className="flex items-center justify-between gap-1 font-mono text-[9px] tracking-wider text-ink-muted uppercase">
-                    <span>INDEXED</span>
-                    <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
-                  </div>
-                  <div className="mt-1.5 font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
+                  <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
                     {formatExactNumber(effectiveTotal)}
                   </div>
                   <div className="mt-1 text-[11px] text-ink-muted">收录开源软件</div>
                 </div>
 
                 <div className="px-3.5 py-3 sm:px-4">
-                  <div className="flex items-center justify-between gap-1 font-mono text-[9px] tracking-wider text-ink-muted uppercase">
-                    <span>CHANNELS</span>
-                    <span className="h-1.5 w-1.5 rounded-full bg-signal shrink-0" aria-hidden="true" />
-                  </div>
-                  <div className="mt-1.5 font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
+                  <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
                     {formatExactNumber(categories.length || 3)}
                   </div>
                   <div className="mt-1 text-[11px] text-ink-muted">软件细分分类</div>
                 </div>
 
                 <div className="px-3.5 py-3 sm:px-4">
-                  <div className="flex items-center justify-between gap-1 font-mono text-[9px] tracking-wider text-ink-muted uppercase">
-                    <span>TARGETS</span>
-                    <span className="h-1.5 w-1.5 rounded-full bg-star shrink-0" aria-hidden="true" />
-                  </div>
-                  <div className="mt-1.5 font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
+                  <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
                     {platformCount}
                   </div>
                   <div className="mt-1 text-[11px] text-ink-muted">覆盖主流平台</div>
@@ -570,33 +546,23 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
           BAND 2: Rack Architecture Modules (Spotlight 光斑追踪)
          ==================================================================== */}
       <section className="home-scroll-section border-b border-ink-faint bg-paper-dim/35" aria-label="站点特性">
-        <div className="max-w-[1140px] mx-auto px-6 max-[720px]:px-4 py-12 lg:py-14">
-          <div className="mb-6 flex items-center justify-between gap-2">
-            <span className="font-mono text-[11px] font-semibold tracking-[0.14em] text-ink-muted uppercase">
-              CORE MODULES // 为什么使用软架
-            </span>
-            <span className="hidden sm:inline font-mono text-[10px] text-ink-muted">
-              ZERO BUNDLES · GITHUB ORIGIN
-            </span>
-          </div>
+        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-12 lg:py-14">
+          <h2 className="mt-0 mb-6 text-xl font-bold tracking-tight text-ink">为什么使用软架</h2>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {VALUE_PILLARS.map(({ code, spec, icon: Icon, title, desc }) => (
+            {VALUE_PILLARS.map(({ code, icon: Icon, title, desc }) => (
               <div
                 key={code}
                 onMouseMove={handleSpotlightMove}
-                className="spotlight-card rack-ticks rounded-2xl p-6 flex flex-col gap-3.5"
+                className="spotlight-card rounded-2xl p-6 flex flex-col gap-3.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="w-10 h-10 rounded-xl border border-signal/35 bg-signal-bg text-signal flex items-center justify-center">
                     <Icon size={18} aria-hidden="true" />
                   </div>
-                  <div className="flex items-center gap-1.5 font-mono text-[10px] text-ink-muted">
-                    <span className="rounded border border-ink-faint bg-well px-1.5 py-0.5">{spec}</span>
-                    <span>{code}</span>
-                  </div>
+                  <span className="font-mono text-[10px] text-ink-muted" aria-hidden="true">{code}</span>
                 </div>
-                <h2 className="m-0 text-base font-bold text-ink">{title}</h2>
+                <h3 className="m-0 text-base font-bold text-ink">{title}</h3>
                 <p className="m-0 text-[13.5px] leading-[1.7] text-ink-muted">{desc}</p>
               </div>
             ))}
@@ -609,13 +575,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
          ==================================================================== */}
       {featuredItems.length > 0 && (
         <section className="home-scroll-section border-b border-ink-faint" aria-label="精选高星软件">
-          <div className="max-w-[1140px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
+          <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <div className="mb-1.5 flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                  <Star size={11} className="text-star fill-star" aria-hidden="true" />
-                  <span>CURATED RACK // FEATURED PICKS</span>
-                </div>
                 <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">高星精选软件</h2>
                 <p className="mt-1.5 mb-0 text-sm text-ink-muted">
                   按 GitHub 热度与近期维护活跃度精选的代表性开源应用
@@ -661,13 +623,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
          ==================================================================== */}
       {topCategories.length > 0 && (
         <section className="home-scroll-section border-b border-ink-faint bg-paper-dim/30" aria-label="按分类频道浏览">
-          <div className="max-w-[1140px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
+          <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <div className="mb-1.5 flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                  <LayoutGrid size={11} className="text-signal" aria-hidden="true" />
-                  <span>CHANNEL PATCH-BAY // {categories.length} CATEGORIES</span>
-                </div>
                 <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">高频分类频道</h2>
                 <p className="mt-1.5 mb-0 text-sm text-ink-muted">
                   按收录体量排序的热门软件分类，进入目录可打开全部分类矩阵与多维筛选
@@ -756,13 +714,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
          ==================================================================== */}
       {collections.length > 0 && (
         <section className="home-scroll-section border-b border-ink-faint" aria-label="开源平替与装机合集">
-          <div className="max-w-[1140px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
+          <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <div className="mb-1.5 flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                  <span className="h-1.5 w-1.5 rounded-full bg-signal" aria-hidden="true" />
-                  <span>COLLECTIONS // ALTERNATIVES & KITS</span>
-                </div>
                 <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">开源平替与装机合集</h2>
                 <p className="mt-1.5 mb-0 text-sm text-ink-muted">
                   按商业软件平替与高频装机场景整理的主题清单，支持一键横向对比
@@ -790,9 +744,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                       <span className="inline-flex items-center gap-1.5 rounded-md border border-signal/30 bg-signal-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-signal-hover">
                         {col.kind === "alternative"
                           ? col.replacesName
-                            ? `ALT // 替代 ${col.replacesName}`
-                            : "ALT // 开源平替"
-                          : "KIT // 场景合集"}
+                            ? `替代 ${col.replacesName}`
+                            : "开源平替"
+                          : "场景合集"}
                       </span>
                       <span className="font-mono text-xs text-ink-muted tabular-nums">{col.itemCount} 款</span>
                     </div>
@@ -835,18 +789,10 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
           BAND 6: AI Signal Terminal Callout
          ==================================================================== */}
       <section className="home-scroll-section" aria-label="AI 找软件入口">
-        <div className="max-w-[1140px] mx-auto px-6 max-[720px]:px-4 py-14">
-          <div className="instrument-housing rack-ticks relative overflow-hidden rounded-2xl p-6 sm:p-8 lg:p-10">
-            <div
-              aria-hidden="true"
-              className="hero-ambient pointer-events-none absolute inset-0 opacity-90"
-            />
-            <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14">
+          <div className="surface-card rounded-2xl p-6 sm:p-8 lg:p-10">
+            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
               <div className="max-w-[560px] flex flex-col gap-2.5">
-                <div className="inline-flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                  <Terminal size={12} className="text-signal" aria-hidden="true" />
-                  <span>SOFTRACK // AI SIGNAL TERMINAL</span>
-                </div>
                 <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
                   记不住软件名？直接告诉 AI 你的使用场景
                 </h2>

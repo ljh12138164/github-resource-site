@@ -16,7 +16,7 @@ export function CompareBar() {
       role="region"
       aria-label="软件对比栏"
     >
-      <div className="instrument-housing rounded-2xl">
+      <div className="surface-card rounded-2xl shadow-lg">
         <div className="flex items-center justify-between gap-2 border-b border-ink-faint px-3 py-2 sm:px-4">
           <div className="inline-flex shrink-0 items-center gap-2 text-xs font-bold text-ink">
             <Scale size={15} className="text-signal-hover" aria-hidden="true" />
@@ -49,7 +49,6 @@ export function CompareBar() {
               key={item.slug}
               className="flex min-w-0 items-center gap-1.5 rounded-lg border border-ink-faint bg-well p-1 pl-2 text-xs text-ink"
             >
-              <span className="led-dot hidden shrink-0 sm:block" aria-hidden="true" />
               <ProjectAvatar
                 repositoryUrl={item.repositoryUrl}
                 avatarUrl={item.avatarUrl}

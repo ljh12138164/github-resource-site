@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { AppWindow, Check, Scale, Star, Terminal } from "lucide-react";
+import { AppWindow, Check, Scale, Star, Terminal, Zap } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { SoftwareListItem } from "@openpick/shared/software";
 import { useCompare } from "../lib/compare.tsx";
@@ -34,6 +34,18 @@ export function InterfaceBadge({
     >
       {isCli ? <Terminal size={10} aria-hidden="true" /> : <AppWindow size={10} aria-hidden="true" />}
       <span>{verbose ? (isCli ? "CLI 命令行" : "GUI 图形界面") : isCli ? "CLI" : "GUI"}</span>
+    </span>
+  );
+}
+
+export function MirrorBadge() {
+  return (
+    <span
+      title="支持国内网盘高速下载"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded border border-verified/30 bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-verified-text"
+    >
+      <Zap aria-hidden="true" size={9} />
+      镜像
     </span>
   );
 }
@@ -102,12 +114,14 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
                 aria-label={`${inCompare ? "移除对比" : "对比"} ${item.name}`}
                 data-active={inCompare}
                 title={inCompare ? "从对比列表移除" : "加入横向对比"}
-                className={`channel-key z-10 shrink-0 inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
-                  inCompare ? "text-signal-hover" : "text-ink-muted hover:text-ink"
+                className={`relative z-10 shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                  inCompare
+                    ? "border-signal/55 bg-signal-bg text-signal-hover"
+                    : "border-transparent bg-transparent text-ink-muted/75 hover:border-ink-faint hover:bg-surface-focus hover:text-ink group-hover:border-ink-faint/80"
                 }`}
               >
                 {inCompare ? <Check size={12} /> : <Scale size={12} />}
-                <span>{inCompare ? "已对比" : "对比"}</span>
+                <span className="hidden sm:inline">{inCompare ? "已选" : "对比"}</span>
               </button>
             </div>
 
@@ -115,7 +129,10 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
               {interfaceType && <InterfaceBadge type={interfaceType} />}
               <span className="font-sans text-ink-muted">{item.category}</span>
               {platforms.length > 0 && (
-                <span>{platforms.map((p) => p.short).join(" / ")}</span>
+                <>
+                  <span className="text-ink-faint" aria-hidden="true">·</span>
+                  <span>{platforms.map((p) => p.short).join(" / ")}</span>
+                </>
               )}
             </div>
           </div>
@@ -153,7 +170,10 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
         <div className="flex items-center">
           <dt className="text-ink-muted shrink-0">开源协议</dt>
           <span className="leader-line" aria-hidden="true" />
-          <dd className="m-0 font-mono text-ink-muted shrink-0 truncate max-w-[55%]">{licenseLabel}</dd>
+          <dd className="m-0 inline-flex max-w-[65%] items-center gap-1.5 font-mono text-ink-muted">
+            {item.hasMirror && <MirrorBadge />}
+            <span className="truncate">{licenseLabel}</span>
+          </dd>
         </div>
       </dl>
     </article>
