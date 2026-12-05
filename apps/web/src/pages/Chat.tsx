@@ -259,17 +259,23 @@ export default function Chat() {
   const messages = activeSession?.messages ?? [];
 
   useEffect(() => {
-    let active = true;
-    fetch("/api/software-chat")
-      .then((res) => (res.ok ? res.json() : { available: false }))
-      .then((data: { available?: boolean }) => {
-        if (active) setAvailable(Boolean(data?.available));
-      })
-      .catch(() => {
-        if (active) setAvailable(false);
-      });
+    const controller = new AbortController();
+    const checkAvailability = async () => {
+      if (abortRef.current) return;
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+        const response = await fetch("/api/software-chat", { signal });
+        const data = response.ok ? await response.json() as { available?: boolean } : null;
+        if (!controller.signal.aborted && !abortRef.current) setAvailable(data?.available === true);
+      } catch {
+        if (!controller.signal.aborted && !abortRef.current) setAvailable(false);
+      }
+    };
+    void checkAvailability();
+    const timer = window.setInterval(() => void checkAvailability(), 30_000);
     return () => {
-      active = false;
+      controller.abort();
+      window.clearInterval(timer);
     };
   }, []);
 
@@ -504,6 +510,7 @@ export default function Chat() {
         if (controller.signal.aborted || abortRef.current !== controller) return;
 
         if (!res.ok) {
+          if (res.status === 503) setAvailable(false);
           let errText = `请求失败 (${res.status})`;
           try {
             const errJson = (await res.json()) as { error?: string };
@@ -548,7 +555,8 @@ export default function Chat() {
             } else if (event.event === "error") {
               receivedTerminalEvent = true;
               try {
-                const data = JSON.parse(event.data) as { message?: string };
+                const data = JSON.parse(event.data) as { message?: string; available?: boolean };
+                if (data?.available === false) setAvailable(false);
                 updateAssistantInSession(
                   (m) => ({
                     ...m,

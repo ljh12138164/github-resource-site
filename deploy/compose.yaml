@@ -26,6 +26,8 @@ services:
       DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
       ADMIN_TOKEN: ${ADMIN_TOKEN:?}
       WORKER_TOKEN: ${WORKER_TOKEN:?}
+      CHAT_GEMINI_GATEWAY_URL: ${CHAT_GEMINI_GATEWAY_URL:-https://gemini-vercel.ljhboard.cn/v1}
+      CHAT_GEMINI_GATEWAY_TOKEN: ${CHAT_GEMINI_GATEWAY_TOKEN:-}
       CHAT_LLM_URL: ${CHAT_LLM_URL-https://llm.ljhboard.cn/v1}
       CHAT_EMBED_URL: ${CHAT_EMBED_URL:-}
       CHAT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-}

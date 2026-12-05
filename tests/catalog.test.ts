@@ -14,6 +14,74 @@ const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
 });
 
+test("software chat uses the Gemini gateway, disables when exhausted, and recovers with local chat", async (t) => {
+  const env = ["CHAT_GEMINI_GATEWAY_URL", "CHAT_GEMINI_GATEWAY_TOKEN", "CHAT_LLM_URL", "CHAT_LLM_FAST_URL", "CHAT_EMBED_URL"] as const;
+  const saved = env.map((name) => process.env[name]);
+  t.after(async () => {
+    env.forEach((name, index) => {
+      const value = saved[index];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    });
+    await closeDb();
+  });
+  process.env.CHAT_GEMINI_GATEWAY_URL = "https://gateway.invalid/v1";
+  process.env.CHAT_GEMINI_GATEWAY_TOKEN = "test-gateway-token";
+  process.env.CHAT_LLM_URL = "https://mac.invalid/v1";
+  delete process.env.CHAT_LLM_FAST_URL;
+  delete process.env.CHAT_EMBED_URL;
+  t.mock.timers.enable({ apis: ["Date"] });
+  const calls: Array<[string, string | null]> = [];
+  let quotaExhausted = false;
+  let macOnline = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/models")) {
+      assert.equal(url.hostname, "mac.invalid");
+      return macOnline
+        ? Response.json({ data: [{ id: "qwen3.5-9b" }] })
+        : new Response(null, { status: 503 });
+    }
+    assert.ok(url.pathname.endsWith("/chat/completions"));
+    const { model } = await request.json() as { model: string };
+    if (url.hostname === "gateway.invalid") {
+      calls.push([model, request.headers.get("authorization")]);
+      if (quotaExhausted) {
+        return Response.json({ error: { message: "Quota exhausted" } }, { status: 429 });
+      }
+    } else {
+      assert.equal(url.hostname, "mac.invalid");
+      assert.equal(model, "qwen3.5-9b");
+    }
+    const chunk = { id: "test", model, choices: [{ index: 0, delta: { role: "assistant", content: "推荐结果" }, finish_reason: "stop" }] };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const post = () => app.request("/api/software-chat", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "LocalSend" }] }),
+  });
+  const available = async () => (await app.request("/api/software-chat")).json();
+  assert.match(await (await post()).text(), /event: done/);
+  assert.match(await (await post()).text(), /event: done/);
+  quotaExhausted = true;
+  assert.match(await (await post()).text(), /"available":false/);
+  assert.deepEqual(calls, [
+    ["gemma-4-26b-a4b-it", "Bearer test-gateway-token"],
+    ["gemma-4-31b-it", "Bearer test-gateway-token"],
+    ["gemma-4-26b-a4b-it", "Bearer test-gateway-token"],
+    ["gemma-4-31b-it", "Bearer test-gateway-token"],
+  ]);
+  assert.deepEqual(await available(), { available: false });
+  assert.equal((await post()).status, 503);
+
+  macOnline = true;
+  t.mock.timers.setTime(Date.now() + 16_000);
+  assert.deepEqual(await available(), { available: true });
+  assert.match(await (await post()).text(), /event: done/);
+  assert.equal(calls.length, 4);
+});
+
 test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpublish", async (t) => {
   const slug = `test-${Date.now()}`;
   t.after(async () => { await db().delete(software).where(eq(software.slug, slug)); await closeDb(); });
