@@ -46,6 +46,50 @@ export function cleanLicense(license: string): string {
   return license.replace(/[（(].*$/, "").trim() || license;
 }
 
+export type SoftwareInterfaceType = "gui" | "cli";
+
+const CLI_TAG_RE = /^(?:cli|tui|命令行|命令行工具|终端命令行|终端工具|shell|terminal\s*cli|command[- ]?line)$/i;
+const GUI_TAG_RE = /^(?:gui|图形界面|桌面应用|桌面客户端|可视化界面|终端模拟器)$/i;
+const CLI_NAME_RE = /(?:^|[-_\s/])(?:cli|tui)(?:$|[-_\s/])/i;
+const GUI_NAME_RE = /(?:^|[-_\s/])gui(?:$|[-_\s/])/i;
+const GUI_OVERRIDE_SUMMARY_RE =
+  /图形界面|可视化(?:界面|操作|客户端|桌面|工具)|桌面(?:端|应用|客户端|图形|代理客户端)|远程桌面软件|终端模拟器|terminal\s+emulator|(?:无需|告别|替代|取代)命令行|(?:提供|带有|内置|支持)\s*gui|gui\s*(?:客户端|工具|界面|应用|封装|桌面)/i;
+const CLI_SUMMARY_RE =
+  /\b(?:cli|tui|command[- ]line(?:\s+(?:tool|utility|interface|client|app|program))?|terminal\s+(?:tool|ui|interface|client|app))\b|命令行(?:工具|程序|客户端|界面|下载器|实用工具|应用)?|纯命令行|终端(?:命令行|交互|工具|界面|应用)/i;
+
+// Catalog records without a clear interface signal do not get a badge.
+export function detectSoftwareInterface(item: {
+  slug?: string;
+  name?: string;
+  category?: string;
+  tags?: readonly string[];
+  summary?: string;
+}): SoftwareInterfaceType | null {
+  const tags = item.tags ?? [];
+  const nameText = `${item.slug ?? ""} ${item.name ?? ""}`;
+  const summary = item.summary ?? "";
+  const category = item.category ?? "";
+
+  if (
+    GUI_NAME_RE.test(nameText) ||
+    tags.some((t) => GUI_TAG_RE.test(t.trim())) ||
+    GUI_OVERRIDE_SUMMARY_RE.test(summary)
+  ) {
+    return "gui";
+  }
+
+  if (
+    CLI_NAME_RE.test(nameText) ||
+    tags.some((t) => CLI_TAG_RE.test(t.trim())) ||
+    CLI_TAG_RE.test(category.trim()) ||
+    CLI_SUMMARY_RE.test(summary)
+  ) {
+    return "cli";
+  }
+
+  return null;
+}
+
 /**
  * 自建 R2 图床（*.ljhboard.cn）与同源路径需要携带站点 Referer 以通过 Cloudflare WAF 反盗链校验；
  * 外部第三方图源继续保持 no-referrer，避免泄露来源路径或触发第三方防盗链。

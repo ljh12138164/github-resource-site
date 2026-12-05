@@ -1,10 +1,42 @@
 import type { MouseEvent } from "react";
-import { Check, Scale, Star } from "lucide-react";
+import { AppWindow, Check, Scale, Star, Terminal } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { SoftwareListItem } from "@openpick/shared/software";
 import { useCompare } from "../lib/compare.tsx";
-import { cleanLicense, formatRelativeTime, formatStarCount, parsePlatforms } from "../lib/format.ts";
+import {
+  cleanLicense,
+  detectSoftwareInterface,
+  formatRelativeTime,
+  formatStarCount,
+  parsePlatforms,
+  type SoftwareInterfaceType,
+} from "../lib/format.ts";
 import { ProjectAvatar } from "./ProjectAvatar.tsx";
+
+export function InterfaceBadge({
+  type,
+  verbose = false,
+  className = "",
+}: {
+  type: SoftwareInterfaceType;
+  verbose?: boolean;
+  className?: string;
+}) {
+  const isCli = type === "cli";
+  return (
+    <span
+      title={isCli ? "CLI 命令行 / 终端工具" : "GUI 图形界面"}
+      className={`inline-flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase leading-none shrink-0 ${
+        isCli
+          ? "border-signal/35 bg-signal-bg text-signal-hover"
+          : "border-ink-faint bg-well text-ink-muted"
+      } ${className}`}
+    >
+      {isCli ? <Terminal size={10} aria-hidden="true" /> : <AppWindow size={10} aria-hidden="true" />}
+      <span>{verbose ? (isCli ? "CLI 命令行" : "GUI 图形界面") : isCli ? "CLI" : "GUI"}</span>
+    </span>
+  );
+}
 
 interface SoftwareCardProps {
   item: SoftwareListItem;
@@ -16,18 +48,17 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
   const platforms = parsePlatforms(item.platform);
   const licenseLabel = cleanLicense(item.license);
   const pushedLabel = formatRelativeTime(item.pushedAt);
+  const interfaceType = detectSoftwareInterface(item);
   const { isSelected, toggleItem } = useCompare();
   const inCompare = isSelected(item.slug);
 
-  const handleMouseMove = (event: MouseEvent<HTMLAnchorElement>) => {
+  const handleMouseMove = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     event.currentTarget.style.setProperty("--card-x", `${event.clientX - rect.left}px`);
     event.currentTarget.style.setProperty("--card-y", `${event.clientY - rect.top}px`);
   };
 
-  const handleToggleCompare = (event: MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const handleToggleCompare = () => {
     toggleItem({
       slug: item.slug,
       name: item.name,
@@ -39,9 +70,7 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
   };
 
   return (
-    <Link
-      to={`/software/${encodeURIComponent(item.slug)}`}
-      state={{ fromSearch }}
+    <article
       onMouseMove={handleMouseMove}
       className="spotlight-card group rounded-2xl p-5 flex flex-col justify-between gap-4 text-left h-full"
     >
@@ -58,17 +87,23 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-ink truncate group-hover:text-signal-hover transition-colors">
-                {item.name}
+                <Link
+                  to={`/software/${encodeURIComponent(item.slug)}`}
+                  state={{ fromSearch }}
+                  className="after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-signal"
+                >
+                  {item.name}
+                </Link>
               </h2>
               <button
                 type="button"
                 onClick={handleToggleCompare}
                 aria-pressed={inCompare}
+                aria-label={`${inCompare ? "移除对比" : "对比"} ${item.name}`}
+                data-active={inCompare}
                 title={inCompare ? "从对比列表移除" : "加入横向对比"}
-                className={`shrink-0 inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                  inCompare
-                    ? "border-signal/45 bg-signal-bg text-signal-hover"
-                    : "border-ink-faint bg-well text-ink-muted hover:border-border-hover hover:text-ink"
+                className={`channel-key z-10 shrink-0 inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                  inCompare ? "text-signal-hover" : "text-ink-muted hover:text-ink"
                 }`}
               >
                 {inCompare ? <Check size={12} /> : <Scale size={12} />}
@@ -76,15 +111,11 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
               </button>
             </div>
 
-            <div className="mt-1 flex items-center gap-2 font-mono text-xs text-ink-muted truncate">
-              <span className="font-sans text-ink-muted shrink-0">{item.category}</span>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-ink-muted">
+              {interfaceType && <InterfaceBadge type={interfaceType} />}
+              <span className="font-sans text-ink-muted">{item.category}</span>
               {platforms.length > 0 && (
-                <>
-                  <span aria-hidden="true" className="opacity-40">
-                    ·
-                  </span>
-                  <span className="truncate">{platforms.map((p) => p.short).join(" / ")}</span>
-                </>
+                <span>{platforms.map((p) => p.short).join(" / ")}</span>
               )}
             </div>
           </div>
@@ -125,6 +156,6 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
           <dd className="m-0 font-mono text-ink-muted shrink-0 truncate max-w-[55%]">{licenseLabel}</dd>
         </div>
       </dl>
-    </Link>
+    </article>
   );
 }
