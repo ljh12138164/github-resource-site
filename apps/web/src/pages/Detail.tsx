@@ -9,13 +9,13 @@ import {
   Copy,
   Download,
   ExternalLink,
-  History,
   Maximize2,
   Package,
   Scale,
   ShieldCheck,
   Star,
   X,
+  Zap,
 } from "lucide-react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
@@ -23,7 +23,7 @@ import type { SoftwareListItem, SoftwarePackage } from "@openpick/shared/softwar
 import { DownloadGuide } from "../components/DownloadGuide.tsx";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
-import { SoftwareCard } from "../components/SoftwareCard.tsx";
+import { InterfaceBadge, SoftwareCard } from "../components/SoftwareCard.tsx";
 import { getStarTrendRepositoryPath, StarTrend } from "../components/StarTrend.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -44,7 +44,13 @@ import {
   type DownloadChannelKind,
 } from "../lib/download.ts";
 import { responseError } from "../lib/errors.ts";
-import { formatExactNumber, formatRelativeTime, formatStarCount, parsePlatforms } from "../lib/format.ts";
+import {
+  detectSoftwareInterface,
+  formatExactNumber,
+  formatRelativeTime,
+  formatStarCount,
+  parsePlatforms,
+} from "../lib/format.ts";
 import { SITE_DEFAULT_TITLE, applyDetailSeo, buildDetailFaqItems } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
 
@@ -110,20 +116,20 @@ export default function Detail() {
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [snapshotProxyFailed, setSnapshotProxyFailed] = useState(false);
   const [snapshotBroken, setSnapshotBroken] = useState(false);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [stickyBarVisible, setStickyBarVisible] = useState(false);
 
   const heroCardRef = useRef<HTMLDivElement>(null);
   const downloadsSectionRef = useRef<HTMLDivElement>(null);
+  const snapshotDialogRef = useRef<HTMLDialogElement>(null);
   const copyTimer = useRef<number | undefined>(undefined);
   const skipInitialLoadRef = useRef(Boolean(matchedDetail || matchedNotFound));
 
   // Reset scroll when switching projects while preserving direct section links.
   useEffect(() => {
+    snapshotDialogRef.current?.close();
     if (!window.location.hash) window.scrollTo({ top: 0, behavior: "instant" });
     setSnapshotProxyFailed(false);
     setSnapshotBroken(false);
-    setLightboxOpen(false);
   }, [slug]);
 
   useEffect(() => {
@@ -135,15 +141,6 @@ export default function Detail() {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (!lightboxOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLightboxOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [lightboxOpen]);
 
   // Sticky mini action bar appears once hero header scrolls out of view
   useEffect(() => {
@@ -311,12 +308,13 @@ export default function Detail() {
   }, [item, recommendedPackages, itemMirrors]);
 
   const parsedPlatforms = useMemo(() => (item ? parsePlatforms(item.platform) : []), [item]);
+  const interfaceType = useMemo(() => (item ? detectSoftwareInterface(item) : null), [item]);
   const starTrendRepositoryPath = item ? getStarTrendRepositoryPath(item.repositoryUrl) : null;
   const pushedLabel = formatRelativeTime(item?.pushedAt);
   const verifiedDate = formatIsoDate(item?.updatedAt);
-  const hasSnapshot = Boolean(item?.previewImageUrl && !snapshotBroken);
   const usingSnapshotProxy = Boolean(item?.previewProxyUrl && !snapshotProxyFailed);
   const snapshotSrc = usingSnapshotProxy ? item?.previewProxyUrl : item?.previewImageUrl;
+  const hasSnapshot = Boolean(snapshotSrc && !snapshotBroken);
   const primaryRecommendedPkg = recommendedPackages[0] ?? null;
 
   return (
@@ -341,6 +339,7 @@ export default function Detail() {
                 className="w-7 h-7 p-0.5 rounded-lg shrink-0"
               />
               <span className="font-bold text-sm text-ink truncate">{item.name}</span>
+              {interfaceType && <InterfaceBadge type={interfaceType} className="hidden sm:inline-flex" />}
               <Badge variant="mono" className="hidden sm:inline-flex">
                 {item.version}
               </Badge>
@@ -372,7 +371,7 @@ export default function Detail() {
                   <span>{packages.length > 0 ? `前往下载 (${packages.length})` : "前往下载"}</span>
                 </Button>
               )}
-              <Button type="button" variant="outline" size="xs" onClick={jumpToDownloads}>
+              <Button type="button" variant="secondary" size="xs" onClick={jumpToDownloads}>
                 <span>全部版本</span>
               </Button>
             </div>
@@ -421,10 +420,9 @@ export default function Detail() {
                   })
                 }
                 aria-pressed={isCompareSelected(item.slug)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                  isCompareSelected(item.slug)
-                    ? "border-signal/45 bg-signal-bg text-signal-hover"
-                    : "border-ink-faint bg-paper-dim text-ink-muted hover:border-border-hover hover:text-ink"
+                data-active={isCompareSelected(item.slug)}
+                className={`channel-key inline-flex h-8 items-center gap-1.5 px-3 rounded-lg text-xs font-medium cursor-pointer ${
+                  isCompareSelected(item.slug) ? "text-signal-hover" : "text-ink-muted hover:text-ink"
                 }`}
               >
                 {isCompareSelected(item.slug) ? <Check size={13} /> : <Scale size={13} />}
@@ -433,7 +431,7 @@ export default function Detail() {
               <button
                 type="button"
                 onClick={() => void copyText(window.location.href, "page-url")}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ink-faint bg-paper-dim text-xs font-medium text-ink-muted hover:border-border-hover hover:text-ink transition-colors cursor-pointer"
+                className="keycap-secondary inline-flex h-8 items-center gap-1.5 px-3 rounded-lg text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
               >
                 {copiedKey === "page-url" ? (
                   <>
@@ -469,9 +467,12 @@ export default function Detail() {
               <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_316px] gap-6 items-start">
                 {/* Main Left Column */}
                 <div className="flex flex-col gap-5 min-w-0">
-                  {/* Primary Header & Netdisk-First Direct Action Card (Option A) */}
+                  {/* Primary Header & Netdisk-First Direct Action Housing */}
                   <div ref={heroCardRef}>
-                    <Card className="p-6 max-[720px]:p-4 flex flex-col gap-5" aria-labelledby="detail-heading">
+                    <section
+                      className="surface-card rounded-2xl p-6 max-[720px]:p-4 flex flex-col gap-5"
+                      aria-labelledby="detail-heading"
+                    >
                       <div className="flex items-start gap-4">
                         <ProjectAvatar
                           key={item.repositoryUrl}
@@ -487,6 +488,7 @@ export default function Detail() {
                             <h1 id="detail-heading" className="detail-title m-0 font-bold text-ink [overflow-wrap:anywhere]">
                               {item.name}
                             </h1>
+                            {interfaceType && <InterfaceBadge type={interfaceType} verbose />}
                             <Badge variant="mono">{item.version}</Badge>
                             <Link to={`/catalog?category=${encodeURIComponent(item.category)}`}>
                               <Badge className="hover:border-border-hover hover:text-ink">{item.category}</Badge>
@@ -504,13 +506,13 @@ export default function Detail() {
                                 <Link
                                   key={plat.key}
                                   to={`/catalog?platform=${encodeURIComponent(plat.key)}`}
-                                  className="px-2 py-0.5 rounded-md border border-ink-faint bg-paper font-mono text-[11px] text-ink-muted hover:border-border-hover hover:text-ink transition-colors"
+                                  className="px-2 py-0.5 rounded-md border border-ink-faint bg-well font-mono text-[11px] text-ink-muted hover:border-border-hover hover:text-ink transition-colors"
                                 >
                                   {plat.key}
                                 </Link>
                               ))}
                               {verifiedDate && (
-                                <span className="ml-1 inline-flex items-center gap-1 text-[11px] text-ink-muted">
+                                <span className="ml-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted">
                                   <ShieldCheck size={12} className="text-verified-text shrink-0" aria-hidden="true" />
                                   <span>资料更新于 {verifiedDate}</span>
                                 </span>
@@ -538,7 +540,7 @@ export default function Detail() {
                                   <ArrowUpRight size={13} />
                                 </a>
                               </Button>
-                              <Button type="button" variant="outline" size="sm" onClick={jumpToDownloads}>
+                              <Button type="button" variant="secondary" size="sm" onClick={jumpToDownloads}>
                                 <Download size={13} />
                                 <span>
                                   {itemMirrors.length > 1 ? "其他网盘与全部版本" : "查看全部版本"}
@@ -562,7 +564,7 @@ export default function Detail() {
                                 <Download size={14} />
                                 <span>前往下载</span>
                               </Button>
-                              <Button asChild variant="outline" size="sm">
+                              <Button asChild variant="secondary" size="sm">
                                 <a
                                   href={buildDownloadHref(item.slug, "official")}
                                   target="_blank"
@@ -594,14 +596,14 @@ export default function Detail() {
                           ) : null}
                         </div>
                       </div>
-                    </Card>
+                    </section>
                   </div>
 
                   {/* Content Card: Both AI Summary & Original README stay in SSR DOM for full SEO/GEO indexing */}
                   <Card className="p-6 max-[720px]:p-4">
                     <div className="pb-4 mb-5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-3">
                       <div
-                        className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-[10px] border border-ink-faint bg-well"
+                        className="inline-flex flex-wrap items-center gap-1.5"
                         role="tablist"
                         aria-label="软件介绍内容切换"
                       >
@@ -610,11 +612,10 @@ export default function Detail() {
                           role="tab"
                           aria-selected={contentTab === "summary"}
                           aria-controls="panel-summary"
+                          data-active={contentTab === "summary"}
                           onClick={() => setContentTab("summary")}
-                          className={`relative px-3.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-all ${
-                            contentTab === "summary"
-                              ? "bg-surface-elevated text-ink shadow-xs border border-border-hover"
-                              : "text-ink-muted hover:text-ink"
+                          className={`channel-key h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                            contentTab === "summary" ? "text-ink" : "text-ink-muted hover:text-ink"
                           }`}
                         >
                           中文介绍与导读
@@ -624,11 +625,10 @@ export default function Detail() {
                           role="tab"
                           aria-selected={contentTab === "readme"}
                           aria-controls="panel-readme"
+                          data-active={contentTab === "readme"}
                           onClick={() => setContentTab("readme")}
-                          className={`relative px-3.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-all ${
-                            contentTab === "readme"
-                              ? "bg-surface-elevated text-ink shadow-xs border border-border-hover"
-                              : "text-ink-muted hover:text-ink"
+                          className={`channel-key h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                            contentTab === "readme" ? "text-ink" : "text-ink-muted hover:text-ink"
                           }`}
                         >
                           原版 README
@@ -687,55 +687,63 @@ export default function Detail() {
                     <StarTrend key={item.slug} repoPath={starTrendRepositoryPath} />
                   )}
 
-                  {/* Software UI Snapshot Showcase (16:10 framed preview + Lightbox zoom) */}
+                  {/* Software UI Snapshot Showcase (Instrument Monitor + Lightbox zoom) */}
                   {hasSnapshot && (
-                    <Card className="overflow-hidden" aria-label="软件界面快照">
-                      <div className="px-4 h-10 border-b border-ink-faint bg-paper flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-ink-muted">
-                          {item.name} · 界面快照
-                        </span>
+                    <section
+                      className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink"
+                      aria-label="软件界面快照"
+                    >
+                      <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80" aria-hidden="true" />
+                      <div className="px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="led-dot !size-1.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate text-xs font-semibold text-ink">
+                            {item.name} · 界面快照
+                          </span>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setLightboxOpen(true)}
-                          className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                          aria-haspopup="dialog"
+                          onClick={() => snapshotDialogRef.current?.showModal()}
+                          className="keycap-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0"
                         >
-                          <Maximize2 size={12} />
+                          <Maximize2 size={11} />
                           <span>放大查看</span>
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setLightboxOpen(true)}
-                        className="block w-full aspect-[16/10] max-h-[460px] bg-paper text-left cursor-zoom-in overflow-hidden"
-                        aria-label={`放大查看 ${item.name} 界面快照`}
-                      >
-                        <img
-                          src={snapshotSrc}
-                          alt={`${item.name} 软件界面快照`}
-                          loading="eager"
-                          referrerPolicy={imageReferrerPolicy(snapshotSrc)}
-                          onError={() => {
-                            if (usingSnapshotProxy) {
-                              setSnapshotProxyFailed(true);
-                            } else {
-                              setSnapshotBroken(true);
-                            }
-                          }}
-                          className="block w-full h-full object-contain bg-paper mx-auto"
-                        />
-                      </button>
-                    </Card>
+                      <div className="p-3 bg-paper-dim/60">
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={() => snapshotDialogRef.current?.showModal()}
+                          className="instrument-screen group block w-full aspect-[16/10] max-h-[460px] rounded-xl p-2.5 text-left cursor-zoom-in"
+                          aria-label={`放大查看 ${item.name} 界面快照`}
+                        >
+                          <img
+                            src={snapshotSrc}
+                            alt={`${item.name} 软件界面快照`}
+                            loading="eager"
+                            referrerPolicy={imageReferrerPolicy(snapshotSrc)}
+                            onError={() => {
+                              if (usingSnapshotProxy) {
+                                setSnapshotProxyFailed(true);
+                              } else {
+                                setSnapshotBroken(true);
+                              }
+                            }}
+                            className="block w-full h-full object-contain rounded-lg mx-auto transition-transform duration-300 group-hover:scale-[1.01]"
+                          />
+                        </button>
+                      </div>
+                    </section>
                   )}
 
                   {/* Release Notes / Changelog Card (AI Chinese Highlights + Optional Original Notes) */}
                   {(releaseNotesSummaryHtml || releaseNotesHtml) && (
                     <Card className="p-6 max-[720px]:p-4 flex flex-col gap-4" aria-label="版本更新日志">
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-ink-faint">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-ink-faint">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="m-0 text-base font-bold text-ink inline-flex items-center gap-2">
-                            <History size={16} className="text-signal-hover" />
-                            <span>版本更新日志</span>
-                          </h2>
+                          <h2 className="m-0 text-base font-bold text-ink">版本更新日志</h2>
                           <Badge variant="mono">{item.releaseNotesVersion || item.version}</Badge>
                           {releaseNotesSummaryHtml && (
                             <Badge className="bg-signal-bg text-signal-hover border-signal/35 text-[11px]">
@@ -747,7 +755,7 @@ export default function Detail() {
                           <button
                             type="button"
                             onClick={() => setRawReleaseNotesOpen((prev) => !prev)}
-                            className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                            className="keycap-secondary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
                           >
                             <span>{rawReleaseNotesOpen ? "收起原版日志" : "查看原版 Release Notes"}</span>
                             <ChevronDown
@@ -777,16 +785,22 @@ export default function Detail() {
                     </Card>
                   )}
 
-                  {/* Dedicated Lower Download Section (Clean Single-Layer Netdisk-First Layout) */}
+                  {/* Dedicated Lower Download Section (Hardware Download Bay) */}
                   <div id="downloads" ref={downloadsSectionRef} className="scroll-mt-[120px]">
-                    <Card className="p-6 max-[720px]:p-4 flex flex-col gap-4" aria-label="下载安装包">
-                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-ink-faint">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <h2 className="m-0 text-base font-bold text-ink inline-flex items-center gap-2">
-                            <Download size={16} className="text-signal-hover" />
-                            <span>{item.name} 下载</span>
+                    <section
+                      className="surface-card rounded-2xl p-6 max-[720px]:p-4 flex flex-col gap-4"
+                      aria-label="下载安装包"
+                    >
+                      <div className="pb-3.5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                        <div className="flex items-center gap-2 min-w-0 max-w-full">
+                          <h2 className="m-0 text-sm font-bold text-ink truncate">
+                            {item.name} 下载
                           </h2>
-                          {item.version && <Badge variant="mono">{item.version}</Badge>}
+                          {item.version && (
+                            <Badge variant="mono" className="inline-block max-w-[40%] truncate" title={item.version}>
+                              {item.version}
+                            </Badge>
+                          )}
                         </div>
                         <a
                           href={buildDownloadHref(item.slug, "official")}
@@ -794,7 +808,7 @@ export default function Detail() {
                           rel="nofollow noopener noreferrer"
                           onClick={recordLocalClick}
                           {...umamiDownloadProps(item.slug, "official", "header")}
-                          className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors"
+                          className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted hover:text-ink transition-colors shrink-0"
                         >
                           <span>GitHub Release</span>
                           <ExternalLink size={12} />
@@ -812,7 +826,7 @@ export default function Detail() {
                               rel="nofollow noopener noreferrer"
                               onClick={recordLocalClick}
                               {...umamiDownloadProps(item.slug, mirror.kind, "list")}
-                              className="rounded-md border border-ink-faint px-2 py-1 text-ink hover:text-signal-hover"
+                              className="keycap-secondary rounded-md px-2.5 py-1 text-ink hover:text-signal-hover"
                             >
                               {mirror.label} · {mirror.version}
                             </a>
@@ -821,18 +835,21 @@ export default function Detail() {
                       )}
 
                       {itemMirrors.length > 0 ? (
-                        <div className="flex flex-col gap-3">
-                          <p className="m-0 text-xs text-ink-muted leading-relaxed">
-                            {device && device.os !== "Unknown" && primaryRecommendedPkg ? (
-                              <>
-                                国内高速网盘 · 已包含适合{" "}
-                                <span className="font-mono font-semibold text-ink">{device.label}</span>{" "}
-                                的安装包，免代理直接下载
-                              </>
-                            ) : (
-                              <>国内高速网盘 · 免代理直接下载，同步自官方发布页无捆绑</>
-                            )}
-                          </p>
+                        <div className="flex flex-col gap-3.5">
+                          <div className="instrument-screen rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-ink-muted leading-relaxed">
+                            <Zap size={13} className="text-verified-text shrink-0" aria-hidden="true" />
+                            <p className="m-0">
+                              {device && device.os !== "Unknown" && primaryRecommendedPkg ? (
+                                <>
+                                  国内高速网盘 · 已包含适合{" "}
+                                  <span className="font-mono font-semibold text-ink">{device.label}</span>{" "}
+                                  的安装包，免代理直接下载
+                                </>
+                              ) : (
+                                <>国内高速网盘 · 免代理直接下载，同步自官方发布页无捆绑</>
+                              )}
+                            </p>
+                          </div>
 
                           <div className="flex flex-wrap items-center gap-2.5">
                             {itemMirrors.map((mirror, idx) => {
@@ -845,7 +862,7 @@ export default function Detail() {
                                 <Button
                                   key={mirror.kind}
                                   asChild
-                                  variant={idx === 0 ? "default" : idx === 1 ? "verified" : "outline"}
+                                  variant={idx === 0 ? "default" : idx === 1 ? "verified" : "secondary"}
                                   size="default"
                                 >
                                   <a
@@ -885,7 +902,7 @@ export default function Detail() {
                           )}
                         </div>
                       ) : primaryRecommendedPkg ? (
-                        <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="instrument-screen rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
                           <div className="min-w-0 flex flex-wrap items-center gap-2">
                             <span className="font-mono text-[13px] font-semibold text-ink break-all">
                               {primaryRecommendedPkg.fileName}
@@ -932,7 +949,7 @@ export default function Detail() {
                         device.os !== "Unknown" &&
                         platformMatchesDevice(item.platform, device.os) === false &&
                         recommendedPackages.length === 0 && (
-                          <div className="px-3.5 py-2 rounded-xl border border-ink-faint bg-surface-focus text-xs leading-relaxed text-ink-muted">
+                          <div className="px-3.5 py-2.5 rounded-xl border border-signal/30 bg-signal-bg/60 text-xs leading-relaxed text-ink-muted">
                             <strong className="text-ink">系统提示：</strong>当前检测到你正在使用{" "}
                             <span className="font-mono font-semibold text-ink">{device.label}</span>，此软件主要支持{" "}
                             <strong className="text-ink">{item.platform}</strong>。
@@ -946,10 +963,11 @@ export default function Detail() {
                             type="button"
                             onClick={() => setPackagesOpen((prev) => !prev)}
                             aria-expanded={packagesOpen}
-                            className="w-full flex items-center justify-between gap-2 text-xs font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                            className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer"
                           >
-                            <span>
-                              全部 {latestVersionPackages.length} 个平台安装包（GitHub 官方直链）
+                            <span className="inline-flex items-center gap-2">
+                              <Package size={13} className="text-signal shrink-0" aria-hidden="true" />
+                              <span>全部 {latestVersionPackages.length} 个平台安装包（GitHub 官方直链）</span>
                             </span>
                             <ChevronDown
                               size={15}
@@ -958,32 +976,36 @@ export default function Detail() {
                             />
                           </button>
 
-                          <div className={packagesOpen ? "flex flex-col gap-2.5" : "hidden"}>
+                          <div className={packagesOpen ? "flex flex-col gap-3" : "hidden"}>
                             {availableOsTabs.length > 1 && (
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Button
+                                <button
                                   type="button"
-                                  variant={osTab === "all" ? "default" : "outline"}
-                                  size="xs"
+                                  data-active={osTab === "all"}
                                   onClick={() => setOsTab("all")}
+                                  className={`channel-key h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer ${
+                                    osTab === "all" ? "text-ink font-semibold" : "text-ink-muted hover:text-ink"
+                                  }`}
                                 >
                                   全部 ({latestVersionPackages.length})
-                                </Button>
+                                </button>
                                 {availableOsTabs.map((osName) => (
-                                  <Button
+                                  <button
                                     key={osName}
                                     type="button"
-                                    variant={osTab === osName ? "default" : "outline"}
-                                    size="xs"
+                                    data-active={osTab === osName}
                                     onClick={() => setOsTab(osName)}
+                                    className={`channel-key h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer ${
+                                      osTab === osName ? "text-ink font-semibold" : "text-ink-muted hover:text-ink"
+                                    }`}
                                   >
                                     {osName} ({latestVersionPackages.filter((p) => p.os === osName).length})
-                                  </Button>
+                                  </button>
                                 ))}
                               </div>
                             )}
 
-                            <div className="flex flex-col divide-y divide-ink-faint max-h-[420px] overflow-y-auto pr-1">
+                            <div className="rack-scroll flex flex-col divide-y divide-ink-faint max-h-[420px] overflow-y-auto pr-1.5">
                               {filteredPackages.map((pkg) => {
                                 const copyId = `pkg-${pkg.id}`;
                                 const isRecommended = recommendedIdSet.has(pkg.id);
@@ -1007,7 +1029,7 @@ export default function Detail() {
                                       </span>
                                     </div>
 
-                                    <div className="flex items-center gap-3 shrink-0 text-xs">
+                                    <div className="flex items-center gap-2.5 shrink-0 text-xs">
                                       {pkg.sha256 && (
                                         <button
                                           type="button"
@@ -1018,7 +1040,7 @@ export default function Detail() {
                                           {copiedKey === copyId ? "已复制" : "SHA-256 校验"}
                                         </button>
                                       )}
-                                      <Button asChild variant="outline" size="xs">
+                                      <Button asChild variant="secondary" size="xs">
                                         <a
                                           href={buildDownloadHref(item.slug, "official", pkg.id)}
                                           target="_blank"
@@ -1037,7 +1059,7 @@ export default function Detail() {
                           </div>
                         </div>
                       )}
-                    </Card>
+                    </section>
                   </div>
 
                   {/* Visible FAQ Section synchronized with FAQPage JSON-LD */}
@@ -1046,9 +1068,11 @@ export default function Detail() {
                     return (
                       <section aria-labelledby="detail-faq-heading">
                         <Card className="p-5 sm:p-6 flex flex-col gap-3">
-                          <h2 id="detail-faq-heading" className="m-0 text-base font-bold tracking-tight text-ink">
-                            关于 {item.name} 的常见问题
-                          </h2>
+                          <div className="pb-2.5 border-b border-ink-faint">
+                            <h2 id="detail-faq-heading" className="m-0 text-base font-bold tracking-tight text-ink">
+                              关于 {item.name} 的常见问题
+                            </h2>
+                          </div>
                           <dl className="m-0 divide-y divide-ink-faint">
                             {faqItems.map((faq) => (
                               <div key={faq.question} className="py-3 first:pt-1 last:pb-0 flex flex-col gap-1">
@@ -1075,37 +1099,38 @@ export default function Detail() {
                   )}
                 </div>
 
-                {/* Right Sticky Sidebar: GitHub Stats & Netdisk-First Action Card */}
+                {/* Right Sticky Sidebar: Instrument Spec Console */}
                 <aside className="flex flex-col gap-5 lg:sticky lg:top-[76px]">
-                  <Card className="p-5 flex flex-col gap-5">
-                    {/* Prominent GitHub Stars block */}
-                    <div className="flex items-start justify-between gap-3 pb-4 border-b border-ink-faint">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <Star size={20} className="text-star fill-star shrink-0" aria-hidden="true" />
-                          <span className="font-mono tabular-nums text-2xl font-bold tracking-tight text-ink">
-                            {item.stars > 0 ? formatExactNumber(item.stars) : "—"}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-xs text-ink-muted">
-                          GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
-                        </div>
-                        {starTrendRepositoryPath && (
-                          <a href="#star-trend" className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink">
-                            查看 Star 趋势 <ChevronDown size={13} aria-hidden="true" />
-                          </a>
-                        )}
+                  <section className="surface-card rounded-2xl p-5 flex flex-col gap-5">
+                    {/* Recessed GitHub Stars telemetry screen */}
+                    <div className="instrument-screen rounded-xl p-3.5">
+                      <div className="flex items-center gap-2">
+                        <Star size={19} className="text-star fill-star shrink-0" aria-hidden="true" />
+                        <span className="font-mono tabular-nums text-2xl font-bold tracking-tight text-ink leading-none">
+                          {item.stars > 0 ? formatExactNumber(item.stars) : "—"}
+                        </span>
                       </div>
-                      {itemMirrors.length > 0 && (
-                        <Badge variant="verified" className="shrink-0">
-                          <Cloud size={11} />
-                          网盘可用
-                        </Badge>
+                      <div className="mt-1.5 font-mono text-[11px] text-ink-muted">
+                        GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
+                      </div>
+                      {starTrendRepositoryPath && (
+                        <a href="#star-trend" className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-signal-hover transition-colors">
+                          查看 Star 趋势 <ChevronDown size={13} aria-hidden="true" />
+                        </a>
                       )}
                     </div>
 
                     {/* Leader-line Specs */}
                     <dl className="m-0 flex flex-col gap-2.5 text-xs">
+                      {interfaceType && (
+                        <div className="flex items-center">
+                          <dt className="text-ink-muted shrink-0">界面形态</dt>
+                          <span className="leader-line" aria-hidden="true" />
+                          <dd className="m-0 shrink-0">
+                            <InterfaceBadge type={interfaceType} verbose />
+                          </dd>
+                        </div>
+                      )}
                       <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">所属分类</dt>
                         <span className="leader-line" aria-hidden="true" />
@@ -1172,49 +1197,26 @@ export default function Detail() {
                           <span>前往下载安装包</span>
                         </Button>
                       )}
-                      <Button asChild variant="outline" size="sm" className="w-full">
+                      <Button asChild variant="secondary" size="sm" className="w-full">
                         <a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer">
                           <span>访问 GitHub 仓库</span>
                           <ArrowUpRight size={14} />
                         </a>
                       </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="w-full"
-                        onClick={() => void copyText(window.location.href, "sidebar-url")}
-                      >
-                        {copiedKey === "sidebar-url" ? (
-                          <>
-                            <Check size={14} className="text-verified-text" />
-                            <span>已复制分享链接</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={14} />
-                            <span>复制本页链接</span>
-                          </>
-                        )}
-                      </Button>
                     </div>
-                  </Card>
-
-                  <Card className="p-4">
-                    <h2 className="mt-0 mb-1.5 text-xs font-bold text-ink">开源声明</h2>
-                    <p className="m-0 text-xs leading-[1.68] text-ink-muted">
+                    <p className="m-0 pt-3 border-t border-ink-faint text-[11px] leading-relaxed text-ink-muted">
                       软件版权与许可归属原开源项目作者。国内网盘镜像均同步自 GitHub 官方发布页，纯净原包无二次捆绑。
                     </p>
-                  </Card>
+                  </section>
                 </aside>
               </div>
 
               {related.length > 0 && (
                 <section className="mt-12 pt-8 pb-8 border-t border-ink-faint" aria-label="同类开源软件推荐">
-                  <div className="flex items-center justify-between gap-4 mb-5">
+                  <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
                     <h2 className="m-0 text-lg font-bold tracking-tight text-ink">更多同类开源软件</h2>
                     <Link
-                      className="text-xs font-semibold text-ink-muted hover:text-signal-hover transition-colors"
+                      className="text-xs font-semibold text-signal hover:underline underline-offset-4 transition-colors"
                       to={`/catalog?category=${encodeURIComponent(item.category)}`}
                     >
                       查看「{item.category}」全部 →
@@ -1237,31 +1239,43 @@ export default function Detail() {
         )}
       </div>
 
-      {/* Fullscreen Snapshot Lightbox */}
-      {lightboxOpen && item?.previewImageUrl && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 bg-black/80 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${item.name} 界面快照大图`}
-          onClick={() => setLightboxOpen(false)}
+      {item && hasSnapshot && (
+        <dialog
+          ref={snapshotDialogRef}
+          aria-labelledby="snapshot-dialog-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) event.currentTarget.close();
+          }}
+          className="rack-dialog instrument-housing rack-ticks fixed inset-0 m-auto max-h-[90dvh] max-w-[92vw] flex-col overflow-hidden rounded-2xl p-0 text-ink open:flex"
         >
-          <button
-            type="button"
-            onClick={() => setLightboxOpen(false)}
-            className="fixed top-4 right-4 w-10 h-10 rounded-full bg-paper-dim border border-border-hover text-ink flex items-center justify-center hover:bg-surface-focus cursor-pointer"
-            aria-label="关闭大图预览"
-          >
-            <X size={18} />
-          </button>
-          <img
-            src={item.previewImageUrl}
-            alt={`${item.name} 软件界面快照`}
-            referrerPolicy={imageReferrerPolicy(item.previewImageUrl)}
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[88vh] rounded-xl border border-border-hover bg-paper object-contain showcase-frame"
-          />
-        </div>
+          <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80" aria-hidden="true" />
+          <div className="px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
+              <h2 id="snapshot-dialog-title" className="m-0 truncate text-xs font-semibold">
+                {item.name} · 界面快照
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => snapshotDialogRef.current?.close()}
+              className="keycap-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0"
+              aria-label="关闭大图预览"
+            >
+              <span aria-hidden="true" className="hidden sm:inline font-mono text-[10px]">ESC</span>
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="p-3 bg-paper-dim/70 min-h-0 flex-1 flex items-center justify-center">
+            <img
+              src={snapshotSrc}
+              alt={`${item.name} 软件界面快照`}
+              loading="lazy"
+              referrerPolicy={imageReferrerPolicy(snapshotSrc)}
+              className="max-w-full max-h-[calc(90dvh-4.125rem)] rounded-xl border border-ink-faint bg-well object-contain"
+            />
+          </div>
+        </dialog>
       )}
     </div>
   );

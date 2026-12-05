@@ -3,12 +3,8 @@ import { Link } from "react-router-dom";
 
 export default function SitePolicy() {
   return (
-    <section className="max-w-[820px] w-full mx-auto px-6 max-[720px]:px-4 py-12 sm:py-16 flex flex-col gap-8">
+    <section className="max-w-[1120px] w-full mx-auto px-6 max-[720px]:px-4 py-12 sm:py-16 flex flex-col gap-8">
       <div className="flex flex-col gap-2 pb-5 border-b border-ink-faint">
-        <div className="inline-flex items-center gap-2 text-xs font-mono text-ink-muted">
-          <span className="led-dot" aria-hidden="true" />
-          <span>关于与收录说明</span>
-        </div>
         <h1 className="detail-title m-0 font-bold text-ink">软架 SoftRack 收录原则与下载校验说明</h1>
         <p className="m-0 text-sm text-ink-muted leading-relaxed">
           软架 SoftRack 致力于整理持续维护的 GitHub 开源桌面与跨端软件，提供中文功能导读、平台匹配与国内网盘镜像下载。

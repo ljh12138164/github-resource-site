@@ -391,6 +391,11 @@ export default function Catalog() {
     setHighlightedIdx(0);
   }, [categorySearchTerm, categorySort]);
 
+  useEffect(() => {
+    if (!categoryDialogRef.current?.open) return;
+    categoryListRef.current?.querySelector(`[data-cat-idx="${highlightedIdx}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [highlightedIdx]);
+
   const openCategoryDialog = () => {
     setHighlightedIdx(0);
     categoryDialogRef.current?.showModal();
@@ -672,11 +677,9 @@ export default function Catalog() {
           <div className="shrink-0 px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <div className="mb-1 flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-ink-muted uppercase">
-                  <span className="led-dot" aria-hidden="true" />
-                  <span>SOFTRACK // CHANNEL MATRIX</span>
-                  <span className="text-ink-faint">·</span>
-                  <span className="tabular-nums">{categoriesByCount.length} CHANNELS</span>
+                <div className="mb-1 flex items-center gap-2 font-mono text-[11px] tabular-nums text-ink-muted">
+                  <span className="led-dot !size-1.5" aria-hidden="true" />
+                  <span>{categoriesByCount.length} 个分类</span>
                 </div>
                 <div className="flex flex-wrap items-baseline gap-2.5">
                   <h2 id="catalog-category-title" className="m-0 text-xl font-bold tracking-tight text-ink">
@@ -816,7 +819,7 @@ export default function Catalog() {
                   <Search size={18} />
                 </div>
                 <p className="m-0 text-sm font-semibold text-ink">未找到「{categorySearch}」相关分类</p>
-                <p className="mt-1 mb-4 text-xs text-ink-muted">试试更简短的关键词，或直接浏览全部 92 个频道</p>
+                <p className="mt-1 mb-4 text-xs text-ink-muted">试试更简短的关键词，或直接浏览全部 {categoriesByCount.length} 个频道</p>
                 <button
                   type="button"
                   onClick={() => {
@@ -837,24 +840,27 @@ export default function Catalog() {
                     <div className="mb-2.5 flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
                         <Flame size={12} className="text-signal" aria-hidden="true" />
-                        HOT CHANNELS · 高频精选
+                        高频精选
                       </span>
                       <span className="font-mono text-[10px] text-ink-muted">相对收录体量</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                      {hotCategories.map((cat, idx) => {
+                      {hotCategories.map((cat, globalIdx) => {
                         const active = category === cat;
                         const count = categoryCounts?.[cat] ?? 0;
                         const pct = Math.max(8, Math.round((count / maxCategoryCount) * 100));
-                        const channelNo = String(idx + 1).padStart(2, "0");
+                        const channelNo = String(globalIdx + 1).padStart(2, "0");
                         return (
                           <button
                             key={cat}
                             type="button"
                             data-active={active}
+                            data-cat-idx={globalIdx}
+                            data-highlighted={highlightedIdx === globalIdx}
                             aria-pressed={active}
+                            onMouseEnter={() => setHighlightedIdx(globalIdx)}
                             onClick={() => selectCategoryFromDialog(cat)}
-                            className="channel-key group flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl p-3 text-left"
+                            className="channel-key group flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl p-3 text-left data-[highlighted=true]:ring-1 data-[highlighted=true]:ring-signal"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
@@ -895,10 +901,10 @@ export default function Catalog() {
                   <div className="mb-2.5 flex items-center justify-between">
                     <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
                       {categorySearchTerm
-                        ? `MATCHED CHANNELS · 找到 ${matchingCategories.length} 个结果`
+                        ? `找到 ${matchingCategories.length} 个结果`
                         : showHotDeck
-                          ? `ALL CHANNELS · 更多分类 (${remainingCategories.length})`
-                          : `ALL CHANNELS · 全部 ${matchingCategories.length} 个分类`}
+                          ? `更多分类 (${remainingCategories.length})`
+                          : `全部 ${matchingCategories.length} 个分类`}
                     </span>
                     {matchedSoftwareSum !== null && categorySearchTerm && (
                       <span className="font-mono text-[11px] text-ink-muted tabular-nums">
@@ -911,18 +917,18 @@ export default function Catalog() {
                     {remainingCategories.map((cat, localIdx) => {
                       const globalIdx = showHotDeck ? localIdx + HOT_CATEGORY_LIMIT : localIdx;
                       const active = category === cat;
-                      const isKeyFocused = Boolean(categorySearchTerm) && highlightedIdx === globalIdx;
+                      const isKeyFocused = highlightedIdx === globalIdx;
                       const count = categoryCounts?.[cat];
                       return (
                         <button
                           key={cat}
                           type="button"
                           aria-pressed={active}
-                          onMouseEnter={() => {
-                            if (categorySearchTerm) setHighlightedIdx(globalIdx);
-                          }}
+                          data-cat-idx={globalIdx}
+                          data-highlighted={isKeyFocused}
+                          onMouseEnter={() => setHighlightedIdx(globalIdx)}
                           onClick={() => selectCategoryFromDialog(cat)}
-                          className={`group relative flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-all ${
+                          className={`group relative flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-all data-[highlighted=true]:ring-1 data-[highlighted=true]:ring-signal ${
                             active
                               ? "border-signal/60 bg-signal-bg text-signal-hover shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                               : isKeyFocused

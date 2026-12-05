@@ -91,22 +91,22 @@ export function DownloadGuide({ slug, version, officialUrl, packages, device, on
 
       {packages.length > 0 && (
         <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 font-semibold text-ink">SHA-256</span>
+          <span className="shrink-0 font-mono text-[11px] font-semibold text-ink">SHA-256</span>
           {checksum ? (
             <>
-              <code className="min-w-0 flex-1 truncate text-ink-muted" title={checksum}>{checksum}</code>
+              <code className="min-w-0 flex-1 truncate rounded-md border border-ink-faint bg-well px-2 py-1 font-mono text-[11px] text-ink-muted" title={checksum}>{checksum}</code>
               <button
                 type="button"
                 onClick={() => void onCopy(checksum, copyKey)}
                 aria-label={copied ? "已复制 SHA-256" : "复制 SHA-256"}
-                className="inline-flex min-h-6 min-w-16 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-ink-faint px-1.5 text-ink hover:border-border-hover"
+                className="keycap-secondary inline-flex min-h-7 min-w-16 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-ink"
               >
-                {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                {copied ? <Check size={12} className="text-verified-text" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                 <span aria-live="polite">{copied ? "已复制" : "复制"}</span>
               </button>
             </>
           ) : (
-            <span className="ml-auto text-ink-muted">{selected ? "暂无校验值" : "选包后显示"}</span>
+            <span className="ml-auto font-mono text-[11px] text-ink-muted">{selected ? "暂无校验值" : "选包后显示"}</span>
           )}
         </div>
       )}

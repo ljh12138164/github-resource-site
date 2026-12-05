@@ -36,9 +36,27 @@ import {
   type SeoMetadata,
 } from "./lib/seo.ts";
 import { buildEarlyHintsLinkHeader, SECURITY_HEADERS } from "./lib/early-hints.ts";
+import { loadInitialPage, type LoadedPage } from "./lib/page-routes.ts";
 import { InitialDataProvider, type CatalogMirror, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
 import clientAssets from "./entry-client.tsx?assets=client";
 import serverAssets from "./entry-server.tsx?assets=ssr";
+import catalogAssets from "./pages/Catalog.tsx?assets=client";
+import chatAssets from "./pages/Chat.tsx?assets=client";
+import collectionDetailAssets from "./pages/CollectionDetail.tsx?assets=client";
+import collectionsAssets from "./pages/Collections.tsx?assets=client";
+import compareAssets from "./pages/Compare.tsx?assets=client";
+import detailAssets from "./pages/Detail.tsx?assets=client";
+import sitePolicyAssets from "./pages/SitePolicy.tsx?assets=client";
+
+const pageAssets = {
+  catalog: catalogAssets,
+  chat: chatAssets,
+  "collection-detail": collectionDetailAssets,
+  collections: collectionsAssets,
+  compare: compareAssets,
+  detail: detailAssets,
+  about: sitePolicyAssets,
+} satisfies Record<LoadedPage["route"], typeof clientAssets>;
 
 function escapeHtml(value: string): string {
   return value
@@ -61,8 +79,9 @@ const DEV_REACT_REFRESH_PREAMBLE = `<script type="module" src="/@vite/client"></
       window.__vite_plugin_react_preamble_installed__ = true;
     </script>`;
 
-function renderAssetTags() {
-  const assets = clientAssets.merge(serverAssets);
+function renderAssetTags(route?: LoadedPage["route"]) {
+  const page = route ? pageAssets[route] : undefined;
+  const assets = clientAssets.merge(serverAssets, { js: page?.js ?? [], css: page?.css ?? [] });
   const devCssFallback =
     import.meta.env.DEV && assets.css.length === 0
       ? `<link rel="stylesheet" href="/src/styles.css" />`
@@ -176,8 +195,6 @@ export default {
       return Response.redirect(`${origin}${pathname.slice(0, -1)}${url.search}`, 301);
     }
     const publicHref = `${origin}${url.pathname}${url.search}`;
-    const assetTags = renderAssetTags();
-
     let status = 200;
     let initialData: InitialPageData = { route: "not-found", pathname };
     let seo: SeoMetadata = buildNotFoundSeo(origin, publicHref);
@@ -334,12 +351,14 @@ export default {
       status = 404;
     }
 
+    const initialPage = await loadInitialPage(initialData.route);
+    const assetTags = renderAssetTags(initialPage?.route);
     const appHtml = renderToString(
       <StrictMode>
         <InitialDataProvider value={initialData}>
           <CompareProvider>
             <StaticRouter location={url.pathname + url.search}>
-              <AppShell />
+              <AppShell initialPage={initialPage} />
             </StaticRouter>
           </CompareProvider>
         </InitialDataProvider>
