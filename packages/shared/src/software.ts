@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export { catalogCategories, findCatalogCategory, legacyTagCategories, resolveCatalogCategory } from "./catalog-categories.ts";
+export { catalogCategories, findCatalogCategory, resolveCatalogCategory } from "./catalog-categories.ts";
 
 export const PRESET_TAGS = [
   "文件传输",

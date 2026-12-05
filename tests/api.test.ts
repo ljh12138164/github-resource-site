@@ -2387,16 +2387,12 @@ test("Compare URL helpers and query schema validate slugs cleanly", async () => 
   const bad = await app.request("/api/compare?slugs=INVALID!SLUG");
   assert.equal(bad.status, 400);
 });
-test("catalog categories stay within the primary taxonomy and preserve legacy lookups", async () => {
+test("automatic catalog categories stay within the primary taxonomy", async () => {
   const { catalogCategories, findCatalogCategory, resolveCatalogCategory } = await import("@openpick/shared/software");
-  const { resolveLegacyCatalogFilter } = await import("../apps/web/server/catalog-queries.ts");
 
   assert.equal(catalogCategories.length, 23);
   assert.equal(findCatalogCategory("  文件搜索  "), "文件管理");
   assert.equal(resolveCatalogCategory("数据库与分析", ["AI 工具"]), "数据库与分析");
   assert.equal(resolveCatalogCategory("新标签", ["桌面应用", "浏览器扩展"]), "浏览器与扩展");
   assert.equal(resolveCatalogCategory("", ["未知用途"]), "系统工具");
-  assert.deepEqual(resolveLegacyCatalogFilter("文件搜索", [{ name: "文件搜索" }]), {});
-  assert.deepEqual(resolveLegacyCatalogFilter("文件搜索", [{ name: "文件管理" }]), { category: "文件管理" });
-  assert.deepEqual(resolveLegacyCatalogFilter("桌面应用", []), { category: "", tag: "桌面应用" });
 });

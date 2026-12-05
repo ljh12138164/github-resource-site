@@ -1,4 +1,4 @@
-// 一级分类只描述软件的主要用途。旧名称用于迁移和兼容目录链接。
+// 一级分类只描述软件的主要用途。旧名称用于数据归并。
 export const catalogCategoryGroups = {
   开发工具: ["API 管理", "CI/CD", "命令行工具", "终端管理", "终端命令行", "版本管理", "代码管理", "测试工具", "调试工具"],
   "AI 工具": ["AI 智能体", "AI 编程工具", "个人智能体"],
@@ -28,7 +28,6 @@ export const catalogCategoryGroups = {
 export type CatalogCategory = keyof typeof catalogCategoryGroups;
 const groups = Object.entries(catalogCategoryGroups) as [CatalogCategory, readonly string[]][];
 export const catalogCategories = groups.map(([category]) => category);
-export const legacyTagCategories = new Set(["开源软件", "桌面应用", "桌面客户端", "第三方应用"]);
 const categoryByName = new Map(
   groups.flatMap(([category, aliases]) => [category, ...aliases].map((name) => [name, category] as const)),
 );
