@@ -844,6 +844,52 @@ async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState
   return fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
 }
 
+class RemoteIngestError extends Error {
+  readonly status: number;
+  readonly body: string;
+
+  constructor(status: number, body: string, message: string) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function fetchRemoteWikiTargets(
+  config: WorkerConfig,
+  kind: "wiki" | "embedding",
+  fallback: WikiTarget[] | undefined,
+  mutatedSlugs: ReadonlySet<string>,
+): Promise<WikiTarget[]> {
+  const safeFallback = () => (fallback ?? []).filter((t) => !mutatedSlugs.has(t.slug));
+  if (!config.siteUrl || !config.workerToken) return safeFallback();
+  const url = new URL(`${config.siteUrl}/api/worker/wiki-targets`);
+  url.searchParams.set("kind", kind);
+  url.searchParams.set("limit", String(config.summarizeLimit));
+  if (config.targetSlug) url.searchParams.set("slug", config.targetSlug);
+  try {
+    const res = await fetchSiteWithRetry(
+      url,
+      { headers: { Authorization: `Bearer ${config.workerToken}` } },
+      { label: url.pathname, timeoutMs: 25_000, maxAttempts: 2, baseDelayMs: 1_500 },
+    );
+    if (res.status === 404) {
+      void res.body?.cancel().catch(() => {});
+      return safeFallback();
+    }
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      workerLogger.warn("wiki", `刷新远程 ${kind} 任务列表失败 (HTTP ${res.status})，回退至本轮快照`);
+      return safeFallback();
+    }
+    const data = (await res.json()) as { items?: WikiTarget[] };
+    return Array.isArray(data.items) ? data.items : safeFallback();
+  } catch (error) {
+    workerLogger.warn("wiki", `刷新远程 ${kind} 任务列表失败，回退至本轮快照`, { error: String(error) });
+    return safeFallback();
+  }
+}
+
 async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput): Promise<void> {
   if (!config.workerToken) throw new Error("远程模式缺少 WORKER_TOKEN 或 ADMIN_TOKEN");
   const res = await fetchSiteWithRetry(
@@ -865,7 +911,9 @@ async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput
   );
   if (!res.ok) {
     const errBody = await res.text().catch(() => "");
-    throw new Error(
+    throw new RemoteIngestError(
+      res.status,
+      errBody,
       `回传远程写入失败 (${payload.action}:${payload.slug}): HTTP ${res.status}${errBody ? ` ${errBody.slice(0, 120)}` : ""}`,
     );
   }
@@ -886,6 +934,10 @@ async function updateEmbeddingStage(config: WorkerConfig, isStopping: () => bool
         await saveEmbedding(slug, revision, vector);
       }
     } catch (error) {
+      if (error instanceof RemoteIngestError && error.status === 409 && !error.body.includes("Embedding model mismatch")) {
+        workerLogger.info("wiki", `向量版本已变更，跳过 ${slug}`);
+        continue;
+      }
       workerLogger.warn("wiki", `向量更新失败 ${slug}`, { error: String(error) });
     }
   }
@@ -908,6 +960,10 @@ export async function updateWikiStage(config: WorkerConfig, isStopping: () => bo
       }
       counts.updated++;
     } catch (error) {
+      if (error instanceof RemoteIngestError && error.status === 409) {
+        workerLogger.info("wiki", `知识卡版本已变更或已被其他节点更新，跳过 ${slug}`);
+        continue;
+      }
       counts.failed++;
       workerLogger.warn("wiki", `知识卡更新失败 ${slug}`, { error: String(error) });
     } finally {
@@ -934,6 +990,7 @@ async function runRemoteAiStages(
   let summarized = 0;
   let llmFailed = 0;
   const discoveredBaidu: NonNullable<RemoteWorkerState["baiduTargets"]> = [];
+  const mutatedWikiSlugs = new Set<string>();
 
   workerStatus.setQueue(
     "readmes",
@@ -1139,6 +1196,7 @@ async function runRemoteAiStages(
         finalReadme = res.readme;
       }
       await postRemoteIngest(config, { action: "readme", slug: item.slug, readme: finalReadme });
+      mutatedWikiSlugs.add(item.slug);
       readmesSynced++;
       workerStatus.upsertQueueItem("readmes", item.slug, "done", `${finalReadme.length} 字`);
       workerLogger.info("readme", `remote fetched README for ${item.slug}`, { chars: finalReadme.length });
@@ -1179,6 +1237,7 @@ async function runRemoteAiStages(
           model,
           ...(item.readmeUpdatedAt ? { readmeUpdatedAt: item.readmeUpdatedAt } : {}),
         });
+        mutatedWikiSlugs.add(item.slug);
         summarized++;
         workerStatus.upsertQueueItem("summarize", item.slug, "done", `${model} · ${tags.join("/")}`);
         workerLogger.info("langchain", `remote summarized & tagged ${item.slug}`, { model, tags });
@@ -1236,8 +1295,14 @@ async function runRemoteAiStages(
     }
   }
 
-  const wiki = await updateWikiStage(config, isStopping, state.wikiTargets);
-  await updateEmbeddingStage(config, isStopping, state.wikiEmbeddingTargets);
+  const wikiTargets = !config.dryRun && !isStopping() && isLlmConfigured()
+    ? await fetchRemoteWikiTargets(config, "wiki", state.wikiTargets, mutatedWikiSlugs)
+    : state.wikiTargets;
+  const wiki = await updateWikiStage(config, isStopping, wikiTargets);
+  const embeddingTargets = !config.dryRun && !isStopping() && process.env.EMBED_URL
+    ? await fetchRemoteWikiTargets(config, "embedding", state.wikiEmbeddingTargets, mutatedWikiSlugs)
+    : state.wikiEmbeddingTargets;
+  await updateEmbeddingStage(config, isStopping, embeddingTargets);
   return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed, discoveredBaidu };
 }
 

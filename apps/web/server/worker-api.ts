@@ -67,6 +67,12 @@ const packageTargetsQuery = z.object({
   after: z.coerce.number().int().min(1).max(2_147_483_647),
 });
 
+const wikiTargetsQuery = z.object({
+  slug: z.string().trim().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+  kind: z.enum(["wiki", "embedding"]).optional().default("wiki"),
+});
+
 const packageIdParam = idParam.extend({
   packageId: z.string().max(10).regex(/^[1-9]\d*$/).refine((id) => Number(id) <= 2147483647),
 });
@@ -156,6 +162,13 @@ export const workerApi = new Hono()
   .get("/package-targets", zValidator("query", packageTargetsQuery), async (c) => {
     const { after } = c.req.valid("query");
     return c.json({ items: await queryPackageTargets(after) }, 200);
+  })
+  .get("/wiki-targets", zValidator("query", wikiTargetsQuery), async (c) => {
+    const { slug, limit = 5, kind } = c.req.valid("query");
+    const items = kind === "embedding"
+      ? await pendingEmbeddings(limit, slug)
+      : await pendingWiki(limit, slug);
+    return c.json({ items }, 200);
   })
   .get("/state", zValidator("query", stateQuery), async (c) => {
     const {
