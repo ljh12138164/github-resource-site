@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
-  Cloud,
   Copy,
   Flame,
   Plus,
@@ -20,7 +19,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { api } from "../lib/api.ts";
 import { buildCompareHref, MAX_COMPARE_ITEMS, parseComparePairParam, useCompare } from "../lib/compare.tsx";
-import { buildDownloadHref, getCurrentMirrors } from "../lib/download.ts";
+import { buildDownloadHref } from "../lib/download.ts";
 import { cleanLicense, detectSoftwareInterface, formatExactNumber, formatRelativeTime, formatStarCount, parsePlatforms } from "../lib/format.ts";
 import { applyCompareSeo, SITE_DEFAULT_TITLE } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
@@ -309,72 +308,56 @@ export default function Compare() {
                 <thead>
                   <tr className="bg-well">
                     <th scope="col" className={`${ROW_LABEL} w-28 border-b border-ink-faint align-top sm:w-40`}>对比维度</th>
-                    {entries.map((entry) => {
-                      const mirrors = getCurrentMirrors(entry.item);
-                      return (
-                        <th scope="col" key={entry.item.slug} className="border-b border-l border-ink-faint p-3 align-top">
-                          <div className="flex items-start justify-between gap-2">
-                            <Link
-                              to={`/software/${encodeURIComponent(entry.item.slug)}`}
-                              className="flex items-center gap-2.5 group min-w-0"
-                            >
-                              <ProjectAvatar
-                                repositoryUrl={entry.item.repositoryUrl}
-                                avatarUrl={entry.item.avatarUrl}
-                                avatarProxyUrl={entry.item.avatarProxyUrl}
-                                name={entry.item.name}
-                                className="size-9 p-1 shrink-0"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-base font-bold text-ink group-hover:text-signal-hover transition-colors truncate">
-                                  {entry.item.name}
-                                </div>
-                                <div className="font-mono text-xs text-ink-muted truncate">{entry.item.version}</div>
+                    {entries.map((entry) => (
+                      <th scope="col" key={entry.item.slug} className="border-b border-l border-ink-faint p-3 align-top">
+                        <div className="flex items-start justify-between gap-2">
+                          <Link
+                            to={`/software/${encodeURIComponent(entry.item.slug)}`}
+                            className="flex items-center gap-2.5 group min-w-0"
+                          >
+                            <ProjectAvatar
+                              repositoryUrl={entry.item.repositoryUrl}
+                              avatarUrl={entry.item.avatarUrl}
+                              avatarProxyUrl={entry.item.avatarProxyUrl}
+                              name={entry.item.name}
+                              className="size-9 p-1 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-base font-bold text-ink group-hover:text-signal-hover transition-colors truncate">
+                                {entry.item.name}
                               </div>
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() => removeSlug(entry.item.slug)}
-                              className="p-1 rounded-md text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
-                              aria-label={`移除 ${entry.item.name}`}
+                              <div className="font-mono text-xs text-ink-muted truncate">{entry.item.version}</div>
+                            </div>
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => removeSlug(entry.item.slug)}
+                            className="p-1 rounded-md text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
+                            aria-label={`移除 ${entry.item.name}`}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <p className="mt-2 mb-2 text-xs font-normal text-ink-muted line-clamp-1">
+                          {entry.item.summary}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button asChild size="xs">
+                            <Link to={`/software/${encodeURIComponent(entry.item.slug)}`}>查看详情</Link>
+                          </Button>
+                          <Button asChild size="xs" variant="secondary">
+                            <a
+                              href={buildDownloadHref(entry.item.slug, "official")}
+                              target="_blank"
+                              rel="nofollow noopener noreferrer"
                             >
-                              <X size={14} />
-                            </button>
-                          </div>
-                          <p className="mt-2 mb-2 text-xs font-normal text-ink-muted line-clamp-1">
-                            {entry.item.summary}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {mirrors[0] ? (
-                              <Button asChild size="xs">
-                                <a
-                                  href={buildDownloadHref(entry.item.slug, mirrors[0].kind)}
-                                  target="_blank"
-                                  rel="nofollow noopener noreferrer"
-                                >
-                                  <Cloud size={12} />
-                                  <span>{mirrors[0].shortLabel}下载</span>
-                                </a>
-                              </Button>
-                            ) : (
-                              <Button asChild size="xs" variant="secondary">
-                                <a
-                                  href={buildDownloadHref(entry.item.slug, "official")}
-                                  target="_blank"
-                                  rel="nofollow noopener noreferrer"
-                                >
-                                  <span>官方源</span>
-                                  <ArrowUpRight size={12} />
-                                </a>
-                              </Button>
-                            )}
-                            <Button asChild variant="secondary" size="xs">
-                              <Link to={`/software/${encodeURIComponent(entry.item.slug)}`}>查看详情</Link>
-                            </Button>
-                          </div>
-                        </th>
-                      );
-                    })}
+                              <span>官方源</span>
+                              <ArrowUpRight size={12} />
+                            </a>
+                          </Button>
+                        </div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="bg-paper text-sm [&>tr+tr>*]:border-t [&>tr+tr>*]:border-ink-faint">
@@ -498,21 +481,6 @@ export default function Compare() {
                     })}
                   </tr>
 
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>国内高速镜像</th>
-                    {entries.map(({ item }) => {
-                      const mirrors = getCurrentMirrors(item);
-                      return (
-                        <td key={item.slug} className="border-l border-ink-faint p-4">
-                          <div className="flex flex-wrap gap-1.5">
-                            {mirrors.length > 0 ? mirrors.map((mirror) => (
-                              <Badge key={mirror.kind} variant="verified">{mirror.label}</Badge>
-                            )) : <span className="text-xs text-ink-muted">仅官方源</span>}
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
                   <tr>
                     <th scope="row" className={ROW_LABEL}>支持平台</th>
                     {entries.map(({ item }) => {

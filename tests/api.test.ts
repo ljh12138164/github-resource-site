@@ -1453,6 +1453,7 @@ test("server-side Markdown pre-rendering sanitizes XSS and resolves GitHub asset
     "![Shot](./img/shot.png)",
     "",
     '<p align="center">Centered</p>',
+    '<picture><source srcset=".github/assets/logo-dark.svg" media="(prefers-color-scheme: dark)"><source srcset="./assets/logo-1x.png 1x, ./assets/logo-2x.png 2x"><img src=".github/assets/logo-light.svg" alt="Logo" /></picture>',
     '<script>alert("xss")</script>',
     '<img src="https://example.com/a.png" onerror="alert(1)" />',
   ].join("\n");
@@ -1465,6 +1466,14 @@ test("server-side Markdown pre-rendering sanitizes XSS and resolves GitHub asset
     /href="https:\/\/github\.com\/localsend\/localsend\/blob\/HEAD\/docs\/guide\.md"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/,
   );
   assert.match(html, /<a href="#install">Jump<\/a>/);
+  assert.match(
+    html,
+    /srcSet="https:\/\/raw\.githubusercontent\.com\/localsend\/localsend\/HEAD\/\.github\/assets\/logo-dark\.svg"|srcset="https:\/\/raw\.githubusercontent\.com\/localsend\/localsend\/HEAD\/\.github\/assets\/logo-dark\.svg"/,
+  );
+  assert.match(
+    html,
+    /https:\/\/raw\.githubusercontent\.com\/localsend\/localsend\/HEAD\/assets\/logo-1x\.png 1x, https:\/\/raw\.githubusercontent\.com\/localsend\/localsend\/HEAD\/assets\/logo-2x\.png 2x/,
+  );
   assert.doesNotMatch(html, /javascript:/i);
   assert.doesNotMatch(html, /<script/i);
   assert.doesNotMatch(html, /onerror/i);
@@ -2395,4 +2404,37 @@ test("automatic catalog categories stay within the primary taxonomy", async () =
   assert.equal(resolveCatalogCategory("数据库与分析", ["AI 工具"]), "数据库与分析");
   assert.equal(resolveCatalogCategory("新标签", ["桌面应用", "浏览器扩展"]), "浏览器与扩展");
   assert.equal(resolveCatalogCategory("", ["未知用途"]), "系统工具");
+});
+
+test("detectSoftwareInterface distinguishes GUI, CLI, and neutral records", async () => {
+  const { detectSoftwareInterface } = await import("../apps/web/src/lib/format.ts");
+
+  assert.equal(
+    detectSoftwareInterface({ slug: "scrcpy-gui", name: "Scrcpy GUI", summary: "为命令行工具提供图形界面" }),
+    "gui",
+  );
+  assert.equal(
+    detectSoftwareInterface({ slug: "wezterm", name: "WezTerm", tags: ["终端命令行"], summary: "GPU 加速终端模拟器" }),
+    "gui",
+  );
+  assert.equal(
+    detectSoftwareInterface({ slug: "ffmpeg-front", name: "FFFront", summary: "可视化工具，告别命令行转码" }),
+    "gui",
+  );
+  assert.equal(
+    detectSoftwareInterface({ slug: "yt-dlp", name: "yt-dlp", summary: "Terminal tool to download videos" }),
+    "cli",
+  );
+  assert.equal(
+    detectSoftwareInterface({ slug: "demo-cli", name: "Demo CLI", summary: "自动化代理工具" }),
+    "cli",
+  );
+  assert.equal(
+    detectSoftwareInterface({ slug: "ripgrep", name: "ripgrep", tags: ["命令行工具"], summary: "高速文本检索" }),
+    "cli",
+  );
+  assert.equal(
+    detectSoftwareInterface({ slug: "localsend", name: "LocalSend", tags: ["文件传输"], summary: "局域网跨设备传文件" }),
+    null,
+  );
 });

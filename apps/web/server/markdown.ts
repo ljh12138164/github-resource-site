@@ -25,8 +25,11 @@ export function resolveGithubAsset(
 ): string | undefined {
   if (!url) return undefined;
   const trimmed = url.trim();
-  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("mailto:") || /^https?:\/\//i.test(trimmed)) {
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("mailto:") || /^(?:https?:|data:)/i.test(trimmed)) {
     return trimmed;
+  }
+  if (trimmed.startsWith("//")) {
+    return `https:${trimmed}`;
   }
   try {
     const parsed = new URL(repositoryUrl);
@@ -41,6 +44,25 @@ export function resolveGithubAsset(
   } catch {
     return trimmed;
   }
+}
+
+export function resolveGithubSrcSet(
+  srcSet: string | undefined,
+  repositoryUrl: string,
+): string | undefined {
+  if (!srcSet) return undefined;
+  return srcSet
+    .split(",")
+    .map((candidate) => {
+      const trimmed = candidate.trim();
+      if (!trimmed) return "";
+      const match = /^(\S+)([\s\S]*)$/.exec(trimmed);
+      if (!match) return trimmed;
+      const resolved = resolveGithubAsset(match[1], repositoryUrl, "raw") ?? match[1];
+      return `${resolved}${match[2]}`;
+    })
+    .filter(Boolean)
+    .join(", ");
 }
 
 function markdownImageReferrerPolicy(
@@ -86,17 +108,24 @@ export function renderSafeMarkdownHtml(content: string, repositoryUrl: string): 
         children,
       );
     },
-    img: ({ node: _node, src, alt, ...props }) => {
+    img: ({ node: _node, src, srcSet, alt, ...props }) => {
       const resolvedSrc = resolveGithubAsset(src, repositoryUrl, "raw");
       return createElement("img", {
         ...props,
         src: resolvedSrc,
+        srcSet: resolveGithubSrcSet(srcSet, repositoryUrl),
         alt: alt ?? "",
         loading: "lazy",
         decoding: "async",
         referrerPolicy: markdownImageReferrerPolicy(resolvedSrc),
       });
     },
+    source: ({ node: _node, src, srcSet, ...props }) =>
+      createElement("source", {
+        ...props,
+        src: resolveGithubAsset(src, repositoryUrl, "raw"),
+        srcSet: resolveGithubSrcSet(srcSet, repositoryUrl),
+      }),
   };
 
   const html = renderToStaticMarkup(
