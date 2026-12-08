@@ -244,13 +244,7 @@ export default {
         if (legacy.category) redirectUrl.searchParams.set("category", legacy.category);
         else redirectUrl.searchParams.delete("category");
         if (legacy.tag && !tag) redirectUrl.searchParams.set("tag", legacy.tag);
-        return new Response(null, {
-          status: 301,
-          headers: {
-            Location: `${origin}/catalog${redirectUrl.search}`,
-            "Cache-Control": "public, max-age=3600, s-maxage=86400",
-          },
-        });
+        return Response.redirect(`${origin}/catalog${redirectUrl.search}`, 301);
       }
 
       const [pageResult, stats] = await Promise.all([

@@ -94,7 +94,6 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const legacyCategory = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件同步")}`, { redirect: "manual" });
   assert.equal(legacyCategory.status, 301);
   assert.equal(legacyCategory.headers.get("location"), `${origin}/catalog?category=${encodeURIComponent("文件传输")}`);
-  assert.match(legacyCategory.headers.get("cache-control") ?? "", /max-age=3600/);
   const legacyCategoryPaged = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件同步")}&page=3`, { redirect: "manual" });
   assert.equal(legacyCategoryPaged.status, 301);
   assert.equal(legacyCategoryPaged.headers.get("location"), `${origin}/catalog?category=${encodeURIComponent("文件传输")}`);
