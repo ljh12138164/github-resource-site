@@ -1,4 +1,5 @@
 import { closeDb } from "@openpick/server-core/db";
+import { flushPhoenixTraces } from "@openpick/server-core/phoenix-trace";
 import { generateWikiScenario, isLlmConfigured } from "@openpick/server-core/summarize";
 import { pendingWiki, saveWiki } from "@openpick/server-core/wiki";
 
@@ -15,5 +16,6 @@ try {
     console.log(`已生成 ${updated} 张 Wiki 卡`);
   }
 } finally {
+  await flushPhoenixTraces();
   await closeDb();
 }

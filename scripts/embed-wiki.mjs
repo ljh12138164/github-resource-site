@@ -1,5 +1,6 @@
 import { closeDb } from "@openpick/server-core/db";
 import { embedText } from "@openpick/server-core/embedding";
+import { flushPhoenixTraces } from "@openpick/server-core/phoenix-trace";
 import { pendingEmbeddings, saveEmbedding } from "@openpick/server-core/wiki";
 
 const base = process.env.EMBED_URL;
@@ -16,5 +17,6 @@ try {
   }
   console.log(`Saved ${saved} software embeddings`);
 } finally {
+  await flushPhoenixTraces();
   await closeDb();
 }

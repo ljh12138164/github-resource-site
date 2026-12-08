@@ -12,7 +12,8 @@
     "./mirror-cleanup": "./src/mirror-cleanup.ts",
     "./embedding": "./src/embedding.ts",
     "./wiki": "./src/wiki.ts",
-    "./summarize": "./src/summarize.ts"
+    "./summarize": "./src/summarize.ts",
+    "./phoenix-trace": "./src/phoenix-trace.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
@@ -21,6 +22,10 @@
     "@langchain/core": "^1.4.2",
     "@langchain/openai": "^1.8.4",
     "@openpick/shared": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-trace-base": "^2.12.0",
     "drizzle-orm": "^0.45.4",
     "postgres": "4.1.1",
     "zod": "4.6.7"
