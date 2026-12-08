@@ -3,6 +3,7 @@ import { ChatPromptTemplate } from "@langchain/core/prompts";
 import { StringOutputParser } from "@langchain/core/output_parsers";
 import { z } from "zod";
 import { catalogCategories, PRESET_TAGS, resolveCatalogCategory } from "@openpick/shared/software";
+import { traceLlmCall } from "./phoenix-trace.ts";
 
 let cachedModelId = "";
 let cachedModelBase = "";
@@ -560,12 +561,29 @@ export function createLangChainModel(
 
 export async function generateWikiScenario(source: string): Promise<string> {
   const base = buildV1BaseUrl(getLlmBaseUrl());
-  const model = createLangChainModel(base, await resolveModelId(base), undefined, { temperature: 0 });
-  const result = await model.pipe(new StringOutputParser()).invoke([
-    ["system", "仅根据资料，写一句用户寻找此软件时会说的中文用途短语，省略软件名，不超过40字。只输出短语。"],
-    ["human", source],
-  ]);
-  return z.string().trim().min(1).max(160).parse(stripReasoningBlocks(result));
+  const modelName = await resolveModelId(base);
+  const target = isLoopbackUrl(base) ? "mac-local" : base;
+  return traceLlmCall(
+    {
+      name: "llm.wiki-scenario",
+      kind: "LLM",
+      model: modelName,
+      provider: "openai",
+      feature: "wiki-scenario",
+      target,
+      input: source,
+    },
+    async (ctx) => {
+      const model = createLangChainModel(base, modelName, undefined, { temperature: 0 });
+      const result = await model.pipe(new StringOutputParser()).invoke([
+        ["system", "仅根据资料，写一句用户寻找此软件时会说的中文用途短语，省略软件名，不超过40字。只输出短语。"],
+        ["human", source],
+      ]);
+      const parsed = z.string().trim().min(1).max(160).parse(stripReasoningBlocks(result));
+      ctx.setOutput(parsed);
+      return parsed;
+    },
+  );
 }
 
 /** 使用 LangChain LCEL 链路对清洗后的 README 执行流式总结、简介提炼与软件类型自动打标 */
@@ -585,48 +603,71 @@ export async function summarizeReadmeWithLocalModel(input: {
   }
   const v1Base = buildV1BaseUrl(rawBase);
   const modelName = await resolveModelId(v1Base);
+  const target = isLoopbackUrl(v1Base) ? "mac-local" : v1Base;
 
   const tagPool = Array.from(new Set([...PRESET_TAGS, ...(input.existingTags ?? [])])).join("、");
   const sanitizedReadme = cleanReadmeForPrompt(input.readme, 6_000);
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const llm = createLangChainModel(v1Base, modelName, undefined, {
-      temperature: attempt === 0 ? 0.2 : 0,
-    });
-    const chain = SUMMARIZE_PROMPT.pipe(llm).pipe(new StringOutputParser());
-
-    // Stream chunks via LangChain LCEL chain to prevent Cloudflare 100s idle gateway timeout.
-    let rawContent = "";
-    for await (const chunk of await chain.stream({
-      name: input.name,
-      summary: input.summary,
-      platform: input.platform,
-      categoryPool: catalogCategories.join("、"),
-      tagPool,
-      readme:
-        attempt === 0
-          ? sanitizedReadme
-          : `${sanitizedReadme}\n\n[重要提示：上一次输出不是合法 JSON，请严格只输出一个以 { 开头、} 结尾的合法 JSON 对象，字符串内的换行请转义为 \\n，不要输出任何额外说明]`,
-    })) {
-      rawContent += chunk;
-    }
-
-    const content = stripReasoningBlocks(rawContent);
-    if (!content) {
-      lastError = new Error("本地模型未返回有效文本内容");
-      continue;
-    }
-
     try {
-      const { oneLineSummary, category, tags, aiSummary } = parseLlmSummaryJson(content);
-      return llmSummaryResultSchema.parse({
-        aiSummary: aiSummary.slice(0, 19_000),
-        oneLineSummary: oneLineSummary || input.summary,
-        category: resolveCatalogCategory(category ?? "", tags),
-        tags,
-        model: modelName,
-      });
+      return await traceLlmCall(
+        {
+          name: "llm.readme-summary",
+          kind: "LLM",
+          model: modelName,
+          provider: "openai",
+          feature: "readme-summary",
+          target,
+          input: `${input.name}\n${sanitizedReadme}`,
+          metadata: { softwareName: input.name, attempt: attempt + 1 },
+        },
+        async (ctx) => {
+          const llm = createLangChainModel(v1Base, modelName, undefined, {
+            temperature: attempt === 0 ? 0.2 : 0,
+          });
+          const chain = SUMMARIZE_PROMPT.pipe(llm).pipe(new StringOutputParser());
+
+          // Stream chunks via LangChain LCEL chain to prevent Cloudflare 100s idle gateway timeout.
+          let rawContent = "";
+          for await (const chunk of await chain.stream({
+            name: input.name,
+            summary: input.summary,
+            platform: input.platform,
+            categoryPool: catalogCategories.join("、"),
+            tagPool,
+            readme:
+              attempt === 0
+                ? sanitizedReadme
+                : `${sanitizedReadme}\n\n[重要提示：上一次输出不是合法 JSON，请严格只输出一个以 { 开头、} 结尾的合法 JSON 对象，字符串内的换行请转义为 \\n，不要输出任何额外说明]`,
+          })) {
+            ctx.markFirstToken();
+            rawContent += chunk;
+          }
+
+          ctx.setOutput(rawContent);
+          const content = stripReasoningBlocks(rawContent);
+          if (!content) {
+            throw new Error("本地模型未返回有效文本内容");
+          }
+
+          try {
+            const { oneLineSummary, category, tags, aiSummary } = parseLlmSummaryJson(content);
+            return llmSummaryResultSchema.parse({
+              aiSummary: aiSummary.slice(0, 19_000),
+              oneLineSummary: oneLineSummary || input.summary,
+              category: resolveCatalogCategory(category ?? "", tags),
+              tags,
+              model: modelName,
+            });
+          } catch (error) {
+            if (error instanceof LlmSafetyRefusalError) {
+              ctx.setMetadata({ safetyRefusal: true });
+            }
+            throw error;
+          }
+        },
+      );
     } catch (error) {
       if (error instanceof LlmSafetyRefusalError) {
         throw error;
@@ -746,54 +787,80 @@ export async function reviewRepoAsSoftwareWithLocalModel(input: {
   }
   const v1Base = buildV1BaseUrl(rawBase);
   const modelName = await resolveModelId(v1Base);
+  const target = isLoopbackUrl(v1Base) ? "mac-local" : v1Base;
   const sanitizedReadme = cleanReadmeForPrompt(input.readme, 5_500);
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const llm = createLangChainModel(v1Base, modelName, undefined, {
-      temperature: attempt === 0 ? 0.2 : 0,
-    });
-    const chain = REPO_REVIEW_PROMPT.pipe(llm).pipe(new StringOutputParser());
-
-    let rawContent = "";
-    for await (const chunk of await chain.stream({
-      fullName: input.fullName,
-      stars: String(input.stars),
-      language: input.language || "unknown",
-      license: input.license || "none",
-      homepage: input.homepage || "none",
-      topics: input.topics.join(", ") || "none",
-      description: input.description || "none",
-      clues: input.clues || "none",
-      readme:
-        attempt === 0
-          ? sanitizedReadme || "(empty README)"
-          : `${sanitizedReadme || "(empty README)"}\n\n[重要提示：请严格只输出一个以 { 开头、} 结尾的合法 JSON 对象]`,
-    })) {
-      rawContent += chunk;
-    }
-
-    const content = stripReasoningBlocks(rawContent);
-    if (!content) {
-      lastError = new Error("本地模型未返回有效评审结果");
-      continue;
-    }
-
     try {
-      const parsed = parseRepoReviewJson(content);
-      return { ...parsed, model: modelName };
-    } catch (error) {
-      if (error instanceof LlmSafetyRefusalError) {
-        return {
-          verdict: "reject",
-          canRunStandalone: false,
-          softwareType: "non_software",
-          distributionChannels: [],
-          confidence: "high",
-          reason: error.message,
+      return await traceLlmCall(
+        {
+          name: "llm.repo-review",
+          kind: "LLM",
           model: modelName,
-        };
-      }
+          provider: "openai",
+          feature: "repo-review",
+          target,
+          input: `${input.fullName}\n${input.description}`,
+          metadata: {
+            fullName: input.fullName,
+            stars: input.stars,
+            attempt: attempt + 1,
+          },
+        },
+        async (ctx) => {
+          const llm = createLangChainModel(v1Base, modelName, undefined, {
+            temperature: attempt === 0 ? 0.2 : 0,
+          });
+          const chain = REPO_REVIEW_PROMPT.pipe(llm).pipe(new StringOutputParser());
+
+          let rawContent = "";
+          for await (const chunk of await chain.stream({
+            fullName: input.fullName,
+            stars: String(input.stars),
+            language: input.language || "unknown",
+            license: input.license || "none",
+            homepage: input.homepage || "none",
+            topics: input.topics.join(", ") || "none",
+            description: input.description || "none",
+            clues: input.clues || "none",
+            readme:
+              attempt === 0
+                ? sanitizedReadme || "(empty README)"
+                : `${sanitizedReadme || "(empty README)"}\n\n[重要提示：请严格只输出一个以 { 开头、} 结尾的合法 JSON 对象]`,
+          })) {
+            ctx.markFirstToken();
+            rawContent += chunk;
+          }
+
+          ctx.setOutput(rawContent);
+          const content = stripReasoningBlocks(rawContent);
+          if (!content) {
+            throw new Error("本地模型未返回有效评审结果");
+          }
+
+          try {
+            const parsed = parseRepoReviewJson(content);
+            ctx.setMetadata({ verdict: parsed.verdict });
+            return { ...parsed, model: modelName };
+          } catch (error) {
+            if (error instanceof LlmSafetyRefusalError) {
+              ctx.setMetadata({ verdict: "reject", safetyRefusal: true });
+              return {
+                verdict: "reject",
+                canRunStandalone: false,
+                softwareType: "non_software",
+                distributionChannels: [],
+                confidence: "high",
+                reason: error.message,
+                model: modelName,
+              };
+            }
+            throw error;
+          }
+        },
+      );
+    } catch (error) {
       lastError = error;
     }
   }
@@ -844,24 +911,41 @@ export async function summarizeReleaseNotesWithLocalModel(input: {
 
   const v1Base = buildV1BaseUrl(rawBase);
   const modelName = await resolveModelId(v1Base);
-  const llm = createLangChainModel(v1Base, modelName, undefined, { temperature: 0.2 });
-  const chain = RELEASE_NOTES_PROMPT.pipe(llm).pipe(new StringOutputParser());
+  const target = isLoopbackUrl(v1Base) ? "mac-local" : v1Base;
+  return traceLlmCall(
+    {
+      name: "llm.release-notes",
+      kind: "LLM",
+      model: modelName,
+      provider: "openai",
+      feature: "release-notes",
+      target,
+      input: cleanedNotes,
+      metadata: { softwareName: input.name, version: input.version },
+    },
+    async (ctx) => {
+      const llm = createLangChainModel(v1Base, modelName, undefined, { temperature: 0.2 });
+      const chain = RELEASE_NOTES_PROMPT.pipe(llm).pipe(new StringOutputParser());
 
-  let rawContent = "";
-  for await (const chunk of await chain.stream({
-    name: input.name,
-    version: input.version,
-    releaseNotes: cleanedNotes,
-  })) {
-    rawContent += chunk;
-  }
+      let rawContent = "";
+      for await (const chunk of await chain.stream({
+        name: input.name,
+        version: input.version,
+        releaseNotes: cleanedNotes,
+      })) {
+        ctx.markFirstToken();
+        rawContent += chunk;
+      }
 
-  const content = stripReasoningBlocks(rawContent)
-    .replace(/^```(?:markdown|md)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  if (!content || isModelSafetyRefusal(content)) {
-    throw new Error("模型未返回有效的版本更新摘要");
-  }
-  return { summary: content.slice(0, 4_000), model: modelName };
+      ctx.setOutput(rawContent);
+      const content = stripReasoningBlocks(rawContent)
+        .replace(/^```(?:markdown|md)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      if (!content || isModelSafetyRefusal(content)) {
+        throw new Error("模型未返回有效的版本更新摘要");
+      }
+      return { summary: content.slice(0, 4_000), model: modelName };
+    },
+  );
 }

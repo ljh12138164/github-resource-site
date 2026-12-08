@@ -14,6 +14,8 @@ const BUNDLED_ENV_KEY_PATTERNS = [
   /^BAIDU_/,
   /^XUNLEI_/,
   /^AI_/,
+  /^PHOENIX_COLLECTOR_ENDPOINT$/,
+  /^PHOENIX_API_KEY$/,
 ];
 
 export function isAllowedBundledEnvKey(key: string): boolean {

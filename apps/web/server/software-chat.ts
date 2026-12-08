@@ -1,5 +1,6 @@
 import { ChatOpenAI } from "@langchain/openai";
 import { offersPreferredChatModel, preferredChatModelId } from "@openpick/server-core/summarize";
+import { traceLlmCall } from "@openpick/server-core/phoenix-trace";
 import { createDeepAgent } from "deepagents";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -176,25 +177,43 @@ export const softwareChat = new Hono()
           const firstTextTimeout = setTimeout(() => attempt.abort(), 45_000);
           try {
             signal.throwIfAborted();
-            const model = new ChatOpenAI({
-              model: config.id,
-              apiKey: config.key,
-              configuration: { baseURL: config.base },
-              temperature: 0.2,
-              maxTokens: 300,
-              maxRetries: 0,
-              streamUsage: false,
-              modelKwargs: { reasoning_effort: "minimal" },
-            });
-            const chunks = await model.stream([{ role: "system", content: prompt }, ...chat], {
-              signal: AbortSignal.any([signal, attempt.signal]),
-            });
-            for await (const chunk of chunks) {
-              if (typeof chunk.content === "string" && chunk.content) {
-                clearTimeout(firstTextTimeout);
-                await delta(chunk.content);
-              }
-            }
+            await traceLlmCall(
+              {
+                name: "chat.gemma",
+                kind: "LLM",
+                model: config.id,
+                provider: "google",
+                feature: "software-chat",
+                target: "gemini-gateway",
+                input: question,
+                metadata: { candidateCount: sources.length },
+              },
+              async (ctx) => {
+                const model = new ChatOpenAI({
+                  model: config.id,
+                  apiKey: config.key,
+                  configuration: { baseURL: config.base },
+                  temperature: 0.2,
+                  maxTokens: 300,
+                  maxRetries: 0,
+                  streamUsage: false,
+                  modelKwargs: { reasoning_effort: "minimal" },
+                });
+                const chunks = await model.stream([{ role: "system", content: prompt }, ...chat], {
+                  signal: AbortSignal.any([signal, attempt.signal]),
+                });
+                let outputText = "";
+                for await (const chunk of chunks) {
+                  if (typeof chunk.content === "string" && chunk.content) {
+                    clearTimeout(firstTextTimeout);
+                    ctx.markFirstToken();
+                    outputText += chunk.content;
+                    await delta(chunk.content);
+                  }
+                }
+                ctx.setOutput(outputText);
+              },
+            );
           } catch (error) {
             if (sentText || signal.aborted) throw error;
             coolDownGemma(config, error);
@@ -221,10 +240,30 @@ export const softwareChat = new Hono()
         });
         const agent = await createDeepAgent({ model, systemPrompt: prompt, middleware: [disableTools], checkpointer: false });
         try {
-          const tokens = await agent.stream({ messages: chat }, { streamMode: "messages", recursionLimit: 12, signal });
-          for await (const [message] of tokens) {
-            if (message.type === "ai" && typeof message.content === "string") await delta(message.content);
-          }
+          await traceLlmCall(
+            {
+              name: "chat.local-fallback",
+              kind: "LLM",
+              model: config.id,
+              provider: "openai",
+              feature: "software-chat-fallback",
+              target: "mac-local",
+              input: question,
+              metadata: { candidateCount: sources.length, fallbackFrom: "gemini-gateway" },
+            },
+            async (ctx) => {
+              const tokens = await agent.stream({ messages: chat }, { streamMode: "messages", recursionLimit: 12, signal });
+              let outputText = "";
+              for await (const [message] of tokens) {
+                if (message.type === "ai" && typeof message.content === "string" && message.content) {
+                  ctx.markFirstToken();
+                  outputText += message.content;
+                  await delta(message.content);
+                }
+              }
+              ctx.setOutput(outputText);
+            },
+          );
         } catch (error) {
           if (!sentText && !signal.aborted && isModelUnavailable(error)) {
             health.set(config.base, { expires: Date.now() + 15_000, probe: Promise.resolve(undefined) });
