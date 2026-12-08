@@ -91,6 +91,13 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     assert.equal(variant.headers.get("cloudflare-cdn-cache-control"), null);
     assert.equal(variant.headers.get("cache-control"), "public, max-age=0, s-maxage=300, stale-while-revalidate=3600");
   }
+  const legacyCategory = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件同步")}`, { redirect: "manual" });
+  assert.equal(legacyCategory.status, 301);
+  assert.equal(legacyCategory.headers.get("location"), `${origin}/catalog?category=${encodeURIComponent("文件传输")}`);
+  assert.match(legacyCategory.headers.get("cache-control") ?? "", /max-age=3600/);
+  const legacyCategoryPaged = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件同步")}&page=3`, { redirect: "manual" });
+  assert.equal(legacyCategoryPaged.status, 301);
+  assert.equal(legacyCategoryPaged.headers.get("location"), `${origin}/catalog?category=${encodeURIComponent("文件传输")}`);
 
   const robotsRes = await fetch(`${origin}/robots.txt`);
   assert.equal(robotsRes.status, 200);

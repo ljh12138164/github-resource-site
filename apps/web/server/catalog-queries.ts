@@ -1,5 +1,7 @@
 import { and, arrayOverlaps, asc, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import {
+  findCatalogCategory,
+  legacyTagCategories,
   PRESET_TAGS,
   type CatalogStats,
   type CollectionDetail,
@@ -309,11 +311,35 @@ const catalogSearchAliases = new Map([
   ["本地优先笔记", "笔记与知识库"],
 ]);
 
+export function resolveLegacyCatalogFilter(
+  category: string,
+  categories: readonly { name: string }[],
+  tags?: readonly { name: string }[],
+): { category?: string; tag?: string } {
+  if (!category || categories.some(({ name }) => name === category)) return {};
+  const trimmed = category.trim();
+  const canonical = findCatalogCategory(trimmed);
+  if (canonical && canonical !== category && categories.some(({ name }) => name === canonical)) {
+    return { category: canonical };
+  }
+  if (legacyTagCategories.has(trimmed)) {
+    if (!tags || tags.some(({ name }) => name === trimmed)) {
+      return { category: "", tag: trimmed };
+    }
+    return { category: "" };
+  }
+  return {};
+}
+
 export async function queryPublishedSoftwarePage(
   filters: PublishedSoftwareFilters = {},
 ): Promise<PublishedSoftwarePage> {
   const category = !filters.category ? catalogSearchAliases.get(filters.q?.trim() ?? "") : undefined;
   if (category) filters = { ...filters, category, q: "" };
+  if (filters.category) {
+    const legacy = resolveLegacyCatalogFilter(filters.category, await queryCategoryCounts());
+    filters = { ...filters, ...legacy, tag: filters.tag || legacy.tag };
+  }
   const useTrgm = filters.q?.trim() ? await hasPgTrgmExtension() : false;
   const conditions = buildCatalogConditions(filters, useTrgm);
   const orderBy = buildCatalogOrder(filters.sort, filters.q, useTrgm);

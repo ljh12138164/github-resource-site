@@ -1,7 +1,5 @@
 import { closeDb, pgClient } from "@openpick/server-core/db";
-import { findCatalogCategory } from "@openpick/shared/software";
-
-const genericCategories = new Set(["开源软件", "桌面应用", "桌面客户端", "第三方应用"]);
+import { findCatalogCategory, legacyTagCategories } from "@openpick/shared/software";
 
 // These projects are exceptions to their old category's usual meaning.
 const overrides = new Map([
@@ -43,7 +41,7 @@ try {
       const target = override?.[0] === row.category
         ? override[1]
         : findCatalogCategory(row.category) ??
-          (genericCategories.has(row.category) ? (row.tags ?? []).map(findCatalogCategory).find(Boolean) : undefined);
+          (legacyTagCategories.has(row.category) ? (row.tags ?? []).map(findCatalogCategory).find(Boolean) : undefined);
       if (!target) {
         unresolved.push({ slug: row.slug, category: row.category, published: row.published });
         continue;

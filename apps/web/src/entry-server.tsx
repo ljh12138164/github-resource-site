@@ -18,6 +18,7 @@ import {
   queryRelatedSoftware,
   querySoftwareDetail,
   queryTagCounts,
+  resolveLegacyCatalogFilter,
 } from "../server/catalog-queries.ts";
 import { resolvePublicOrigin } from "../server/public-origin.ts";
 import { AppShell } from "./App.tsx";
@@ -235,11 +236,33 @@ export default {
       const rawPage = url.searchParams.get("page") ?? "1";
       const requestedPage = Number(rawPage);
 
-      const [pageResult, categories, tags, stats] = await Promise.all([
-        queryPublishedSoftwarePage({ q, category, tag, platform, mirror, sort,
-          page: Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1 }),
-        queryCategoryCounts(),
-        queryTagCounts(),
+      const [categories, tags] = await Promise.all([queryCategoryCounts(), queryTagCounts()]);
+      const legacy = resolveLegacyCatalogFilter(category, categories, tags);
+      if (legacy.category !== undefined) {
+        const redirectUrl = new URL(url.href);
+        redirectUrl.searchParams.delete("page");
+        if (legacy.category) redirectUrl.searchParams.set("category", legacy.category);
+        else redirectUrl.searchParams.delete("category");
+        if (legacy.tag && !tag) redirectUrl.searchParams.set("tag", legacy.tag);
+        return new Response(null, {
+          status: 301,
+          headers: {
+            Location: `${origin}/catalog${redirectUrl.search}`,
+            "Cache-Control": "public, max-age=3600, s-maxage=86400",
+          },
+        });
+      }
+
+      const [pageResult, stats] = await Promise.all([
+        queryPublishedSoftwarePage({
+          q,
+          category,
+          tag,
+          platform,
+          mirror,
+          sort,
+          page: Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1,
+        }),
         queryCatalogStats(),
       ]);
 
