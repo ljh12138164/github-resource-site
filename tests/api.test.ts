@@ -28,16 +28,16 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
   });
   const models = new Map([
     ["large.invalid", ["qwen3.6-35b-tr2.25-g"]],
-    ["small.invalid", ["another-model", "qwen3.5-4b-chat"]],
-    ["new.invalid", ["qwen3.5-9b"]],
-    ["both.invalid", ["qwen3.5-4b-chat", "qwen3.5-9b"]],
-    ["gateway.invalid", ["llama-embed/openpick-embed", "llama-chat/qwen3.5-4b-chat"]],
+    ["small.invalid", ["another-model", "qwen3.5-9b"]],
+    ["new.invalid", ["MiniCPM5-15B-A2.5B"]],
+    ["both.invalid", ["qwen3.5-9b", "MiniCPM5-15B-A2.5B"]],
+    ["gateway.invalid", ["llama-embed/openpick-embed", "llama-chat/MiniCPM5-15B-A2.5B"]],
     ["embed-only.invalid", ["llama-embed/openpick-embed"]],
   ]);
   t.mock.method(globalThis, "fetch", async (url: string) => {
     const hostname = new URL(url).hostname;
     if (hostname === "alias.invalid") {
-      return Response.json({ data: [{ id: "qwen3.5-4b-chat", aliases: ["qwen3.5-4b-chat", "qwen3.5-9b"] }] });
+      return Response.json({ data: [{ id: "qwen3.5-9b", aliases: ["qwen3.5-9b", "MiniCPM5-15B-A2.5B"] }] });
     }
     const ids = models.get(hostname);
     assert.ok(ids);
@@ -60,8 +60,9 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
   process.env.CHAT_LLM_URL = "https://new.invalid/v1";
   assert.deepEqual(await (await app.request("/api/software-chat")).json(), { available: true });
   const { resolveModelId } = await import("@openpick/server-core/summarize");
-  assert.equal(await resolveModelId("https://both.invalid/v1"), "qwen3.5-9b");
-  assert.equal(await resolveModelId("https://alias.invalid/v1"), "qwen3.5-9b");
+  assert.equal(await resolveModelId("https://both.invalid/v1"), "MiniCPM5-15B-A2.5B");
+  assert.equal(await resolveModelId("https://alias.invalid/v1"), "MiniCPM5-15B-A2.5B");
+  assert.equal(await resolveModelId("https://gateway.invalid/v1"), "MiniCPM5-15B-A2.5B");
 });
 
 test("mirror cleanup includes older Cindy folders and excludes linked or newer versions", () => {
@@ -391,11 +392,11 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     },
   );
   assert.throws(() => parseLlmSummaryJson('{"oneLineSummary":"缺少标签和正文"}'));
-  assert.throws(() => createLangChainModel("https://llm.ljhboard.cn/v1", "qwen3.5-9b", ""));
-  const llm = createLangChainModel("https://llm.ljhboard.cn/v1", "qwen3.5-9b", "test-api-key");
-  assert.equal(llm.model, "qwen3.5-9b");
-  const localLlm = createLangChainModel("http://127.0.0.1:8080/v1", "qwen3.5-9b", "");
-  assert.equal(localLlm.model, "qwen3.5-9b");
+  assert.throws(() => createLangChainModel("https://llm.ljhboard.cn/v1", "MiniCPM5-15B-A2.5B", ""));
+  const llm = createLangChainModel("https://llm.ljhboard.cn/v1", "MiniCPM5-15B-A2.5B", "test-api-key");
+  assert.equal(llm.model, "MiniCPM5-15B-A2.5B");
+  const localLlm = createLangChainModel("http://127.0.0.1:8080/v1", "MiniCPM5-15B-A2.5B", "");
+  assert.equal(localLlm.model, "MiniCPM5-15B-A2.5B");
 
   const { loadWorkerConfig } = await import("@openpick/worker-core/config");
   const cfg = loadWorkerConfig(["--once", "--discover", "--discover-limit=3", "--dry-run"]);

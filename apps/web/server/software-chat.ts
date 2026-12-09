@@ -85,7 +85,7 @@ function availableModel(config: NonNullable<ReturnType<typeof modelConfig>>) {
     const routedPreferred = models.find(({ id }) => id === `llama-chat/${preferredChatModelId}`);
     if (routedPreferred) return routedPreferred.id;
     if (models.some(offersPreferredChatModel)) return preferredChatModelId;
-    return models.find(({ id }) => id === "llama-chat/qwen3.5-4b-chat" || id === "qwen3.5-4b-chat")?.id;
+    return models.find(({ id }) => id === "llama-chat/qwen3.5-9b" || id === "qwen3.5-9b")?.id;
   }).catch(() => undefined);
   health.set(config.base, { expires: Date.now() + 15_000, probe });
   return probe;

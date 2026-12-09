@@ -40,7 +40,7 @@ test("software chat uses the Gemini gateway, disables when exhausted, and recove
     if (url.pathname.endsWith("/models")) {
       assert.equal(url.hostname, "mac.invalid");
       return macOnline
-        ? Response.json({ data: [{ id: "qwen3.5-9b" }] })
+        ? Response.json({ data: [{ id: "MiniCPM5-15B-A2.5B" }] })
         : new Response(null, { status: 503 });
     }
     assert.ok(url.pathname.endsWith("/chat/completions"));
@@ -52,7 +52,7 @@ test("software chat uses the Gemini gateway, disables when exhausted, and recove
       }
     } else {
       assert.equal(url.hostname, "mac.invalid");
-      assert.equal(model, "qwen3.5-9b");
+      assert.equal(model, "MiniCPM5-15B-A2.5B");
     }
     const chunk = { id: "test", model, choices: [{ index: 0, delta: { role: "assistant", content: "推荐结果" }, finish_reason: "stop" }] };
     return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });

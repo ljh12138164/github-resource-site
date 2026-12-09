@@ -26,7 +26,7 @@ describe("phoenix-trace", () => {
     const result = await traceLlmCall(
       {
         name: "noop.test",
-        model: "qwen3.5-9b",
+        model: "MiniCPM5-15B-A2.5B",
         feature: "unit-test",
         input: "hello",
       },
@@ -108,7 +108,7 @@ describe("phoenix-trace", () => {
       traceLlmCall(
         {
           name: "llm.fail",
-          model: "qwen3.5-9b",
+          model: "MiniCPM5-15B-A2.5B",
           feature: "repo-review",
           input: "boom",
         },
