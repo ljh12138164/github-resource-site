@@ -7,10 +7,15 @@ import { traceLlmCall } from "./phoenix-trace.ts";
 
 let cachedModelId = "";
 let cachedModelBase = "";
-export const preferredChatModelId = "qwen3.5-9b";
+export const preferredChatModelId = "MiniCPM5-15B-A2.5B";
 
 export function offersPreferredChatModel({ id, aliases }: { id?: string; aliases?: string[] }): boolean {
-  return id?.trim() === preferredChatModelId || (Array.isArray(aliases) && aliases.includes(preferredChatModelId));
+  const trimmed = id?.trim();
+  return (
+    trimmed === preferredChatModelId ||
+    trimmed === `llama-chat/${preferredChatModelId}` ||
+    (Array.isArray(aliases) && aliases.includes(preferredChatModelId))
+  );
 }
 
 function getLlmBaseUrl(): string {
@@ -69,7 +74,7 @@ export async function resolveModelId(v1Base = buildV1BaseUrl(getLlmBaseUrl())): 
       }
     }
   } catch {
-    // Fallback to qwen3.5-9b if /v1/models is unreachable.
+    // Fallback to MiniCPM5-15B-A2.5B if /v1/models is unreachable.
   }
   return preferredChatModelId;
 }
@@ -553,7 +558,7 @@ export function createLangChainModel(
       baseURL: v1Base,
     },
     modelKwargs: {
-      // 显式关闭 Qwen3.5 思考过程，直接生成面向用户的精简正文以提升吞吐
+      // 显式关闭思考过程，直接生成面向用户的精简正文以提升吞吐
       chat_template_kwargs: { enable_thinking: false },
     },
   });

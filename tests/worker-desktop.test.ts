@@ -2022,7 +2022,7 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
     const url = new URL(req.url);
     if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
     if (url.origin === "http://127.0.0.1:18080") {
-      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5-9b" }] });
+      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "MiniCPM5-15B-A2.5B" }] });
       return sse("终端快速跳转目录工具");
     }
     if (url.pathname === "/api/worker/ingest") {
@@ -2050,7 +2050,7 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
     const url = new URL(req.url);
     if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
     if (url.origin === "http://127.0.0.1:18080") {
-      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5-9b" }] });
+      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "MiniCPM5-15B-A2.5B" }] });
       const body = (await req.json()) as { messages?: Array<{ content?: string }> };
       const sys = body.messages?.[0]?.content ?? "";
       return sse(sys.includes("中文用途短语") ? "终端快速跳转目录工具" : summaryJson);
@@ -2110,7 +2110,7 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
     const url = new URL(req.url);
     if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
     if (url.origin === "http://127.0.0.1:18080") {
-      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "qwen3.5-9b" }] });
+      if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "MiniCPM5-15B-A2.5B" }] });
       const body = (await req.json()) as { messages?: Array<{ content?: string }> };
       const sys = body.messages?.[0]?.content ?? "";
       return sse(sys.includes("中文用途短语") ? "轻量桌面播放器" : summaryJson);

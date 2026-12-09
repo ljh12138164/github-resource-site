@@ -108,7 +108,7 @@ SELECT count(*) AS published,
 FROM software WHERE published;
 ```
 
-Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。让该入口和 Electron worker 的 `LLM_URL` 共用一个聊天实例，以 `qwen3.5-9b` 发布。Web 和 Electron worker 根据 `/v1/models` 优先使用 9B。切换实例后重启 Electron worker，重新读取模型列表。Web 在切换期间也接受 `qwen3.5-4b-chat`，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。Worker 会为缺失或源资料更新的条目生成 Wiki 卡片，现有卡片可继续参与混合检索。
+Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。让该入口和 Electron worker 的 `LLM_URL` 共用一个聊天实例，以 `MiniCPM5-15B-A2.5B` 发布。Web 和 Electron worker 根据 `/v1/models` 优先使用 `MiniCPM5-15B-A2.5B`。切换实例后重启 Electron worker，重新读取模型列表。Web 在切换期间也接受 `qwen3.5-9b`，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。Worker 会为缺失或源资料更新的条目生成 Wiki 卡片，现有卡片可继续参与混合检索。
 
 ## 官方参考
 
