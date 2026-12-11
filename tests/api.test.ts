@@ -942,7 +942,13 @@ test("removed admin routes return 404 and MCP API rejects proxied, remote, or no
 
 test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail metadata", async () => {
   const { resolvePublicOrigin } = await import("../apps/web/server/public-origin.ts");
-  const { buildCatalogSeo, buildDetailSeo } = await import("../apps/web/src/lib/seo.ts");
+  const {
+    buildCatalogSeo,
+    buildCollectionDetailSeo,
+    buildDetailSeo,
+    halfWidthLength,
+    SITE_DEFAULT_TITLE,
+  } = await import("../apps/web/src/lib/seo.ts");
 
   const prevPublicUrl = process.env.PUBLIC_URL;
   delete process.env.PUBLIC_URL;
@@ -1139,6 +1145,116 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     )[0]?.question,
   );
   assert.match(faqSchema.mainEntity[2]?.acceptedAnswer.text ?? "", /迅雷网盘/);
+
+  assert.ok(halfWidthLength(SITE_DEFAULT_TITLE) <= 60);
+  assert.ok(halfWidthLength(detailSeo.title) <= 60);
+  assert.ok(halfWidthLength(mirroredDetailSeo.title) <= 60);
+  assert.match(detailSeo.title, /局域网传文件工具/);
+
+  const longSlugSeo = buildDetailSeo(
+    {
+      id: 3,
+      slug: "super-long-open-source-clipboard-synchronization-desktop-utility",
+      name: "Super Long Open Source Clipboard Synchronization Desktop Utility",
+      summary: "跨设备安全同步剪贴板历史、图片与代码片段的本地工具。支持 Windows 与 macOS 双端快速唤醒检索。",
+      description: "desc",
+      category: "办公效率",
+      tags: ["剪贴板管理", "开源软件"],
+      repositoryUrl: "https://github.com/example/clipboard-sync",
+      license: "MIT",
+      platform: "Windows / macOS",
+      version: "v2.0.0",
+      officialUrl: "https://github.com/example/clipboard-sync/releases",
+      baiduUrl: "https://pan.baidu.com/s/test",
+      baiduBlocked: false,
+      xunleiUrl: "https://pan.xunlei.com/s/test",
+      sha256: "",
+      readme: "",
+      aiSummary: "",
+      stars: 1200,
+      previewImageUrl: "",
+      avatarUrl: "",
+      published: true,
+      clickCount: 1,
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    },
+    [],
+    origin,
+  );
+  assert.ok(halfWidthLength(longSlugSeo.title) <= 60);
+  assert.ok(longSlugSeo.description.length <= 160);
+  assert.ok(/[。…]$/.test(longSlugSeo.description));
+
+  const enrichedCategorySeo = buildCatalogSeo(
+    [
+      {
+        slug: "localsend",
+        name: "LocalSend",
+        summary: "局域网互传",
+        category: "文件传输",
+        tags: ["文件传输"],
+        repositoryUrl: "https://github.com/localsend/localsend",
+        license: "Apache-2.0",
+        platform: "Windows / macOS",
+        version: "v1.18.2",
+        stars: 50000,
+        pushedAt: "2026-12-10T00:00:00.000Z",
+        previewImageUrl: "",
+        avatarUrl: "",
+        clickCount: 10,
+        hasMirror: false,
+        hasBaidu: false,
+        hasXunlei: false,
+      },
+    ],
+    "",
+    "文件传输",
+    origin,
+    `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`,
+    { pathname: "/catalog" },
+  );
+  assert.match(enrichedCategorySeo.description, /LocalSend/);
+
+  const colSeo = buildCollectionDetailSeo(
+    {
+      slug: "local-ai-desktop",
+      title: "本地 AI 桌面客户端合集",
+      subtitle: "支持本地大模型与多模型 API 的开源 AI 桌面工具",
+      description: "支持本地运行的开源 AI 工具合集。",
+      kind: "collection",
+      replacesName: "",
+      filterCategory: "",
+      filterTags: [],
+      featuredSlugs: ["aingdesk", "openclaw"],
+      itemCount: 13,
+      previewItems: [],
+      updatedAt: "2026-12-10T00:00:00.000Z",
+      items: [
+        {
+          slug: "aingdesk",
+          name: "AingDesk",
+          summary: "本地 AI 桌面客户端",
+          category: "AI 工具",
+          tags: ["AI 工具"],
+          repositoryUrl: "https://github.com/example/aingdesk",
+          license: "MIT",
+          platform: "Windows / macOS",
+          version: "v1.0.0",
+          stars: 1000,
+          pushedAt: "2026-12-10T00:00:00.000Z",
+          previewImageUrl: "",
+          avatarUrl: "",
+          clickCount: 1,
+          hasMirror: false,
+          hasBaidu: false,
+          hasXunlei: false,
+        },
+      ],
+    },
+    origin,
+  );
+  assert.ok(halfWidthLength(colSeo.title) <= 60);
+  assert.match(colSeo.description, /AingDesk/);
 
   const prevBaiduToken = process.env.BAIDU_PUSH_TOKEN;
   const prevBaiduSite = process.env.BAIDU_PUSH_SITE;

@@ -13,9 +13,79 @@ export const SITE_BRAND_EN = "SoftRack";
 export const SITE_BRAND_NAME = `${SITE_BRAND_ZH} ${SITE_BRAND_EN}`;
 export const SITE_SUBTITLE = "开源软件精选";
 export const SITE_ICON_URL = "/favicon.svg?v=2";
-export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} · ${SITE_SUBTITLE} — GitHub 开源软件中文导读与国内网盘高速下载`;
+export const SITE_DEFAULT_TITLE = `${SITE_BRAND_NAME} - GitHub免费开源软件精选与国内高速下载`;
 export const SITE_DEFAULT_DESC =
   "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度网盘国内高速下载。";
+
+export function halfWidthLength(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    width += code > 0x7f && ch !== "·" && ch !== "—" && ch !== "–" ? 2 : 1;
+  }
+  return width;
+}
+
+export function truncateHalfWidth(text: string, maxWidth = 60): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (halfWidthLength(normalized) <= maxWidth) return normalized;
+
+  const ellipsis = "…";
+  const budget = Math.max(8, maxWidth - halfWidthLength(ellipsis));
+  let width = 0;
+  let cutIndex = 0;
+  for (const ch of normalized) {
+    const chWidth = halfWidthLength(ch);
+    if (width + chWidth > budget) break;
+    width += chWidth;
+    cutIndex += ch.length;
+  }
+
+  const candidate = normalized.slice(0, cutIndex).trimEnd();
+  const clauseEnd = Math.max(
+    candidate.lastIndexOf(" · "),
+    candidate.lastIndexOf(" — "),
+    candidate.lastIndexOf(" - "),
+    candidate.lastIndexOf("："),
+    candidate.lastIndexOf(": "),
+    candidate.lastIndexOf("，"),
+    candidate.lastIndexOf("、"),
+    candidate.lastIndexOf(" "),
+  );
+  const trimmed =
+    clauseEnd >= Math.floor(candidate.length * 0.6)
+      ? candidate.slice(0, clauseEnd).trimEnd()
+      : candidate;
+  return `${trimmed}${ellipsis}`;
+}
+
+export function truncateMetaDescription(text: string, limit = 160): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= limit) return normalized;
+
+  const candidate = normalized.slice(0, limit);
+  const sentenceEnd = Math.max(
+    candidate.lastIndexOf("。"),
+    candidate.lastIndexOf("！"),
+    candidate.lastIndexOf("？"),
+    candidate.lastIndexOf(". "),
+    candidate.lastIndexOf("! "),
+    candidate.lastIndexOf("? "),
+  );
+  if (sentenceEnd >= Math.floor(limit * 0.55)) {
+    return candidate.slice(0, sentenceEnd + 1).trimEnd();
+  }
+
+  const clauseEnd = Math.max(
+    candidate.lastIndexOf("，"),
+    candidate.lastIndexOf("、"),
+    candidate.lastIndexOf("；"),
+    candidate.lastIndexOf(", "),
+    candidate.lastIndexOf(" "),
+  );
+  const end = clauseEnd >= Math.floor(limit * 0.65) ? clauseEnd : limit - 1;
+  return `${candidate.slice(0, end).trimEnd()}…`;
+}
 
 export function hasLegacyCatalogQuery(params: URLSearchParams): boolean {
   return ["q", "category", "tag", "platform", "mirror", "sort", "page"].some((key) => params.has(key));
@@ -147,14 +217,19 @@ export function buildCatalogSeo(
   let robots = "index, follow";
 
   if (query) {
-    title = `搜索「${query}」开源软件 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
-    description = `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件及国内网盘下载地址。`;
+    title = truncateHalfWidth(`搜索「${query}」开源软件 - ${SITE_BRAND_NAME}`, 60);
+    description = truncateMetaDescription(
+      `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件及国内网盘下载地址。`,
+    );
     canonicalUrl = `${origin}/catalog`;
     robots = "noindex, follow";
   } else if (isMultiFacetOrMirror) {
-    title = filterLabel
-      ? `${filterLabel}开源软件筛选${pageSuffix} — ${SITE_BRAND_NAME}`
-      : `国内网盘加速开源软件筛选${pageSuffix} — ${SITE_BRAND_NAME}`;
+    title = truncateHalfWidth(
+      filterLabel
+        ? `${filterLabel}开源软件筛选${pageSuffix} - ${SITE_BRAND_NAME}`
+        : `国内网盘加速开源软件筛选${pageSuffix} - ${SITE_BRAND_NAME}`,
+      60,
+    );
     description = `按组合条件筛选 ${SITE_BRAND_NAME} 开源软件目录，快速定位支持对应系统与国内高速网盘镜像的 GitHub 开源项目。`;
     canonicalUrl = activeCategory
       ? buildCatalogUrl(origin, { category: activeCategory })
@@ -163,8 +238,17 @@ export function buildCatalogSeo(
         : `${origin}/catalog`;
     robots = "noindex, follow";
   } else if (filterLabel) {
-    title = `${filterLabel}开源软件下载与推荐${pageSuffix} — ${SITE_BRAND_NAME}`;
-    description = `精选「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度网盘国内高速下载，附中文功能介绍与多平台安装包。`;
+    const sampleNames = items
+      .slice(0, 3)
+      .map((entry) => entry.name)
+      .filter(Boolean)
+      .join("、");
+    title = truncateHalfWidth(`${filterLabel}开源软件推荐与下载${pageSuffix} - ${SITE_BRAND_ZH}`, 60);
+    description = truncateMetaDescription(
+      sampleNames
+        ? `精选 ${sampleNames} 等「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度网盘国内高速下载，附中文功能介绍与多平台安装包。`
+        : `精选「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度网盘国内高速下载，附中文功能介绍与多平台安装包。`,
+    );
     canonicalUrl = buildCatalogUrl(origin, {
       category: activeCategory,
       tag: activeTag,
@@ -172,7 +256,7 @@ export function buildCatalogSeo(
       page,
     });
   } else if (isCatalog) {
-    title = `开源软件目录与下载${pageSuffix} — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`;
+    title = truncateHalfWidth(`开源软件目录与下载${pageSuffix} - ${SITE_BRAND_NAME}`, 60);
     description = `按分类、标签、适用系统（Windows / macOS / Linux / Android / iOS）浏览 ${SITE_BRAND_NAME} 全部 GitHub 开源软件，支持国内网盘高速下载与中文功能导读。`;
     canonicalUrl = buildCatalogUrl(origin, { page });
   }
@@ -291,6 +375,82 @@ export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[])
     },
   ];
 }
+const SOFTWARE_ROLE_OVERRIDES: Record<string, string> = {
+  motty: "桌面 SSH 客户端",
+  libreget: "音视频下载管理器",
+  songloft: "自托管音乐服务器",
+  localsend: "局域网传文件工具",
+  rustdesk: "开源远程桌面软件",
+  notepad4: "轻量代码文本编辑器",
+  "clash-verge-rev": "跨平台代理客户端",
+  openclaw: "本地开源 AI 助手",
+  opencode: "开源 AI 编程助手",
+  "yt-dlp": "开源音视频下载工具",
+  scrcpy: "Android 投屏控制工具",
+  powertoys: "Windows 系统效率工具箱",
+  "obs-studio": "开源录屏直播工具",
+  siyuan: "本地离线知识库笔记",
+  appflowy: "开源协作知识库",
+  trilium: "树状个人知识库笔记",
+  "flow-launcher": "Windows 快捷启动器",
+  esearch: "截屏 OCR 与贴图工具",
+  recordly: "桌面高清录屏与剪辑",
+  "desktop-app": "Electron 桌面应用框架",
+  "bilibili-video-downloader": "B站视频桌面下载工具",
+  "clipboard-history-manager-windows": "Win剪贴板历史工具",
+  oink: "跨设备文件传输工具",
+  yazi: "终端高速文件管理器",
+  dawnlauncher: "Windows 桌面启动器",
+  alacritty: "GPU 加速终端模拟器",
+  tabby: "现代跨平台终端客户端",
+  ventoy: "多镜像启动盘制作工具",
+  ecopaste: "本地跨平台剪贴板工具",
+  syncthing: "开源多端文件同步工具",
+  "lx-music-desktop": "跨平台开源音乐播放器",
+  ragflow: "开源 RAG 文档知识库",
+  unsloth: "本地大模型训练部署工具",
+  meetily: "本地 AI 会议纪要工具",
+};
+
+const GENERIC_DETAIL_TAGS = new Set([
+  "开源软件",
+  "跨平台应用",
+  "跨平台工具",
+  "桌面应用",
+  "桌面工具",
+  "系统工具",
+  "效率工具",
+  "开源工具",
+  "后端服务",
+  "命令行工具",
+  "Electron 应用",
+  "Rust 应用",
+]);
+
+function inferDetailRole(item: Software): string {
+  const preset = SOFTWARE_ROLE_OVERRIDES[item.slug];
+  if (preset) return preset;
+  const specificTag = (item.tags ?? []).find((tag) => {
+    const trimmed = tag.trim();
+    return Boolean(trimmed) && !GENERIC_DETAIL_TAGS.has(trimmed);
+  });
+  const role = specificTag?.trim() || item.category?.trim() || "开源软件";
+  return halfWidthLength(role) <= 18 ? role : truncateHalfWidth(role, 18);
+}
+
+function buildDetailTitle(item: Software, role: string, shortOs: string, mirrorBadge: string): string {
+  const candidates = [
+    `${item.name} ${role}下载（${shortOs} · ${mirrorBadge}） - ${SITE_BRAND_ZH}`,
+    `${item.name} ${role}下载（${mirrorBadge}） - ${SITE_BRAND_ZH}`,
+    `${item.name} 下载（${mirrorBadge}） - ${SITE_BRAND_ZH}`,
+    `${item.name}（${mirrorBadge}） - ${SITE_BRAND_ZH}`,
+  ];
+  for (const candidate of candidates) {
+    if (halfWidthLength(candidate) <= 60) return candidate;
+  }
+  return truncateHalfWidth(`${item.name}（${mirrorBadge}）`, 60);
+}
+
 export function buildDetailSeo(item: Software, packages: SoftwarePackage[], origin = ""): SeoMetadata {
   const canonicalUrl = `${origin}/software/${encodeURIComponent(item.slug)}`;
   const current = getCurrentMirrors(item);
@@ -307,21 +467,14 @@ export function buildDetailSeo(item: Software, packages: SoftwarePackage[], orig
           .map((m) => m.shortLabel)
           .join("/")}网盘`
       : "开源最新版";
-  const searchContext: Record<string, string> = {
-    motty: "桌面 SSH 客户端",
-    libreget: "音视频下载管理器",
-    songloft: "自托管音乐服务器",
-  };
-  const context = searchContext[item.slug];
-  const title = context
-    ? `${item.name} ${context}下载（${shortOs}） - ${SITE_BRAND_NAME}`
-    : `${item.name} 下载与中文介绍（${shortOs} · ${mirrorBadge}） - ${SITE_BRAND_NAME}`;
+  const role = inferDetailRole(item);
+  const title = buildDetailTitle(item, role, shortOs, mirrorBadge);
   const mirrorDesc =
     mirrors.length > 0
       ? `提供${mirrors.map((m) => m.label).join("、")}国内高速下载与官方源，`
       : "提供 GitHub 官方安装包直链，";
-  const description = `${item.name}（${item.version}）是什么？${item.summary} 支持 ${item.platform}，${item.license} 开源免费。${mirrorDesc}原版纯净无捆绑，附中文功能介绍与使用说明。`.slice(
-    0,
+  const description = truncateMetaDescription(
+    `${item.name}（${item.version}）是支持 ${item.platform} 的${role}，${item.license} 开源免费。${mirrorDesc}原版纯净无捆绑：${item.summary}`,
     160,
   );
   const screenshotImage = isRasterOgImage(item.previewImageUrl) ? item.previewImageUrl : undefined;
@@ -422,9 +575,9 @@ export function buildCollectionsIndexSeo(
 ): SeoMetadata {
   const canonicalUrl = `${origin}/collections`;
   return {
-    title: `开源平替与装机合集专题 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
+    title: truncateHalfWidth(`开源平替与装机合集专题 - ${SITE_BRAND_NAME}`, 60),
     description:
-      "按场景与商业软件平替整理的 GitHub 开源软件专题：涵盖 AirDrop、Notion、Alfred、TeamViewer、1Password 等开源替代方案与新机装机必备清单。",
+      "按场景与商业软件平替整理的 GitHub 开源软件专题：涵盖 AirDrop、Notion、Alfred、TeamViewer、OBS 录屏与本地 AI 客户端等开源替代方案及新机装机必备清单。",
     canonicalUrl,
     image: origin ? `${origin}/og/site.png` : undefined,
     robots: "index, follow",
@@ -456,13 +609,26 @@ export function buildCollectionsIndexSeo(
 export function buildCollectionDetailSeo(collection: CollectionDetail, origin = ""): SeoMetadata {
   const canonicalUrl = `${origin}/collections/${encodeURIComponent(collection.slug)}`;
   const ogImage = origin ? `${origin}/og/collection-${encodeURIComponent(collection.slug)}.png` : undefined;
-  const desc = (
+  const topNames = collection.items
+    .slice(0, 3)
+    .map((entry) => entry.name)
+    .filter(Boolean);
+  const baseDesc =
     collection.description ||
     collection.subtitle ||
-    `${collection.title}：精选 ${collection.itemCount} 款 GitHub 开源免费软件，提供中文导读与国内网盘高速下载。`
-  ).slice(0, 160);
+    `${collection.title}：精选 ${collection.itemCount} 款 GitHub 开源免费软件，提供中文导读与国内网盘高速下载。`;
+  const missingNames = topNames.filter((name) => !baseDesc.includes(name));
+  const desc = truncateMetaDescription(
+    missingNames.length > 0 ? `代表方案：${missingNames.join("、")}。${baseDesc}` : baseDesc,
+    160,
+  );
+  const fullTitle = `${collection.title}（${collection.itemCount} 款开源推荐） - ${SITE_BRAND_ZH}`;
+  const title =
+    halfWidthLength(fullTitle) <= 60
+      ? fullTitle
+      : truncateHalfWidth(`${collection.title} - ${SITE_BRAND_ZH}`, 60);
   return {
-    title: `${collection.title}（${collection.itemCount} 款开源推荐） — ${SITE_BRAND_NAME}`,
+    title,
     description: desc,
     canonicalUrl,
     image: ogImage,
