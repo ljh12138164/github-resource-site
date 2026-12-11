@@ -162,6 +162,57 @@ export default function CollectionDetail() {
               )}
             </section>
 
+            {collection.items.length >= 2 && (
+              <section
+                className="surface-card overflow-hidden rounded-2xl"
+                aria-labelledby="collection-decision-matrix"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint px-5 py-3.5">
+                  <h2 id="collection-decision-matrix" className="m-0 text-sm font-bold text-ink">
+                    选型速览对比
+                  </h2>
+                  <span className="font-mono text-xs text-ink-muted">
+                    展示前 {Math.min(collection.items.length, 8)} 款代表方案
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-ink-faint text-ink-muted">
+                        <th scope="col" className="px-5 py-2.5 font-semibold whitespace-nowrap">软件</th>
+                        <th scope="col" className="px-4 py-2.5 font-semibold">核心定位</th>
+                        <th scope="col" className="px-4 py-2.5 font-semibold whitespace-nowrap">支持平台</th>
+                        <th scope="col" className="px-5 py-2.5 font-semibold whitespace-nowrap">开源协议</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {collection.items.slice(0, 8).map((item) => (
+                        <tr key={item.slug} className="border-b border-ink-faint/60 last:border-b-0">
+                          <td className="px-5 py-3 font-semibold whitespace-nowrap">
+                            <Link
+                              to={`/software/${encodeURIComponent(item.slug)}`}
+                              className="text-ink hover:text-signal-hover hover:underline underline-offset-4"
+                            >
+                              {item.name}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3 text-ink-muted leading-relaxed min-w-[220px]">
+                            {item.summary}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-ink-muted whitespace-nowrap">
+                            {item.platform}
+                          </td>
+                          <td className="px-5 py-3 font-mono text-ink-muted whitespace-nowrap">
+                            {item.license || "开源协议"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
             {collection.items.length === 0 ? (
               <Card className="p-8 text-sm text-ink-muted">该专题正在持续收录中，欢迎稍后再来查看。</Card>
             ) : (
