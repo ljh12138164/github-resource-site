@@ -41,6 +41,7 @@ jobs:
       - run: pnpm test:production
       - name: Check deployment shell scripts
         run: |
+          python3 deploy/server/test-release-packaging.py
           bash -n deploy/server/deploy-openpick
           bash -n deploy/server/openpick-deploy-gate
           shellcheck deploy/server/deploy-openpick deploy/server/openpick-deploy-gate
