@@ -14,7 +14,9 @@ services:
       - postgres-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U resource -d resource_site"]
-      interval: 5s
+      interval: 30s
+      start_period: 30s
+      start_interval: 5s
       timeout: 3s
       retries: 12
 
