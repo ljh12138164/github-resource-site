@@ -23,9 +23,6 @@ chmod 700 "$STACK/.tmp"
 TEMP=$(mktemp -d "$STACK/.tmp/openpick-release.XXXXXX")
 trap 'rm -rf "$TEMP"' EXIT
 
-cat > "$TEMP/bundle.tar.gz"
-
-# Extract only expected regular files, never archive paths or symlinks.
 FILES=(
   image.tar
   deploy/compose.yaml
@@ -35,15 +32,30 @@ FILES=(
   deploy/server/software.ljhboard.cn.conf
 )
 
-tar -tzf "$TEMP/bundle.tar.gz" | sort > "$TEMP/entries"
-printf '%s\n' "${FILES[@]}" | sort | cmp -s - "$TEMP/entries"
-tar -tvzf "$TEMP/bundle.tar.gz" | awk 'substr($0,1,1)!="-" {bad=1} END {exit bad}'
+# Consume the SSH stream once. Never use archive paths before checking the allowlist.
+gzip -dc | python3 -I -c '
+import shutil
+import sys
+import tarfile
+from pathlib import Path
 
-for file in "${FILES[@]}"; do
-  mkdir -p "$TEMP/$(dirname "$file")"
-  tar -xOzf "$TEMP/bundle.tar.gz" "$file" > "$TEMP/$file"
-done
-
+root = Path(sys.argv[1])
+pending = set(sys.argv[2:])
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|", bufsize=65536) as archive:
+    for entry in archive:
+        if entry.name not in pending or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+            sys.exit("Unexpected, duplicate or non-regular release entry")
+        pending.remove(entry.name)
+        target = root / entry.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.extractfile(entry) as source, target.open("xb") as output:
+            shutil.copyfileobj(source, output, 65536)
+# Drain tar padding so gzip verifies the trailer and pipefail detects truncation.
+while sys.stdin.buffer.read(65536):
+    pass
+if pending:
+    sys.exit("Incomplete release bundle")
+' "$TEMP" "${FILES[@]}"
 bash -n "$TEMP/deploy/server/deploy-openpick"
 bash -n "$TEMP/deploy/server/openpick-deploy-gate"
 visudo -cf "$TEMP/deploy/server/openpick-deploy.sudoers"

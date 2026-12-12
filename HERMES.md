@@ -1,5 +1,9 @@
 # HERMES
 
+## 2026-12-12 软架发布包流式解压
+
+- [feat/stream-release-bundle](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Fstream-release-bundle) → main。本地验证通过，待 CI 和审阅。见[开发记录](docs/development/stream-release-bundle.md)与[下一轮发布验收](docs/roadmaps/stream-release-bundle.md)。
+
 ## 2026-12-12 软架专题选型与内存控制
 
-- [PR #22](https://github.com/ljh12138164/github-resource-site/pull/22)，feat/crawl-resilience → main，本地验证与 CI 通过。待审阅合并后按[验收清单](docs/roadmaps/crawl-resilience.md)核对生产发布。见[开发记录](docs/development/crawl-resilience.md)。
+- [PR #22](https://github.com/ljh12138164/github-resource-site/pull/22)，feat/crawl-resilience → main，已合并。按[验收清单](docs/roadmaps/crawl-resilience.md)核对生产发布。见[开发记录](docs/development/crawl-resilience.md)。
