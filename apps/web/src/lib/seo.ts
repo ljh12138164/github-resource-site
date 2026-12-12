@@ -1,3 +1,4 @@
+import { comparisonGuide } from "./compare-url.ts";
 import type {
   CollectionDetail,
   CollectionSummary,
@@ -93,7 +94,6 @@ export function hasLegacyCatalogQuery(params: URLSearchParams): boolean {
 
 export const PUBLISHER_SAME_AS = [
   "https://ljhboard.cn",
-  "https://news.ljhboard.cn/",
   "https://blog.ljhboard.cn/",
   "https://token.ljhboard.cn/",
   "https://github.com/ljh12138164",
@@ -324,7 +324,7 @@ export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[])
           baiduUrl: packages.find((p) => p.baiduUrl)?.baiduUrl,
         },
   );
-  const licenseLabel = item.license?.trim() || "开源协议";
+  const licenseLabel = item.license?.trim();
   const archLabels = Array.from(
     new Set(
       packages
@@ -338,33 +338,32 @@ export function buildDetailFaqItems(item: Software, packages: SoftwarePackage[])
       ? new Date(item.updatedAt).toISOString().slice(0, 10)
       : "";
 
-  const downloadAnswer =
-    mirrors.length > 0
-      ? `${item.name} 当前已提供 ${mirrors.map((m) => m.label).join("、")}国内高速镜像，同时保留 GitHub 官方 Release 直链。${
-          hasSha256
-            ? "页面同步提供官方安装包 SHA-256 校验值，下载后可核对文件完整性，确保纯净原包无捆绑。"
-            : "所有网盘镜像均同步自 GitHub 官方发布页，纯净原包无二次捆绑。"
-        }`
-      : `${item.name} 提供 GitHub 官方 Release 原版安装包直链。${
-          hasSha256
-            ? "页面同步提供安装包 SHA-256 校验值，下载后可核对文件完整性，确保纯净无捆绑。"
-            : "所有安装包直链均源自项目官方发布页，纯净原包无二次捆绑。"
-        }`;
+  const formats = [...new Set(packages.map((pkg) => pkg.format).filter(Boolean))].slice(0, 6);
+  const steps = [];
+  if (formats.some((format) => /^\.?(exe|msi)$/i.test(format))) steps.push("Windows 的 EXE 或 MSI 安装包可双击运行");
+  if (formats.some((format) => /^\.?dmg$/i.test(format))) steps.push("macOS 打开 DMG 后按窗口提示安装");
+  if (formats.some((format) => /^\.?appimage$/i.test(format))) steps.push("Linux 的 AppImage 需要执行权限");
+  const downloadAnswer = [
+    mirrors.length ? "下载区提供" + mirrors.map((m) => m.label).join("、") + "镜像，可与官方发布页核对版本和文件名。" : "请到项目官方发布页核对版本和文件名。",
+    hasSha256 ? "有 SHA-256 的文件可在下载后比对摘要，若不一致请重新下载。" : "若官方提供签名或校验值，安装前请先核对。",
+  ].join("");
 
   return [
     {
-      question: `${item.name} 是免费开源软件吗？`,
-      answer: `是的，${item.name} 是在 GitHub 公开托管的开源项目，采用 ${licenseLabel} 许可协议，可免费下载与使用。`,
+      question: `${item.name} 使用什么许可证？`,
+      answer: licenseLabel
+        ? `本站记录的许可证为 ${licenseLabel}。商用、修改或再分发前，请核对项目仓库中对应版本的许可条款。`
+        : `本站尚未确认 ${item.name} 的许可证，请在项目仓库中查看对应版本的许可条款。`,
     },
     {
-      question: `${item.name} 支持哪些操作系统与芯片架构？`,
+      question: `${item.name} 怎么选安装包？支持哪些系统和架构？`,
       answer:
         archLabels.length > 0
-          ? `${item.name} 适用于 ${item.platform}，本站已整理 ${packages.length} 个官方安装包（涵盖 ${archLabels.join("、")}），打开页面时会自动推荐适配当前设备的安装包。`
+          ? `${item.name} 适用于 ${item.platform}，下载时先匹配系统和处理器架构（${archLabels.join("、")}），再选择文件格式${formats.length ? "（" + formats.join("、") + "）" : ""}。${steps.length ? steps.join("。") + "。" : "可在设备的系统信息中查看处理器架构。"}`
           : `${item.name} 主要支持 ${item.platform}，可直接前往下载区获取对应平台的官方发布版本。`,
     },
     {
-      question: `国内如何高速下载 ${item.name}？安装包安全吗？`,
+      question: `如何下载 ${item.name} 并校验文件？`,
       answer: downloadAnswer,
     },
     {
@@ -617,7 +616,8 @@ export function buildCollectionDetailSeo(collection: CollectionDetail, origin = 
     collection.description ||
     collection.subtitle ||
     `${collection.title}：精选 ${collection.itemCount} 款 GitHub 开源免费软件，提供中文导读与国内网盘高速下载。`;
-  const missingNames = topNames.filter((name) => !baseDesc.includes(name));
+  const normalizedDesc = baseDesc.toLowerCase();
+  const missingNames = topNames.filter((name) => !normalizedDesc.includes(name.toLowerCase()));
   const desc = truncateMetaDescription(
     missingNames.length > 0 ? `代表方案：${missingNames.join("、")}。${baseDesc}` : baseDesc,
     160,
@@ -672,14 +672,15 @@ export function buildCompareSeo(entries: CompareSoftwareEntry[], origin = "", sl
   const resolvedSlugs = entries.length >= 2 ? entries.map((e) => e.item.slug) : slugs;
   if (entries.length >= 2) {
     const names = entries.map((e) => e.item.name);
-    const pairSlug = resolvedSlugs.join("-vs-");
+    const guide = comparisonGuide(resolvedSlugs);
+    const pairSlug = [...resolvedSlugs].sort().join("-vs-");
     const canonicalUrl = `${origin}/compare/${encodeURIComponent(pairSlug)}`;
     return {
       title: `${names.join(" vs ")} 开源软件横向对比 — ${SITE_BRAND_NAME}`,
-      description: `客观对比 ${names.join("、")} 的 GitHub Star、最近活跃度、支持平台、开源协议与安装包格式。`,
+      description: guide ?? `客观对比 ${names.join("、")} 的 GitHub Star、最近活跃度、支持平台、开源协议与安装包格式。`,
       canonicalUrl,
       image: origin ? `${origin}/og/compare-${encodeURIComponent(pairSlug)}.png` : undefined,
-      robots: "noindex, follow",
+      robots: guide ? "index, follow" : "noindex, follow",
       jsonLd: [
         {
           "@context": "https://schema.org",

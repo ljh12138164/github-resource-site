@@ -166,6 +166,8 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal(colDetailRes.status, 200);
   assert.match(await colDetailRes.text(), /AirDrop 跨平台开源平替/);
 
+  assert.doesNotMatch(sitemapXml, /localsend-vs-notepad4/);
+  assert.doesNotMatch(sitemapXml, /\/about<\/loc>\s*<lastmod>/);
   const comparePageRes = await fetch(`${origin}/compare/localsend-vs-notepad4`);
   assert.equal(comparePageRes.status, 200);
   const compareHtml = await comparePageRes.text();

@@ -112,7 +112,6 @@ export default defineHandler(async (event) => {
     "## 关联站点（ljhboard.cn）",
     "",
     "- [ljhboard.cn 主站](https://ljhboard.cn/)",
-    "- [今日热点 · AI 与科技日报](https://news.ljhboard.cn/)",
     "- [ljh.notes 技术博客](https://blog.ljhboard.cn/)",
     "- [Token Paper](https://token.ljhboard.cn/)",
     "",
