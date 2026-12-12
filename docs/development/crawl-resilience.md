@@ -31,6 +31,8 @@
 
 本地 typecheck、58 项测试、7 项隔离数据库测试、build:web、test:production 和 ShellCheck 通过。 Docker Nginx 1.30.6 模拟正常、缓存过期、503、502、恢复和绕过路径通过。测试覆盖 HTTP 行为，未做线上视觉或性能验收。
 
+[CI 验证](https://github.com/ljh12138164/github-resource-site/actions/runs/48928093475)通过。GitHub Actions 已通过数据库测试、生产构建与镜像构建。另用本地 694 条软件记录的公开字段，在临时库上验证 694 个详情地址、3 组精选对比的专题入口、正文、canonical、robots 与 Sitemap 一致，普通组合仍为 noindex。远程协助、安卓投屏和键鼠共享均正常返回。
+
 ## Risks
 
 首次上线先切换旧进程，再由新包安装配置，后续发布才有切换前预热。冷缓存、不同 Vary 变体和静态资源缺失仍可能报错。6 小时未使用才淘汰，持续故障下高频页面可能长时间保留旧内容。健康监测仍直接访问源站。详见[验收清单](../roadmaps/crawl-resilience.md)。
