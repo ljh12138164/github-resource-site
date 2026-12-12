@@ -1,5 +1,9 @@
 # HERMES
 
+## 2026-12-12 页脚备案链接
+
+- [feat/footer-icp](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Ffooter-icp) → main。移除页脚博客和 Token，改用主站备案链接。待审阅发布，见[开发记录](docs/development/footer-icp.md)。
+
 ## 2026-12-12 软架发布包流式解压
 
 - [feat/stream-release-bundle](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Fstream-release-bundle) → main。本地验证通过，待 CI 和审阅。见[开发记录](docs/development/stream-release-bundle.md)与[下一轮发布验收](docs/roadmaps/stream-release-bundle.md)。

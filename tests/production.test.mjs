@@ -61,6 +61,11 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(html, /src="\/stats\/script\.js" data-host-url="\/stats"/);
   assert.match(html, /name="baidu-site-verification" content="codeva-iemohIq8PX"/);
   assert.match(html, /LocalSend/);
+  const footer = html.match(/<footer\b[^>]*>.*?<\/footer>/s)?.[0] ?? "";
+  assert.match(footer, /href="https:\/\/beian\.miit\.gov\.cn\/"[^>]*>浙ICP备2026067260号-1<\/a>/);
+  assert.doesNotMatch(footer, /href="https:\/\/(?:blog|token)\.ljhboard\.cn\//);
+  assert.match(footer, /href="\/rss\.xml"/);
+  assert.match(footer, /href="\/llms\.txt"/);
   assert.doesNotMatch(html, /资源管理/);
   const deferredRouteAsset = /\/assets\/(?:Catalog|Detail|Chat|Compare|Collections|CollectionDetail|SitePolicy)-[^"<>]+\.js/;
   assert.doesNotMatch(html, deferredRouteAsset);
