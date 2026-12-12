@@ -74,7 +74,6 @@ function NotFound() {
 const FOOTER_CATEGORIES = ["文件传输", "办公效率", "开发工具", "系统工具", "笔记与知识库", "影音媒体"];
 const FOOTER_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"];
 const FOOTER_ECOSYSTEM_LINKS = [
-  { label: "今日热点 AI", href: "https://news.ljhboard.cn/", external: true },
   { label: "ljh.notes 博客", href: "https://blog.ljhboard.cn/", external: true },
   { label: "Token Paper", href: "https://token.ljhboard.cn/", external: true },
   { label: "RSS 更新订阅", href: "/rss.xml", external: false },

@@ -1,3 +1,4 @@
+import { comparisonGuide } from "../lib/compare-url.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -195,6 +196,7 @@ export default function Compare() {
     }
   };
 
+  const guide = comparisonGuide(entries.map(({ item }) => item.slug));
   return (
     <div className="bg-paper">
       <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 lg:py-10 flex flex-col gap-6">
@@ -204,6 +206,7 @@ export default function Compare() {
               <h1 className="detail-title m-0 font-bold text-ink [overflow-wrap:anywhere]">
                 {entries.length >= 2 ? entries.map(({ item }) => item.name).join(" vs ") : "开源软件横向对比"}
               </h1>
+              {guide && <p className="mb-0 mt-2 text-sm text-ink-muted">{guide}</p>}
               {entries.length < 2 && (
                 <p className="mb-0 mt-2 text-sm text-ink-muted">选择 2–3 款软件，比较平台支持、开源协议与安装包。</p>
               )}

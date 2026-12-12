@@ -1,4 +1,4 @@
-import { and, arrayOverlaps, asc, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, asc, desc, eq, getTableColumns, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import {
   findCatalogCategory,
   legacyTagCategories,
@@ -430,13 +430,21 @@ export async function queryRelatedSoftware(item: Software, limit = 6): Promise<S
     .map((r) => attachImageProxyUrls(r.entry));
 }
 
+const {
+  mirrorFolders: _mf,
+  baiduRejectedVersion: _brv,
+  readme: _readme,
+  releaseNotes: _rn,
+  ...compareColumns
+} = getTableColumns(software);
+
 export async function queryCompareSoftware(slugs: readonly string[]): Promise<CompareSoftwareEntry[]> {
   const uniqueSlugs = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))).slice(0, 4);
   if (!uniqueSlugs.length) return [];
 
   const rows = await db()
     .select({
-      row: software,
+      row: compareColumns,
       weeklyClicks: weeklyClicksExpr,
     })
     .from(software)
@@ -459,15 +467,8 @@ export async function queryCompareSoftware(slugs: readonly string[]): Promise<Co
 
   const bySlug = new Map<string, CompareSoftwareEntry>();
   for (const { row, weeklyClicks } of rows) {
-    const {
-      mirrorFolders: _mf,
-      baiduRejectedVersion: _brv,
-      readme: _readme,
-      releaseNotes: _rn,
-      ...publicItem
-    } = row;
     bySlug.set(row.slug, {
-      item: attachImageProxyUrls({ ...publicItem, readme: "", releaseNotes: "" }),
+      item: attachImageProxyUrls({ ...row, readme: "", releaseNotes: "" }),
       packages: selectPreferredPackages(pkgMap.get(row.id) ?? []),
       weeklyClicks,
     });
@@ -476,12 +477,11 @@ export async function queryCompareSoftware(slugs: readonly string[]): Promise<Co
   return uniqueSlugs.map((slug) => bySlug.get(slug)).filter((entry): entry is CompareSoftwareEntry => Boolean(entry));
 }
 
-function matchCollectionItems(
-  col: typeof collections.$inferSelect,
-  allPublished: SoftwareListItem[],
-): SoftwareListItem[] {
-  const bySlug = new Map(allPublished.map((item) => [item.slug, item]));
-  const picked: SoftwareListItem[] = [];
+export function matchCollectionItems<T extends Pick<SoftwareListItem, "slug" | "category" | "tags">>(
+  col: Pick<typeof collections.$inferSelect, "featuredSlugs" | "filterCategory" | "filterTags">,
+  bySlug: ReadonlyMap<string, T>,
+): T[] {
+  const picked: T[] = [];
   const seen = new Set<string>();
 
   for (const slug of col.featuredSlugs ?? []) {
@@ -496,7 +496,7 @@ function matchCollectionItems(
   const filterTags = (col.filterTags ?? []).map((t) => t.trim()).filter(Boolean);
   if (filterCat || filterTags.length > 0) {
     const tagSet = new Set(filterTags);
-    for (const item of allPublished) {
+    for (const item of bySlug.values()) {
       if (seen.has(item.slug)) continue;
       const catMatch = filterCat ? item.category === filterCat : false;
       const tagMatch = filterTags.length > 0 ? (item.tags ?? []).some((t) => tagSet.has(t)) : false;
@@ -511,6 +511,8 @@ function matchCollectionItems(
   return picked;
 }
 
+export const collectionOrder = [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)];
+
 export async function queryCollections(options: { includeEmpty?: boolean } = {}): Promise<CollectionSummary[]> {
   const [colRows, allPublishedRows] = await Promise.all([
     db()
@@ -519,12 +521,15 @@ export async function queryCollections(options: { includeEmpty?: boolean } = {})
       .where(eq(collections.published, true))
       .orderBy(asc(collections.sortOrder), asc(collections.id)),
     db()
-      .select(softwareListFields)
+      .select({
+        slug: software.slug, category: software.category, tags: software.tags,
+        name: software.name, repositoryUrl: software.repositoryUrl, avatarUrl: software.avatarUrl,
+      })
       .from(software)
       .where(eq(software.published, true))
-      .orderBy(desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)),
+      .orderBy(...collectionOrder),
   ]);
-  const allPublished = allPublishedRows.map(attachImageProxyUrls);
+  const allPublished = new Map(allPublishedRows.map((row) => [row.slug, row]));
 
   const summaries: CollectionSummary[] = [];
   for (const col of colRows) {
@@ -546,7 +551,6 @@ export async function queryCollections(options: { includeEmpty?: boolean } = {})
         name: item.name,
         repositoryUrl: item.repositoryUrl,
         avatarUrl: item.avatarUrl,
-        avatarProxyUrl: item.avatarProxyUrl,
       })),
       updatedAt: col.updatedAt,
     });
@@ -581,9 +585,9 @@ export async function queryCollectionDetail(slug: string): Promise<CollectionDet
         .select(softwareListFields)
         .from(software)
         .where(and(eq(software.published, true), or(...memberConditions)!))
-        .orderBy(desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id))
+        .orderBy(...collectionOrder)
     : [];
-  const matched = matchCollectionItems(col, candidateRows.map(attachImageProxyUrls));
+  const matched = matchCollectionItems(col, new Map(candidateRows.map((row) => [row.slug, row]))).map(attachImageProxyUrls);
   if (matched.length === 0) return null;
   return {
     slug: col.slug,

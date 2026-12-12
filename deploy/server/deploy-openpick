@@ -140,9 +140,18 @@ export IMAGE_TAG="$TAG"
 
 docker compose --project-directory "$STACK" up -d --wait --wait-timeout 90 postgres
 docker compose --project-directory "$STACK" run --rm --no-deps web bun scripts/db.mjs
+# Seed anonymous responses before replacing the single web container.
+if [[ -n "$PREVIOUS_TAG" ]]; then
+  for path in '' sitemap.xml robots.txt catalog collections; do
+    curl --noproxy '*' --resolve software.ljhboard.cn:443:127.0.0.1 -kfsS --max-time 4 \
+      "https://software.ljhboard.cn/$path" -o /dev/null || echo "Cache warmup skipped: /$path" >&2
+  done
+fi
 docker compose --project-directory "$STACK" up -d --no-deps --wait --wait-timeout 90 web
 healthy
 
+exec 8>/run/lock/ljhboard-nginx.lock
+flock -w 30 8
 if [[ ! -f "$NGINX_SITE_CONF" ]] || ! cmp -s "$TEMP/deploy/server/software.ljhboard.cn.conf" "$NGINX_SITE_CONF"; then
   install -m 644 "$TEMP/deploy/server/software.ljhboard.cn.conf" "$NGINX_SITE_CONF"
   reload_nginx

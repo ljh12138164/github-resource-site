@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown, { type Components } from "react-markdown";
@@ -6,6 +7,8 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
 const MAX_CACHE_ENTRIES = 200;
+const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+let cachedBytes = 0;
 const renderedHtmlCache = new Map<string, string>();
 
 const sanitizeSchema = {
@@ -84,7 +87,7 @@ function markdownImageReferrerPolicy(
 export function renderSafeMarkdownHtml(content: string, repositoryUrl: string): string {
   if (!content || !content.trim()) return "";
 
-  const cacheKey = `${repositoryUrl}\0${content}`;
+  const cacheKey = createHash("sha256").update(repositoryUrl).update("\0").update(content).digest("hex");
   const cached = renderedHtmlCache.get(cacheKey);
   if (cached !== undefined) {
     renderedHtmlCache.delete(cacheKey);
@@ -140,10 +143,16 @@ export function renderSafeMarkdownHtml(content: string, repositoryUrl: string): 
     ),
   );
 
-  if (renderedHtmlCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = renderedHtmlCache.keys().next().value;
-    if (oldestKey !== undefined) renderedHtmlCache.delete(oldestKey);
+  // Account for up to two bytes per UTF-16 code unit, including the digest.
+  const bytes = (cacheKey.length + html.length) * 2;
+  if (bytes > MAX_CACHE_BYTES) return html;
+  while (renderedHtmlCache.size >= MAX_CACHE_ENTRIES || cachedBytes + bytes > MAX_CACHE_BYTES) {
+    const oldest = renderedHtmlCache.entries().next().value;
+    if (!oldest) break;
+    cachedBytes -= (oldest[0].length + oldest[1].length) * 2;
+    renderedHtmlCache.delete(oldest[0]);
   }
   renderedHtmlCache.set(cacheKey, html);
+  cachedBytes += bytes;
   return html;
 }

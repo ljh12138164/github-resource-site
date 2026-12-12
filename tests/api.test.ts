@@ -1103,7 +1103,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
 
   // Publisher sameAs includes sibling ljhboard.cn ecosystem domains and Detail emits synchronized FAQPage JSON-LD
   const { PUBLISHER_SAME_AS, buildDetailFaqItems } = await import("../apps/web/src/lib/seo.ts");
-  assert.ok(PUBLISHER_SAME_AS.includes("https://news.ljhboard.cn/"));
+  assert.ok(!PUBLISHER_SAME_AS.includes("https://news.ljhboard.cn/"));
   assert.ok(PUBLISHER_SAME_AS.includes("https://blog.ljhboard.cn/"));
   assert.ok(PUBLISHER_SAME_AS.includes("https://token.ljhboard.cn/"));
   const faqSchema = mirroredDetailSeo.jsonLd[2] as {
@@ -1112,6 +1112,8 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   };
   assert.equal(faqSchema["@type"], "FAQPage");
   assert.equal(faqSchema.mainEntity.length, 4);
+  assert.match(faqSchema.mainEntity[1]!.name, /怎么选安装包/);
+  assert.doesNotMatch(JSON.stringify(faqSchema), /确保纯净|无二次捆绑/);
   assert.equal(
     faqSchema.mainEntity[0]?.name,
     buildDetailFaqItems(
@@ -1220,7 +1222,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       slug: "local-ai-desktop",
       title: "本地 AI 桌面客户端合集",
       subtitle: "支持本地大模型与多模型 API 的开源 AI 桌面工具",
-      description: "支持本地运行的开源 AI 工具合集。",
+      description: "支持本地运行的开源 AI 工具合集，包含 aingdesk。",
       kind: "collection",
       replacesName: "",
       filterCategory: "",
@@ -1254,7 +1256,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     origin,
   );
   assert.ok(halfWidthLength(colSeo.title) <= 60);
-  assert.match(colSeo.description, /AingDesk/);
+  assert.equal(colSeo.description.match(/aingdesk/gi)?.length, 1);
 
   const prevBaiduToken = process.env.BAIDU_PUSH_TOKEN;
   const prevBaiduSite = process.env.BAIDU_PUSH_SITE;
@@ -2563,4 +2565,17 @@ test("detectSoftwareInterface distinguishes GUI, CLI, and neutral records", asyn
     detectSoftwareInterface({ slug: "localsend", name: "LocalSend", tags: ["文件传输"], summary: "局域网跨设备传文件" }),
     null,
   );
+});
+
+test("only curated comparisons with editorial guidance allow indexing", async () => {
+  const { buildCompareSeo } = await import("../apps/web/src/lib/seo.ts");
+  const { curatedComparisons, buildCompareHref } = await import("../apps/web/src/lib/compare-url.ts");
+  for (const { slugs, guide } of curatedComparisons) {
+    const entries = [...slugs].reverse().map((slug) => ({ item: { slug, name: slug } })) as Parameters<typeof buildCompareSeo>[0];
+    const metadata = buildCompareSeo(entries);
+    assert.equal(metadata.robots, "index, follow");
+    assert.equal(metadata.description, guide);
+    assert.equal(metadata.canonicalUrl, buildCompareHref(slugs));
+    assert.equal(buildCompareSeo(entries.slice(1)).robots, "noindex, follow");
+  }
 });
