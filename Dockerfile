@@ -56,7 +56,7 @@ USER node
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-  CMD bun -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
 
 # 由 pm2-runtime 前台守护并拉起 Bun 运行时的 SSR Web 服务
 CMD ["pm2-runtime", "start", "ecosystem.config.cjs"]
