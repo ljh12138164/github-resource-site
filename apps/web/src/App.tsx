@@ -73,11 +73,10 @@ function NotFound() {
 
 const FOOTER_CATEGORIES = ["文件传输", "办公效率", "开发工具", "系统工具", "笔记与知识库", "影音媒体"];
 const FOOTER_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"];
-const FOOTER_ECOSYSTEM_LINKS = [
-  { label: "ljh.notes 博客", href: "https://blog.ljhboard.cn/", external: true },
-  { label: "Token Paper", href: "https://token.ljhboard.cn/", external: true },
+const FOOTER_LINKS = [
   { label: "RSS 更新订阅", href: "/rss.xml", external: false },
   { label: "LLMs 目录索引", href: "/llms.txt", external: false },
+  { label: "浙ICP备2026067260号-1", href: "https://beian.miit.gov.cn/", external: true },
 ] as const;
 
 function RouteLoadError() {
@@ -306,9 +305,9 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
             </div>
 
             <div className="flex flex-col gap-3">
-              <span className="text-xs font-bold text-ink">关联与订阅</span>
-              <div className="grid grid-cols-2 md:grid-cols-1 gap-x-6 gap-y-2 text-xs text-ink-muted">
-                {FOOTER_ECOSYSTEM_LINKS.map((entry) => (
+              <span className="text-xs font-bold text-ink">订阅与备案</span>
+              <div className="flex flex-wrap md:flex-col gap-x-6 gap-y-2 text-xs text-ink-muted">
+                {FOOTER_LINKS.map((entry) => (
                   <a
                     key={entry.href}
                     href={entry.href}
