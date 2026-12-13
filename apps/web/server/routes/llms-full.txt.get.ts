@@ -121,6 +121,8 @@ export default defineHandler(async (event) => {
   const lines = [
     meta.title,
     "",
+    "Markdown: /md" + localizePathname("/software/{slug}", locale) + ".md · Accept: text/markdown",
+    "",
     meta.desc(rows.length, llmsUrl),
     "",
     meta.heading,

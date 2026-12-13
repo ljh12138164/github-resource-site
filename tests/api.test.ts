@@ -2827,3 +2827,14 @@ test("i18n routing helpers, browser language parser, seen-summary LRU, and non-z
   const jaAtom = buildAtomXml("https://software.ljhboard.cn", [], "ja");
   assert.match(jaAtom, /xml:lang="ja"/);
 });
+
+test("public Markdown resolves GitHub links and strips embedded markup without touching code", async () => {
+  const { publicMarkdown } = await import("../apps/web/server/software-markdown.ts");
+  const source = '# Title\n\n[manual](docs/index.md)\n\n![Logo](./icon.png)\n\n<script>bad()</script>\n\n[bad](javascript:alert)\n\n```js\nconsole.log(42)\n```';
+  const result = publicMarkdown(source, "https://github.com/test/project", "en");
+  assert.match(result, /https:\/\/github.com\/test\/project\/blob\/HEAD\/docs\/index.md/);
+  assert.match(result, /https:\/\/raw.githubusercontent.com\/test\/project\/HEAD\/icon.png/);
+  assert.doesNotMatch(result, /<script|javascript:|bad\(\)/);
+  assert.match(result, /```js\nconsole.log\(42\)/);
+  assert.notEqual(publicMarkdown(source, "https://github.com/test/other", "en"), result);
+});

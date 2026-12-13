@@ -493,6 +493,35 @@ export async function queryPublishedSoftware(filters: PublishedSoftwareFilters =
   return items;
 }
 
+export async function queryPublishedSoftwareItem(slug: string, locale: SupportedLocale) {
+  const [item] = await db()
+    .select()
+    .from(software)
+    .where(and(eq(software.slug, slug), eq(software.published, true)));
+  if (!item) return null;
+  const showMirrors = isChineseLocale(locale);
+  const { mirrorFolders: _managedFolders, baiduRejectedVersion: _baiduRejectedVersion, ...publicItem } = item;
+  const localizedAiSummary =
+    item.translations?.[locale]?.aiSummary?.trim() || (locale === "zh" ? item.aiSummary : "");
+  const localizedReleaseNotesSummary =
+    item.translations?.[locale]?.releaseNotesSummary?.trim() ||
+    (locale === "zh" ? item.releaseNotesSummary : "");
+  const shortRole = item.translations?.[locale]?.shortRole?.trim();
+  const displayName = item.displayName?.trim();
+
+  return attachImageProxyUrls({
+    ...publicItem,
+    name: displayName || publicItem.name,
+    ...(displayName ? { displayName } : {}),
+    ...(shortRole ? { shortRole } : {}),
+    summary: resolveLocalizedSummary(publicItem, locale),
+    aiSummary: localizedAiSummary,
+    releaseNotesSummary: localizedReleaseNotesSummary,
+    hasLocalizedSummary: Boolean(localizedAiSummary),
+    ...(showMirrors ? {} : { baiduUrl: "", xunleiUrl: "", mirrorVersions: {} }),
+  });
+}
+
 export async function querySoftwareDetail(
   slug: string,
   locale: SupportedLocale = "zh",
@@ -504,46 +533,22 @@ export async function querySoftwareDetail(
   releaseNotesSummaryHtml: string;
   releaseNotesHtml: string;
 } | null> {
-  const [item] = await db()
-    .select()
-    .from(software)
-    .where(and(eq(software.slug, slug), eq(software.published, true)));
+  const item = await queryPublishedSoftwareItem(slug, locale);
   if (!item) return null;
   const showMirrors = isChineseLocale(locale);
-  const { mirrorFolders: _managedFolders, baiduRejectedVersion: _baiduRejectedVersion, ...publicItem } = item;
   const packages = await db()
     .select()
     .from(softwarePackages)
     .where(eq(softwarePackages.softwareId, item.id))
     .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
 
-  const localizedAiSummary =
-    item.translations?.[locale]?.aiSummary?.trim() || (locale === "zh" ? item.aiSummary : "");
-  const localizedReleaseNotesSummary =
-    item.translations?.[locale]?.releaseNotesSummary?.trim() ||
-    (locale === "zh" ? item.releaseNotesSummary : "");
-  const shortRole = item.translations?.[locale]?.shortRole?.trim();
-  const displayName = item.displayName?.trim();
-
-  const localizedItem: Software = attachImageProxyUrls({
-    ...publicItem,
-    name: displayName || publicItem.name,
-    ...(displayName ? { displayName } : {}),
-    ...(shortRole ? { shortRole } : {}),
-    summary: resolveLocalizedSummary(publicItem, locale),
-    aiSummary: localizedAiSummary,
-    releaseNotesSummary: localizedReleaseNotesSummary,
-    hasLocalizedSummary: Boolean(localizedAiSummary),
-    ...(showMirrors ? {} : { baiduUrl: "", xunleiUrl: "", mirrorVersions: {} }),
-  });
-
   return {
-    item: localizedItem,
+    item,
     packages: selectPreferredPackages(packages).map((pkg) => stripPackageMirrors(pkg, showMirrors)),
-    aiSummaryHtml: localizedAiSummary ? renderSafeMarkdownHtml(localizedAiSummary, item.repositoryUrl) : "",
+    aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
     readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),
-    releaseNotesSummaryHtml: localizedReleaseNotesSummary
-      ? renderSafeMarkdownHtml(localizedReleaseNotesSummary, item.repositoryUrl)
+    releaseNotesSummaryHtml: item.releaseNotesSummary
+      ? renderSafeMarkdownHtml(item.releaseNotesSummary, item.repositoryUrl)
       : "",
     releaseNotesHtml: item.releaseNotes ? renderSafeMarkdownHtml(item.releaseNotes, item.repositoryUrl) : "",
   };

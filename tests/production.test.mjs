@@ -132,6 +132,42 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(detailHtml, /id="panel-readme"/);
   assert.doesNotMatch(detailHtml, /迅雷网盘|百度网盘/);
 
+  assert.match(detailHtmlRes.headers.get("link") ?? "", /<\/md\/software\/localsend.md>; rel="alternate"; type="text\/markdown"/);
+  assert.match(detailHtmlRes.headers.get("vary") ?? "", /Accept-Language, Cookie, Accept/i);
+  for (const locale of ["en", "zh", "ja", "ko", "es", "de"]) {
+    const path = (locale === "en" ? "" : "/" + locale) + "/software/localsend";
+    const md = await fetch(origin + "/md" + path + ".md");
+    assert.equal(md.status, 200);
+    assert.match(md.headers.get("content-type"), /^text\/markdown/);
+    assert.match(md.headers.get("x-robots-tag"), /noindex/);
+    assert.equal(md.headers.get("content-language"), locale);
+    assert.equal(md.headers.get("link"), "<" + origin + path + '>; rel="canonical"');
+    const expected = await md.text();
+    assert.match(expected, /^# LocalSend/);
+    assert.ok(expected.includes(origin + path + "#downloads"));
+    assert.doesNotMatch(expected, /__INITIAL_DATA__|<script|baiduUrl|mirrorFolders|xunleiUrl/i);
+    const headers = { accept: "text/html;q=0.2,TEXT/MARKDOWN", "accept-language": "zh", cookie: "locale=zh" };
+    const negotiated = await fetch(origin + path, { headers, redirect: "manual" });
+    assert.equal(negotiated.status, 200);
+    assert.match(negotiated.headers.get("cache-control"), /no-store/);
+    assert.match(negotiated.headers.get("vary"), /Accept/i);
+    assert.equal(negotiated.headers.get("x-robots-tag"), null);
+    assert.equal(await negotiated.text(), expected);
+  }
+  const head = await fetch(origin + "/software/localsend", { method: "HEAD", headers: { accept: "text/markdown" } });
+  assert.match(head.headers.get("content-type"), /^text\/markdown/);
+  assert.equal(await head.text(), "");
+  for (const accept of ["*/*", "text/markdown;q=0", "text/html, text/markdown", "text/markdown;q=0.1, text/html"]) {
+    const normal = await fetch(origin + "/software/localsend", { headers: { accept, "user-agent": "GPTBot" } });
+    assert.match(normal.headers.get("content-type"), /^text\/html/);
+    assert.match(await normal.text(), /application\/ld\+json/);
+  }
+  for (const path of ["/md/software/missing.md", "/md/software/a%2Fb.md", "/md/catalog.md", "/software/missing"]) {
+    const missing = await fetch(origin + path, { headers: { accept: "text/markdown" } });
+    assert.equal(missing.status, 404);
+    assert.match(missing.headers.get("cache-control"), /no-store/);
+  }
+
   const zhDetailHtmlRes = await fetch(`${origin}/zh/software/localsend`);
   assert.equal(zhDetailHtmlRes.status, 200);
   const zhDetailHtml = await zhDetailHtmlRes.text();
