@@ -117,7 +117,7 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
   assert.equal(createdPayload.action, "created");
   const item = createdPayload.item;
   assert.ok(item.id);
-  assert.equal((await client.api.software[":slug"].$get({ param: { slug } })).status, 404);
+  assert.equal((await client.api.software[":slug"].$get({ param: { slug }, query: {} })).status, 404);
 
   const mcpPublish = await callMcp(2, "upsert_software", { ...input, published: true });
   assert.equal(mcpPublish.result.isError, undefined);
@@ -184,7 +184,7 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
   assert.equal(mcpHide.result.isError, undefined);
   assert.equal(await getWiki(slug), undefined);
   assert.equal((await app.request(target)).status, 404);
-  assert.equal((await client.api.software[":slug"].$get({ param: { slug } })).status, 404);
+  assert.equal((await client.api.software[":slug"].$get({ param: { slug }, query: {} })).status, 404);
 
   const mcpUpsert = await callMcp(10, "upsert_software", { ...input, version: "test-mcp", published: false });
   assert.equal(mcpUpsert.result.isError, undefined);
@@ -223,7 +223,7 @@ test("software detail surfaces related published projects", async (t) => {
     { ...base, slug: `${prefix}-unrelated`, category: `${prefix}-other`, stars: 50_000 },
   ]);
 
-  const response = await client.api.software[":slug"].$get({ param: { slug: `${prefix}-main` } });
+  const response = await client.api.software[":slug"].$get({ param: { slug: `${prefix}-main` }, query: {} });
   assert.equal(response.status, 200);
   if (response.status !== 200) throw new Error("Detail failed");
   const detail = await response.json();
@@ -484,9 +484,10 @@ test("a release keeps working mirrors until each provider completes its own uplo
   assert.equal(nextBaidu.status, 200);
   assert.equal((await nextBaidu.json()).items[0]?.slug, slug);
   assert.equal((await post(upload("baidu", "v3", "https://pan.baidu.com/s/1v3-baidu"))).status, 200);
+  const { SUPPORTED_LOCALES, localizePathname } = await import("@openpick/shared/i18n");
   const purgeRequest = {
     url: "https://api.cloudflare.com/client/v4/zones/cache-zone/purge_cache",
-    body: { files: [`${publicUrl}/software/${slug}`] },
+    body: { files: SUPPORTED_LOCALES.map((loc) => `${publicUrl}${localizePathname(`/software/${slug}`, loc)}`) },
   };
   assert.deepEqual(purges, [
     { ...purgeRequest, versions: { baidu: "v1", xunlei: "v3" } },
@@ -638,7 +639,7 @@ test("PostgreSQL enhancements: daily clicks trending, fuzzy/repo search, collect
     }),
   });
   assert.equal(notesRes.status, 200);
-  const detailRes = await client.api.software[":slug"].$get({ param: { slug: slugA } });
+  const detailRes = await client.api.software[":slug"].$get({ param: { slug: slugA }, query: {} });
   assert.equal(detailRes.status, 200);
   if (detailRes.status !== 200) throw new Error("detail failed");
   const detailJson = await detailRes.json();
@@ -678,7 +679,7 @@ test("PostgreSQL enhancements: daily clicks trending, fuzzy/repo search, collect
     }),
   });
   assert.equal(mcpRes.status, 200);
-  const colDetailRes = await client.api.collections[":slug"].$get({ param: { slug: colSlug } });
+  const colDetailRes = await client.api.collections[":slug"].$get({ param: { slug: colSlug }, query: {} });
   assert.equal(colDetailRes.status, 200);
   if (colDetailRes.status !== 200) throw new Error("collection detail failed");
   const colDetail = (await colDetailRes.json()).collection;

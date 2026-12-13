@@ -15,8 +15,19 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
-import type { CatalogStats, SoftwareListItem } from "@openpick/shared/software";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { LOCALE_CONFIGS } from "@openpick/shared/i18n";
+import { isChineseLocale, localizePathname, type SupportedLocale } from "@openpick/shared/i18n";
+import {
+  findCategoryBySlug,
+  getCategoryIntro,
+  getCategoryLabel,
+  getCategorySlug,
+  type CatalogStats,
+  type SoftwareListItem,
+} from "@openpick/shared/software";
+import { formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -24,29 +35,16 @@ import { Input } from "../components/ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select.tsx";
 import { api } from "../lib/api.ts";
 import { responseError } from "../lib/errors.ts";
+import { useLocale } from "../lib/locale.tsx";
 import { applyCatalogSeo } from "../lib/seo.ts";
 import { type CatalogMirror, type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
 
 const CATALOG_PAGE_SIZE = 48;
 const HOT_CATEGORY_LIMIT = 6;
-
-const SORT_OPTIONS: Array<{ value: CatalogSort; label: string }> = [
-  { value: "default", label: "综合推荐" },
-  { value: "trending", label: "本周热门" },
-  { value: "stars", label: "Star 最多" },
-  { value: "updated", label: "最近活跃" },
-  { value: "clicks", label: "累计点击" },
-];
-
 const PLATFORM_OPTIONS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
-const CATEGORY_SELECTION_INTRO: Record<string, string> = {
-  文件传输: "选型关注局域网直传、跨端互通与大文件断点续传，优先对比支持免登录配对与开源协议透明的工具。",
-  笔记与知识库: "选型关注本地 Markdown 存储、双向链接与离线可用性，避免被单一云服务格式锁定。",
-  文件搜索: "选型关注索引速度、全文检索能力与系统资源占用，优先选择持续维护的轻量桌面客户端。",
-};
-
 function buildCatalogPageHref(params: {
+  locale: SupportedLocale;
   q: string;
   category: string;
   tag: string;
@@ -55,16 +53,19 @@ function buildCatalogPageHref(params: {
   sort: CatalogSort;
   page: number;
 }): string {
+  const categorySlug = params.category ? getCategorySlug(params.category) : undefined;
+  const basePath = categorySlug ? `/category/${encodeURIComponent(categorySlug)}` : "/catalog";
   const next = new URLSearchParams();
   if (params.q.trim()) next.set("q", params.q.trim());
-  if (params.category) next.set("category", params.category);
+  if (!categorySlug && params.category) next.set("category", params.category);
   if (params.tag) next.set("tag", params.tag);
   if (params.platform) next.set("platform", params.platform);
-  if (params.mirror) next.set("mirror", params.mirror);
+  if (isChineseLocale(params.locale) && params.mirror) next.set("mirror", params.mirror);
   if (params.sort !== "default") next.set("sort", params.sort);
   if (params.page > 1) next.set("page", String(params.page));
   const qs = next.toString();
-  return qs ? `/catalog?${qs}` : "/catalog";
+  const localizedBase = localizePathname(basePath, params.locale);
+  return qs ? `${localizedBase}?${qs}` : localizedBase;
 }
 
 function HighlightMatch({ text, query }: { text: string; query: string }) {
@@ -81,12 +82,19 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
 }
 
 export default function Catalog() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { categorySlug = "" } = useParams();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { t } = useTranslation();
+  const { locale, isZh } = useLocale();
+
+  const routeCategory = categorySlug ? findCategoryBySlug(categorySlug) ?? "" : "";
   const activeQuery = searchParams.get("q") ?? "";
-  const category = searchParams.get("category") ?? "";
+  const category = routeCategory || (searchParams.get("category") ?? "");
   const activeTag = searchParams.get("tag") ?? "";
   const platform = searchParams.get("platform") ?? "";
-  const rawMirror = searchParams.get("mirror");
+  const rawMirror = isZh ? searchParams.get("mirror") : null;
   const mirror: CatalogMirror =
     rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei" ? rawMirror : "";
   const rawSort = searchParams.get("sort");
@@ -100,6 +108,7 @@ export default function Catalog() {
   const initialData = useInitialData();
   const matchedInitial =
     initialData?.route === "catalog" &&
+    initialData.locale === locale &&
     initialData.query.q === activeQuery.trim() &&
     initialData.query.category === category &&
     initialData.query.tag === activeTag &&
@@ -144,11 +153,25 @@ export default function Catalog() {
   const categoryListRef = useRef<HTMLDivElement>(null);
   const slashFocusAtRef = useRef<number>(0);
   const skipInitialMetaRef = useRef(Boolean(matchedInitial));
-  const skipInitialListRef = useRef(Boolean(matchedInitial));
+  const hydratedQueryKey = matchedInitial
+    ? `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${mirror}:${sort}:${page}`
+    : "";
+  const hydratedListKeyRef = useRef<string>(hydratedQueryKey);
 
   useEffect(() => {
     setDraftQuery(activeQuery);
   }, [activeQuery]);
+
+  const sortOptions: Array<{ value: CatalogSort; label: string }> = useMemo(
+    () => [
+      { value: "default", label: t("catalog.sortDefault") },
+      { value: "trending", label: t("catalog.sortTrending") },
+      { value: "stars", label: t("catalog.sortStars") },
+      { value: "updated", label: t("catalog.sortUpdated") },
+      { value: "clicks", label: t("catalog.sortClicks") },
+    ],
+    [t],
+  );
 
   const applyFilter = useCallback(
     (patch: {
@@ -160,25 +183,19 @@ export default function Catalog() {
       sort?: CatalogSort;
       page?: number;
     }) => {
-      const next = new URLSearchParams();
-      const qVal = (patch.q !== undefined ? patch.q : activeQuery).trim();
-      const catVal = patch.category !== undefined ? patch.category : category;
-      const tagVal = patch.tag !== undefined ? patch.tag : activeTag;
-      const platVal = patch.platform !== undefined ? patch.platform : platform;
-      const mirrorVal = patch.mirror !== undefined ? patch.mirror : mirror;
-      const sortVal = patch.sort !== undefined ? patch.sort : sort;
-      const pageVal = patch.page !== undefined ? patch.page : 1;
-
-      if (qVal) next.set("q", qVal);
-      if (catVal) next.set("category", catVal);
-      if (tagVal) next.set("tag", tagVal);
-      if (platVal) next.set("platform", platVal);
-      if (mirrorVal) next.set("mirror", mirrorVal);
-      if (sortVal !== "default") next.set("sort", sortVal);
-      if (pageVal > 1) next.set("page", String(pageVal));
-      setSearchParams(next, { replace: true });
+      const nextUrl = buildCatalogPageHref({
+        locale,
+        q: patch.q !== undefined ? patch.q : activeQuery,
+        category: patch.category !== undefined ? patch.category : category,
+        tag: patch.tag !== undefined ? patch.tag : activeTag,
+        platform: patch.platform !== undefined ? patch.platform : platform,
+        mirror: patch.mirror !== undefined ? patch.mirror : mirror,
+        sort: patch.sort !== undefined ? patch.sort : sort,
+        page: patch.page !== undefined ? patch.page : 1,
+      });
+      navigate(nextUrl, { replace: true });
     },
-    [activeQuery, category, activeTag, platform, mirror, sort, setSearchParams],
+    [locale, activeQuery, category, activeTag, platform, mirror, sort, navigate],
   );
 
   useEffect(() => {
@@ -227,6 +244,7 @@ export default function Catalog() {
 
   const loadCatalog = useCallback(
     async (
+      loc: SupportedLocale,
       q: string,
       cat: string,
       tag: string,
@@ -242,11 +260,12 @@ export default function Catalog() {
         const response = await api.api.software.$get(
           {
             query: {
+              lang: loc,
               ...(q.trim() ? { q: q.trim() } : {}),
               ...(cat ? { category: cat } : {}),
               ...(tag ? { tag } : {}),
               ...(plat ? { platform: plat } : {}),
-              ...(mir ? { mirror: mir } : {}),
+              ...(isChineseLocale(loc) && mir ? { mirror: mir } : {}),
               ...(srt !== "default" ? { sort: srt } : {}),
               page: String(pg),
               limit: String(CATALOG_PAGE_SIZE),
@@ -255,7 +274,7 @@ export default function Catalog() {
           { init: { signal } },
         );
         if (!response.ok) {
-          throw new Error(await responseError(response));
+          throw new Error(await responseError(response, loc));
         }
         const data = await response.json();
         const nextItems = Array.isArray(data.items) ? data.items : [];
@@ -264,7 +283,13 @@ export default function Catalog() {
         setTotalPages(typeof data.totalPages === "number" ? Math.max(1, data.totalPages) : 1);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "目录加载失败");
+        setError(
+          err instanceof Error
+            ? err.message
+            : isChineseLocale(loc)
+              ? "目录加载失败"
+              : "Failed to load catalog",
+        );
       } finally {
         if (!signal?.aborted) setLoading(false);
       }
@@ -273,18 +298,30 @@ export default function Catalog() {
   );
 
   useEffect(() => {
-    if (skipInitialListRef.current) {
-      skipInitialListRef.current = false;
+    const key = `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${mirror}:${sort}:${page}`;
+    if (hydratedListKeyRef.current === key) {
+      hydratedListKeyRef.current = "";
       return;
     }
+    hydratedListKeyRef.current = "";
     const controller = new AbortController();
-    void loadCatalog(activeQuery, category, activeTag, platform, mirror, sort, page, controller.signal);
+    void loadCatalog(locale, activeQuery, category, activeTag, platform, mirror, sort, page, controller.signal);
     return () => controller.abort();
-  }, [activeQuery, category, activeTag, platform, mirror, sort, page, loadCatalog]);
+  }, [locale, activeQuery, category, activeTag, platform, mirror, sort, page, loadCatalog]);
 
   useEffect(() => {
-    applyCatalogSeo(items, activeTag, category, { query: activeQuery, platform, mirror, page, totalPages });
-  }, [items, activeTag, category, activeQuery, platform, mirror, page, totalPages]);
+    const categoryCount = category ? categoryCounts?.[category] ?? matchedTotal : undefined;
+    applyCatalogSeo(items, activeTag, category, {
+      pathname,
+      locale,
+      query: activeQuery,
+      platform,
+      mirror,
+      page,
+      totalPages,
+      categoryCount,
+    });
+  }, [items, activeTag, category, categoryCounts, matchedTotal, pathname, locale, activeQuery, platform, mirror, page, totalPages]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -341,9 +378,17 @@ export default function Catalog() {
 
   const handleResetFilters = () => {
     setDraftQuery("");
-    const next = new URLSearchParams();
-    if (sort !== "default") next.set("sort", sort);
-    setSearchParams(next, { replace: true });
+    const target = buildCatalogPageHref({
+      locale,
+      q: "",
+      category: "",
+      tag: "",
+      platform: "",
+      mirror: "",
+      sort,
+      page: 1,
+    });
+    navigate(target, { replace: true });
   };
 
   const categoriesByCount = useMemo(
@@ -368,14 +413,21 @@ export default function Catalog() {
   const categorySearchTerm = categorySearch.trim().toLowerCase();
 
   const matchingCategories = useMemo(() => {
-    const filtered = categoriesByCount.filter((cat) => cat.toLowerCase().includes(categorySearchTerm));
+    const filtered = categoriesByCount.filter((cat) => {
+      if (!categorySearchTerm) return true;
+      return (
+        cat.toLowerCase().includes(categorySearchTerm) ||
+        getCategoryLabel(cat, "en").toLowerCase().includes(categorySearchTerm)
+      );
+    });
     if (categorySort === "name") {
-      return [...filtered].sort((a, b) => a.localeCompare(b, "zh-CN"));
+      return [...filtered].sort((a, b) =>
+        getCategoryLabel(a, locale).localeCompare(getCategoryLabel(b, locale), LOCALE_CONFIGS[locale].htmlLang),
+      );
     }
     return filtered;
-  }, [categoriesByCount, categorySearchTerm, categorySort]);
+  }, [categoriesByCount, categorySearchTerm, categorySort, locale]);
 
-  // 弹窗顶部高亮展示的 6 个高频通道（仅在未输入搜索且按热度排序时拆分展示）
   const showHotDeck = !categorySearchTerm && categorySort === "count" && hotCategories.length > 0;
   const remainingCategories = useMemo(
     () => (showHotDeck ? matchingCategories.slice(HOT_CATEGORY_LIMIT) : matchingCategories),
@@ -419,28 +471,50 @@ export default function Catalog() {
   if (activeQuery) {
     activeChips.push({
       key: "q",
-      label: `关键词: ${activeQuery}`,
+      label: t("catalog.chipQuery", { query: activeQuery }),
       onClear: () => {
         setDraftQuery("");
         applyFilter({ q: "" });
       },
     });
   }
-  if (category) activeChips.push({ key: "cat", label: `分类: ${category}`, onClear: () => applyFilter({ category: "" }) });
-  if (platform) activeChips.push({ key: "plat", label: `平台: ${platform}`, onClear: () => applyFilter({ platform: "" }) });
-  if (activeTag) activeChips.push({ key: "tag", label: `标签: #${activeTag}`, onClear: () => applyFilter({ tag: "" }) });
+  if (category) {
+    activeChips.push({
+      key: "cat",
+      label: t("catalog.chipCategory", { value: getCategoryLabel(category, locale) }),
+      onClear: () => applyFilter({ category: "" }),
+    });
+  }
+  if (platform) {
+    activeChips.push({
+      key: "plat",
+      label: t("catalog.chipPlatform", { value: formatPlatformText(platform, locale) }),
+      onClear: () => applyFilter({ platform: "" }),
+    });
+  }
+  if (activeTag) {
+    activeChips.push({
+      key: "tag",
+      label: t("catalog.chipTag", { value: getTagLabel(activeTag, locale) }),
+      onClear: () => applyFilter({ tag: "" }),
+    });
+  }
 
+  const categoryTitleLabel = category ? getCategoryLabel(category, locale) : "";
+  const tagTitleLabel = activeTag ? `#${getTagLabel(activeTag, locale)}` : "";
   const pageTitle =
-    category ||
-    (activeTag ? `#${activeTag}` : "") ||
-    (platform ? `${platform} 开源软件` : "") ||
+    categoryTitleLabel ||
+    tagTitleLabel ||
+    (platform ? t("catalog.pageTitlePlatform", { platform }) : "") ||
     (sort === "trending"
-      ? "本周热门开源软件"
+      ? t("catalog.pageTitleTrending")
       : sort === "stars"
-        ? "高星开源排行"
+        ? t("catalog.pageTitleStars")
         : sort === "updated"
-          ? "最近活跃更新"
-          : "全部开源软件");
+          ? t("catalog.pageTitleUpdated")
+          : t("catalog.pageTitleAll"));
+
+  const categoryIntro = category ? getCategoryIntro(category, locale) : undefined;
 
   const pageNumbers = useMemo(() => {
     if (totalPages <= 1) return [];
@@ -461,16 +535,16 @@ export default function Catalog() {
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex flex-col gap-1.5">
             <h1 className="m-0 text-2xl sm:text-3xl font-bold tracking-tight text-ink">{pageTitle}</h1>
-            {category && CATEGORY_SELECTION_INTRO[category] && (
-              <p className="m-0 text-xs sm:text-sm text-ink-muted leading-relaxed">
-                {CATEGORY_SELECTION_INTRO[category]}
-              </p>
+            {categoryIntro && (
+              <p className="m-0 text-xs sm:text-sm text-ink-muted leading-relaxed">{categoryIntro}</p>
             )}
           </div>
           <span className="font-mono tabular-nums text-xs text-ink-muted">
-            共 {displayMatchedCount}
-            {effectiveTotal > displayMatchedCount ? ` / ${effectiveTotal}` : ""} 款开源软件
-            {totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ""}
+            {t("catalog.summaryCount", {
+              count: displayMatchedCount,
+              totalSuffix: effectiveTotal > displayMatchedCount ? ` / ${effectiveTotal}` : "",
+              pageSuffix: totalPages > 1 ? t("catalog.pageSuffix", { page, totalPages }) : "",
+            })}
           </span>
         </div>
 
@@ -480,10 +554,10 @@ export default function Catalog() {
             className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"
             onSubmit={handleSubmit}
             role="search"
-            aria-label="软件搜索"
+            aria-label={t("catalog.searchAria")}
           >
             <label className="sr-only" htmlFor="catalog-search">
-              搜索软件名称、标签或功能
+              {t("catalog.searchLabel")}
             </label>
             <div className="relative flex min-w-0 items-center">
               <span className="pointer-events-none absolute left-3.5 text-ink-muted flex items-center" aria-hidden="true">
@@ -509,7 +583,7 @@ export default function Catalog() {
                     handleClearSearch();
                   }
                 }}
-                placeholder="搜索软件名称、用途或标签…"
+                placeholder={t("catalog.searchPlaceholder")}
               />
               <div className="absolute right-2 flex items-center gap-1">
                 {draftQuery ? (
@@ -517,7 +591,7 @@ export default function Catalog() {
                     type="button"
                     onClick={handleClearSearch}
                     className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
-                    aria-label="清空搜索词"
+                    aria-label={t("catalog.clearSearchAria")}
                   >
                     <X size={14} />
                   </button>
@@ -535,17 +609,17 @@ export default function Catalog() {
                 onValueChange={(value) => applyFilter({ platform: value === "__all__" ? "" : value })}
               >
                 <SelectTrigger
-                  aria-label="适用平台"
+                  aria-label={t("catalog.platformAria")}
                   className="min-w-0 gap-1.5 rounded-[10px] px-2.5 text-xs data-[active=true]:border-signal data-[active=true]:bg-signal-bg data-[active=true]:text-signal-hover sm:w-auto sm:min-w-[118px]"
                   data-active={Boolean(platform)}
                 >
                   <span className="flex items-center gap-1.5 truncate">
                     <Monitor size={14} className="shrink-0" aria-hidden="true" />
-                    <span className="truncate">{platform || "全部平台"}</span>
+                    <span className="truncate">{platform || t("catalog.allPlatforms")}</span>
                   </span>
                 </SelectTrigger>
                 <SelectContent align="end">
-                  <SelectItem value="__all__">全部平台</SelectItem>
+                  <SelectItem value="__all__">{t("catalog.allPlatforms")}</SelectItem>
                   {PLATFORM_OPTIONS.map((name) => {
                     const count = stats?.platforms.find((entry) => entry.name === name)?.count;
                     return (
@@ -563,13 +637,16 @@ export default function Catalog() {
               </Select>
 
               <Select value={sort} onValueChange={(val) => applyFilter({ sort: val as CatalogSort })}>
-                <SelectTrigger aria-label="排序方式" className="w-full sm:w-auto sm:min-w-[116px] text-xs">
-                  <SelectValue placeholder="综合推荐">
-                    {SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? "综合推荐"}
+                <SelectTrigger
+                  aria-label={t("catalog.sortAria")}
+                  className="w-full sm:w-auto sm:min-w-[126px] text-xs"
+                >
+                  <SelectValue placeholder={sortOptions[0]?.label}>
+                    {sortOptions.find((opt) => opt.value === sort)?.label ?? sortOptions[0]?.label}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end">
-                  {SORT_OPTIONS.map((opt) => (
+                  {sortOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
                       {opt.label}
                     </SelectItem>
@@ -581,7 +658,7 @@ export default function Catalog() {
             {/* 硬件频道快捷栏 + 矩阵选择器入口 */}
             <div
               role="group"
-              aria-label="软件分类筛选"
+              aria-label={t("catalog.categoryAria")}
               className="sm:col-span-2 flex items-center gap-2 pt-2 border-t border-ink-faint"
             >
               <button
@@ -598,7 +675,9 @@ export default function Catalog() {
                   aria-hidden="true"
                 />
                 <span className="max-w-[9rem] truncate">
-                  {isCategoryOutsideHot ? category : "全部分类"}
+                  {isCategoryOutsideHot
+                    ? getCategoryLabel(category, locale)
+                    : t("catalog.allCategoriesLabel")}
                 </span>
                 <span className="rounded bg-well px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
                   {categoriesByCount.length || "—"}
@@ -614,7 +693,7 @@ export default function Catalog() {
                   onClick={() => applyFilter({ category: "", tag: "" })}
                   className="channel-key shrink-0 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink"
                 >
-                  <span>全部</span>
+                  <span>{t("common.all")}</span>
                   {effectiveTotal > 0 && (
                     <span className="font-mono text-[10px] text-ink-muted tabular-nums">{effectiveTotal}</span>
                   )}
@@ -630,7 +709,7 @@ export default function Catalog() {
                       onClick={() => applyFilter({ category: active ? "" : cat, tag: "" })}
                       className="channel-key shrink-0 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink"
                     >
-                      <span>{cat}</span>
+                      <span>{getCategoryLabel(cat, locale)}</span>
                       {count !== undefined && (
                         <span className="font-mono text-[10px] text-ink-muted tabular-nums">{count}</span>
                       )}
@@ -642,9 +721,7 @@ export default function Catalog() {
           </form>
         </Card>
 
-        {/* ============================================================
-            SoftRack 模块化频道矩阵弹窗 (Category Matrix Dialog)
-           ============================================================ */}
+        {/* SoftRack Category Matrix Dialog */}
         <dialog
           id="catalog-category-picker"
           ref={categoryDialogRef}
@@ -654,7 +731,6 @@ export default function Catalog() {
             setHighlightedIdx(0);
           }}
           onClick={(event) => {
-            // 点击外部遮罩直接关闭
             if (event.target === event.currentTarget) {
               event.currentTarget.close();
             }
@@ -667,32 +743,33 @@ export default function Catalog() {
           }}
           className="rack-dialog instrument-housing rack-ticks fixed inset-0 m-auto max-h-[min(86dvh,46rem)] w-[calc(100%-1.5rem)] max-w-3xl flex-col overflow-hidden rounded-2xl p-0 text-ink open:flex"
         >
-          {/* 顶部装饰信号线 */}
           <div
             className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
             aria-hidden="true"
           />
 
-          {/* 1. 仪表盘顶栏 (Faceplate Header) */}
           <div className="shrink-0 px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <div className="mb-1 flex items-center gap-2 font-mono text-[11px] tabular-nums text-ink-muted">
                   <span className="led-dot !size-1.5" aria-hidden="true" />
-                  <span>{categoriesByCount.length} 个分类</span>
+                  <span>
+                    {t("catalog.categoriesCountBadge", { count: categoriesByCount.length })}
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-baseline gap-2.5">
                   <h2 id="catalog-category-title" className="m-0 text-xl font-bold tracking-tight text-ink">
-                    软件分类矩阵
+                    {t("catalog.matrixTitle")}
                   </h2>
                   {category ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-signal/40 bg-signal-bg px-2.5 py-0.5 text-xs font-medium text-signal-hover">
                       <span className="h-1.5 w-1.5 rounded-full bg-signal" />
-                      当前：{category}
+                      {t("catalog.activePrefix")}
+                      {getCategoryLabel(category, locale)}
                     </span>
                   ) : (
                     <span className="font-mono text-xs text-ink-muted tabular-nums">
-                      共收录 {effectiveTotal} 款开源项目
+                      {t("catalog.indexedAppsMatrixCount", { count: effectiveTotal })}
                     </span>
                   )}
                 </div>
@@ -700,7 +777,7 @@ export default function Catalog() {
 
               <button
                 type="button"
-                aria-label="关闭软件分类"
+                aria-label={t("catalog.closeDialogAria")}
                 onClick={() => categoryDialogRef.current?.close()}
                 className="keycap-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs text-ink-muted hover:text-ink"
               >
@@ -709,7 +786,6 @@ export default function Catalog() {
               </button>
             </div>
 
-            {/* 2. 凹陷玻璃搜索槽 + 排序拨片开关 */}
             <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <div className="instrument-screen relative flex min-w-0 flex-1 items-center rounded-xl">
                 <Search
@@ -720,8 +796,8 @@ export default function Catalog() {
                 <input
                   ref={categorySearchRef}
                   type="text"
-                  aria-label="搜索分类"
-                  placeholder="输入关键词快速过滤，例如「AI」「笔记」「下载」…"
+                  aria-label={t("catalog.filterCategoriesAria")}
+                  placeholder={t("catalog.filterCategoriesPlaceholder")}
                   value={categorySearch}
                   onChange={(event) => {
                     setCategorySearch(event.target.value);
@@ -758,7 +834,7 @@ export default function Catalog() {
                         categorySearchRef.current?.focus();
                       }}
                       className="rounded-md p-1 text-ink-muted hover:bg-surface-focus hover:text-ink cursor-pointer"
-                      aria-label="清空分类搜索"
+                      aria-label={t("catalog.clearCategorySearchAria")}
                     >
                       <X size={13} />
                     </button>
@@ -772,10 +848,9 @@ export default function Catalog() {
                 </div>
               </div>
 
-              {/* 硬件双态排序拨片 */}
               <div
                 role="group"
-                aria-label="分类排序方式"
+                aria-label={t("catalog.sortCategoriesAria")}
                 className="inline-flex shrink-0 items-center rounded-xl border border-ink-faint bg-well p-1"
               >
                 <button
@@ -789,7 +864,7 @@ export default function Catalog() {
                   }`}
                 >
                   <ArrowDownWideNarrow size={13} aria-hidden="true" />
-                  <span>热度</span>
+                  <span>{t("catalog.sortCount")}</span>
                 </button>
                 <button
                   type="button"
@@ -802,13 +877,12 @@ export default function Catalog() {
                   }`}
                 >
                   <ArrowDownAZ size={13} aria-hidden="true" />
-                  <span>名称</span>
+                  <span>{t("catalog.sortName")}</span>
                 </button>
               </div>
             </div>
           </div>
 
-          {/* 3. 主内容矩阵区 */}
           <div
             ref={categoryListRef}
             className="rack-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain border-y border-ink-faint bg-paper/45 px-5 py-4 sm:px-6"
@@ -818,8 +892,12 @@ export default function Catalog() {
                 <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-ink-faint bg-surface-elevated text-ink-muted">
                   <Search size={18} />
                 </div>
-                <p className="m-0 text-sm font-semibold text-ink">未找到「{categorySearch}」相关分类</p>
-                <p className="mt-1 mb-4 text-xs text-ink-muted">试试更简短的关键词，或直接浏览全部 {categoriesByCount.length} 个频道</p>
+                <p className="m-0 text-sm font-semibold text-ink">
+                  {t("catalog.noMatchingCategories", { query: categorySearch })}
+                </p>
+                <p className="mt-1 mb-4 text-xs text-ink-muted">
+                  {t("catalog.noMatchingCategoriesHint", { count: categoriesByCount.length })}
+                </p>
                 <button
                   type="button"
                   onClick={() => {
@@ -829,20 +907,21 @@ export default function Catalog() {
                   className="keycap-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                 >
                   <RotateCcw size={12} />
-                  <span>清空搜索词</span>
+                  <span>{t("catalog.resetSearch")}</span>
                 </button>
               </div>
             ) : (
               <div className="space-y-5">
-                {/* 高频通道区 (Top 6 硬件键帽 + 信号体量条) */}
                 {showHotDeck && (
-                  <section aria-label="热门高频分类">
+                  <section aria-label={t("catalog.topCategoriesAria")}>
                     <div className="mb-2.5 flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
                         <Flame size={12} className="text-signal" aria-hidden="true" />
-                        高频精选
+                        {t("catalog.topChannels")}
                       </span>
-                      <span className="font-mono text-[10px] text-ink-muted">相对收录体量</span>
+                      <span className="font-mono text-[10px] text-ink-muted">
+                        {t("catalog.relativeCount")}
+                      </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                       {hotCategories.map((cat, globalIdx) => {
@@ -877,10 +956,9 @@ export default function Catalog() {
                             </div>
 
                             <div className="truncate text-sm font-bold text-ink group-hover:text-signal-hover transition-colors">
-                              {cat}
+                              {getCategoryLabel(cat, locale)}
                             </div>
 
-                            {/* 微缩 VU 信号条 */}
                             <div className="h-1 w-full overflow-hidden rounded-full bg-well">
                               <div
                                 className={`h-full rounded-full transition-all duration-300 ${
@@ -896,19 +974,18 @@ export default function Catalog() {
                   </section>
                 )}
 
-                {/* 全部/搜索结果 3 列 Patch-Bay 矩阵 */}
-                <section aria-label={categorySearchTerm ? "搜索匹配的分类" : "其余软件分类"}>
+                <section aria-label={categorySearchTerm ? t("catalog.matchingCategoriesAria") : t("catalog.moreCategoriesAria")}>
                   <div className="mb-2.5 flex items-center justify-between">
                     <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
                       {categorySearchTerm
-                        ? `找到 ${matchingCategories.length} 个结果`
+                        ? t("catalog.matchingHeading", { count: matchingCategories.length })
                         : showHotDeck
-                          ? `更多分类 (${remainingCategories.length})`
-                          : `全部 ${matchingCategories.length} 个分类`}
+                          ? t("catalog.otherHeading", { count: remainingCategories.length })
+                          : t("catalog.allHeading", { count: matchingCategories.length })}
                     </span>
                     {matchedSoftwareSum !== null && categorySearchTerm && (
                       <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                        涵盖 {matchedSoftwareSum} 款软件
+                        {t("catalog.matchedAppsSum", { count: matchedSoftwareSum })}
                       </span>
                     )}
                   </div>
@@ -919,6 +996,7 @@ export default function Catalog() {
                       const active = category === cat;
                       const isKeyFocused = highlightedIdx === globalIdx;
                       const count = categoryCounts?.[cat];
+                      const displayLabel = getCategoryLabel(cat, locale);
                       return (
                         <button
                           key={cat}
@@ -948,7 +1026,7 @@ export default function Catalog() {
                               aria-hidden="true"
                             />
                             <span className="truncate text-[13px] font-medium">
-                              <HighlightMatch text={cat} query={categorySearch.trim()} />
+                              <HighlightMatch text={displayLabel} query={categorySearch.trim()} />
                             </span>
                           </span>
 
@@ -978,20 +1056,19 @@ export default function Catalog() {
             )}
           </div>
 
-          {/* 4. 底部遥测状态条 (Telemetry Footer) */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-paper-dim px-5 py-3 sm:px-6">
             <div className="hidden items-center gap-3 font-mono text-[11px] text-ink-muted sm:flex">
               <span className="inline-flex items-center gap-1">
                 <kbd className="rounded border border-ink-faint bg-surface-elevated px-1.5 py-0.5 text-[10px]">↑↓</kbd>
-                <span>定位</span>
+                <span>{t("catalog.kbdSelect")}</span>
               </span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="rounded border border-ink-faint bg-surface-elevated px-1.5 py-0.5 text-[10px]">↵</kbd>
-                <span>直达</span>
+                <span>{t("catalog.kbdOpen")}</span>
               </span>
               <span className="inline-flex items-center gap-1">
                 <kbd className="rounded border border-ink-faint bg-surface-elevated px-1.5 py-0.5 text-[10px]">ESC</kbd>
-                <span>关闭</span>
+                <span>{t("catalog.kbdClose")}</span>
               </span>
             </div>
 
@@ -1006,7 +1083,7 @@ export default function Catalog() {
                   className="keycap-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink"
                 >
                   <RotateCcw size={12} aria-hidden="true" />
-                  <span>查看全部软件 ({effectiveTotal})</span>
+                  <span>{t("catalog.allAppsBtn", { count: effectiveTotal })}</span>
                 </button>
               )}
               <button
@@ -1014,7 +1091,7 @@ export default function Catalog() {
                 onClick={() => categoryDialogRef.current?.close()}
                 className="inline-flex h-8 cursor-pointer items-center rounded-lg px-3 text-xs font-medium text-ink-muted hover:bg-surface-focus hover:text-ink"
               >
-                完成
+                {t("common.done")}
               </button>
             </div>
           </div>
@@ -1030,7 +1107,7 @@ export default function Catalog() {
                   type="button"
                   onClick={chip.onClear}
                   className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-signal-hover/40 bg-signal-bg text-signal-hover hover:border-signal-hover transition-colors cursor-pointer"
-                  title="点击移除该筛选"
+                  title={t("catalog.removeFilterTitle")}
                 >
                   <span>{chip.label}</span>
                   <X size={12} />
@@ -1042,7 +1119,7 @@ export default function Catalog() {
               onClick={handleResetFilters}
               className="text-xs font-medium text-ink-muted hover:text-ink underline underline-offset-4 cursor-pointer"
             >
-              清空筛选
+              {t("catalog.clearFilters")}
             </button>
           </div>
         )}
@@ -1051,18 +1128,24 @@ export default function Catalog() {
         <div className="mt-6">
           {error ? (
             <Card className="flex flex-wrap items-center justify-between gap-4 p-6 text-sm font-medium text-ink" role="alert">
-              <span>目录加载失败：{error}</span>
+              <span>{t("catalog.loadFailed", { error })}</span>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void loadCatalog(activeQuery, category, activeTag, platform, mirror, sort, page)}
+                onClick={() =>
+                  void loadCatalog(locale, activeQuery, category, activeTag, platform, mirror, sort, page)
+                }
               >
-                重试
+                {t("common.retry")}
               </Button>
             </Card>
           ) : loading && items.length === 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5" role="status" aria-label="正在加载软件目录">
+            <div
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+              role="status"
+              aria-label={t("catalog.loadingAria")}
+            >
               {Array.from({ length: 6 }).map((_, idx) => (
                 <div
                   key={idx}
@@ -1089,14 +1172,16 @@ export default function Catalog() {
           ) : items.length === 0 ? (
             <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-8 text-sm">
               <div>
-                <div className="font-semibold text-ink">没有找到符合当前筛选条件的开源软件</div>
+                <div className="font-semibold text-ink">
+                  {t("catalog.emptyTitle")}
+                </div>
                 <div className="text-xs text-ink-muted mt-1">
-                  可以尝试移除部分筛选条件，或更换关键词重新检索。
+                  {t("catalog.emptyDesc")}
                 </div>
               </div>
               {activeChips.length > 0 && (
                 <Button type="button" variant="outline" size="sm" onClick={handleResetFilters}>
-                  清空筛选
+                  {t("catalog.clearFilters")}
                 </Button>
               )}
             </Card>
@@ -1115,26 +1200,34 @@ export default function Catalog() {
                 ))}
               </div>
 
-              {/* Crawlable Pagination Bar */}
               {totalPages > 1 && (
                 <nav
                   className="mt-10 pt-6 border-t border-ink-faint flex flex-wrap items-center justify-center gap-2"
-                  aria-label="目录分页导航"
+                  aria-label={t("catalog.paginationAria")}
                 >
                   {page > 1 ? (
                     <Button asChild variant="outline" size="sm">
                       <Link
-                        to={buildCatalogPageHref({ q: activeQuery, category, tag: activeTag, platform, mirror, sort, page: page - 1 })}
+                        to={buildCatalogPageHref({
+                          locale,
+                          q: activeQuery,
+                          category,
+                          tag: activeTag,
+                          platform,
+                          mirror,
+                          sort,
+                          page: page - 1,
+                        })}
                         rel="prev"
                       >
                         <ChevronLeft size={14} />
-                        <span>上一页</span>
+                        <span>{t("common.previous")}</span>
                       </Link>
                     </Button>
                   ) : (
                     <Button type="button" variant="outline" size="sm" disabled>
                       <ChevronLeft size={14} />
-                      <span>上一页</span>
+                      <span>{t("common.previous")}</span>
                     </Button>
                   )}
 
@@ -1151,7 +1244,16 @@ export default function Catalog() {
                           className="min-w-9 font-mono"
                         >
                           <Link
-                            to={buildCatalogPageHref({ q: activeQuery, category, tag: activeTag, platform, mirror, sort, page: num })}
+                            to={buildCatalogPageHref({
+                              locale,
+                              q: activeQuery,
+                              category,
+                              tag: activeTag,
+                              platform,
+                              mirror,
+                              sort,
+                              page: num,
+                            })}
                             aria-current={num === page ? "page" : undefined}
                           >
                             {num}
@@ -1164,16 +1266,25 @@ export default function Catalog() {
                   {page < totalPages ? (
                     <Button asChild variant="outline" size="sm">
                       <Link
-                        to={buildCatalogPageHref({ q: activeQuery, category, tag: activeTag, platform, mirror, sort, page: page + 1 })}
+                        to={buildCatalogPageHref({
+                          locale,
+                          q: activeQuery,
+                          category,
+                          tag: activeTag,
+                          platform,
+                          mirror,
+                          sort,
+                          page: page + 1,
+                        })}
                         rel="next"
                       >
-                        <span>下一页</span>
+                        <span>{t("common.next")}</span>
                         <ChevronRight size={14} />
                       </Link>
                     </Button>
                   ) : (
                     <Button type="button" variant="outline" size="sm" disabled>
-                      <span>下一页</span>
+                      <span>{t("common.next")}</span>
                       <ChevronRight size={14} />
                     </Button>
                   )}

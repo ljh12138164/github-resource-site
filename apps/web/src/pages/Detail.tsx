@@ -17,14 +17,19 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
-import type { SoftwareListItem, SoftwarePackage } from "@openpick/shared/software";
+import { isChineseLocale, type SupportedLocale } from "@openpick/shared/i18n";
+import { getCategoryLabel, type SoftwareListItem, type SoftwarePackage } from "@openpick/shared/software";
+import { formatLicenseText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { DownloadGuide } from "../components/DownloadGuide.tsx";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
 import { InterfaceBadge, SoftwareCard } from "../components/SoftwareCard.tsx";
 import { getStarTrendRepositoryPath, StarTrend } from "../components/StarTrend.tsx";
+import { StreamingSummary } from "../components/StreamingSummary.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -51,21 +56,40 @@ import {
   formatStarCount,
   parsePlatforms,
 } from "../lib/format.ts";
-import { SITE_DEFAULT_TITLE, applyDetailSeo, buildDetailFaqItems } from "../lib/seo.ts";
+import { useLocale } from "../lib/locale.tsx";
+import { applyDetailSeo, buildCatalogUrl, buildDetailFaqItems, getSiteDefaultTitle } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
 
 type DetailResponse = InferResponseType<(typeof api.api.software)[":slug"]["$get"], 200>;
 type Item = DetailResponse["item"];
 
-function relatedReason(item: Item, entry: SoftwareListItem, platforms: ReturnType<typeof parsePlatforms>) {
-  const sharedTags = entry.tags.filter((tag) => item.tags.includes(tag)).slice(0, 2);
+function relatedReason(
+  item: Item,
+  entry: SoftwareListItem,
+  platforms: ReturnType<typeof parsePlatforms>,
+  locale: SupportedLocale,
+  t: TFunction,
+) {
+  const isZh = isChineseLocale(locale);
+  const sharedTags = entry.tags
+    .filter((tag) => item.tags.includes(tag))
+    .slice(0, 2)
+    .map((tag) => getTagLabel(tag, locale));
   const entryPlatforms = new Set(parsePlatforms(entry.platform).map(({ key }) => key));
   const sharedPlatforms = platforms.filter(({ key }) => entryPlatforms.has(key));
   return [
-    sharedTags.length ? `共同标签「${sharedTags.join("、")}」` : `同属「${item.category}」`,
-    sharedPlatforms.length ? `均支持 ${sharedPlatforms.map(({ key }) => key).join(" / ")}` : "",
-    entry.hasMirror ? "本站有网盘镜像" : "",
-  ].filter(Boolean).join(" · ");
+    sharedTags.length
+      ? t("detail.sharedTags", { tags: sharedTags.join(isZh ? "、" : ", ") })
+      : t("detail.sameCategory", { category: getCategoryLabel(item.category, locale) }),
+    sharedPlatforms.length
+      ? t("detail.sharedPlatforms", {
+          platforms: sharedPlatforms.map(({ key }) => key).join(" / "),
+        })
+      : "",
+    isZh && entry.hasMirror ? "本站有网盘镜像" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function formatIsoDate(value: string | null | undefined): string {
@@ -78,6 +102,8 @@ function formatIsoDate(value: string | null | undefined): string {
 export default function Detail() {
   const { slug = "" } = useParams();
   const location = useLocation();
+  const { t } = useTranslation();
+  const { locale, isZh, localizePath } = useLocale();
   const fromSearch =
     location.state &&
     typeof location.state === "object" &&
@@ -88,8 +114,11 @@ export default function Detail() {
 
   const initialData = useInitialData();
   const matchedDetail =
-    initialData?.route === "detail" && initialData.item.slug === slug ? initialData : null;
-  const matchedNotFound = initialData?.route === "not-found" && initialData.pathname === location.pathname;
+    initialData?.route === "detail" && initialData.item.slug === slug && initialData.locale === locale
+      ? initialData
+      : null;
+  const matchedNotFound =
+    initialData?.route === "not-found" && initialData.pathname === location.pathname && initialData.locale === locale;
 
   const [item, setItem] = useState<Item | null>(() => (matchedDetail?.item as Item | undefined) ?? null);
   const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
@@ -106,12 +135,14 @@ export default function Detail() {
   );
   const [osTab, setOsTab] = useState<string>("all");
   const [packagesOpen, setPackagesOpen] = useState<boolean>(() => {
-    if (!matchedDetail) return false;
-    return getCurrentMirrors(matchedDetail.item).length === 0;
+    if (!matchedDetail) return !isZh;
+    return !isZh || getCurrentMirrors(matchedDetail.item, locale).length === 0;
   });
   const [related, setRelated] = useState<SoftwareListItem[]>(() => matchedDetail?.related ?? []);
   const [device, setDevice] = useState<DetectedDevice | null>(null);
-  const [error, setError] = useState(() => (matchedNotFound ? "软件不存在或已下架" : ""));
+  const [error, setError] = useState(() =>
+    matchedNotFound ? t("detail.notFound") : "",
+  );
   const [loading, setLoading] = useState(!matchedDetail && !matchedNotFound);
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [snapshotProxyFailed, setSnapshotProxyFailed] = useState(false);
@@ -122,7 +153,9 @@ export default function Detail() {
   const downloadsSectionRef = useRef<HTMLDivElement>(null);
   const snapshotDialogRef = useRef<HTMLDialogElement>(null);
   const copyTimer = useRef<number | undefined>(undefined);
-  const skipInitialLoadRef = useRef(Boolean(matchedDetail || matchedNotFound));
+  const hydratedKeyRef = useRef<string>(
+    matchedDetail || matchedNotFound ? `${slug}:${locale}` : "",
+  );
 
   // Reset scroll when switching projects while preserving direct section links.
   useEffect(() => {
@@ -134,15 +167,14 @@ export default function Detail() {
 
   useEffect(() => {
     let active = true;
-    void detectClientDevice().then((detected) => {
+    void detectClientDevice(locale).then((detected) => {
       if (active) setDevice(detected);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [locale]);
 
-  // Sticky mini action bar appears once hero header scrolls out of view
   useEffect(() => {
     setStickyBarVisible(false);
     const el = heroCardRef.current;
@@ -159,16 +191,19 @@ export default function Detail() {
   }, [item?.slug, loading]);
 
   useEffect(() => {
-    if (skipInitialLoadRef.current) {
-      skipInitialLoadRef.current = false;
+    const loadKey = `${slug}:${locale}`;
+    if (hydratedKeyRef.current === loadKey) {
+      hydratedKeyRef.current = "";
       if (matchedDetail) {
-        applyDetailSeo(matchedDetail.item, matchedDetail.packages);
+        applyDetailSeo(matchedDetail.item, matchedDetail.packages, locale);
       }
       return () => {
-        document.title = SITE_DEFAULT_TITLE;
+        document.title = getSiteDefaultTitle(locale);
         window.clearTimeout(copyTimer.current);
       };
     }
+    hydratedKeyRef.current = "";
+
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -180,14 +215,17 @@ export default function Detail() {
     setReleaseNotesHtml("");
     setRawReleaseNotesOpen(false);
     setOsTab("all");
-    setPackagesOpen(false);
+    setPackagesOpen(!isZh);
     setRelated([]);
     setCopiedKey("");
 
     async function load() {
       try {
-        const response = await api.api.software[":slug"].$get({ param: { slug } });
-        if (!response.ok) throw new Error(await responseError(response));
+        const response = await api.api.software[":slug"].$get({
+          param: { slug },
+          query: { lang: locale },
+        });
+        if (!response.ok) throw new Error(await responseError(response, locale));
         const data = await response.json();
         if (!cancelled) {
           setItem(data.item);
@@ -198,12 +236,18 @@ export default function Detail() {
           setReleaseNotesSummaryHtml(data.releaseNotesSummaryHtml ?? "");
           setReleaseNotesHtml(data.releaseNotesHtml ?? "");
           setContentTab(data.aiSummaryHtml ? "summary" : "readme");
-          setPackagesOpen(getCurrentMirrors(data.item).length === 0);
+          setPackagesOpen(!isZh || getCurrentMirrors(data.item, locale).length === 0);
           setRelated(data.related ?? []);
-          applyDetailSeo(data.item, loadedPkgs);
+          applyDetailSeo(data.item, loadedPkgs, locale);
         }
       } catch (reason) {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : "读取失败，请刷新重试。");
+        if (!cancelled) {
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : t("detail.loadFailed"),
+          );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -212,10 +256,10 @@ export default function Detail() {
     void load();
     return () => {
       cancelled = true;
-      document.title = SITE_DEFAULT_TITLE;
+      document.title = getSiteDefaultTitle(locale);
       window.clearTimeout(copyTimer.current);
     };
-  }, [slug]);
+  }, [slug, locale, isZh, matchedDetail, t]);
 
   async function copyText(text: string, key: string) {
     try {
@@ -274,17 +318,26 @@ export default function Detail() {
     });
   }, [latestVersionPackages, osTab, recommendedIdSet]);
 
-  const itemMirrors = useMemo(() => getCurrentMirrors(item), [item]);
-  const previousMirrors = useMemo(() => getAvailableMirrors(item).flatMap((mirror) => {
-    const version = item?.mirrorVersions?.[mirror.kind];
-    return version && version !== item?.version ? [{ ...mirror, version }] : [];
-  }), [item]);
+  const itemMirrors = useMemo(
+    () => (isZh ? getCurrentMirrors(item, locale) : []),
+    [isZh, item, locale],
+  );
+  const previousMirrors = useMemo(
+    () =>
+      isZh
+        ? getAvailableMirrors(item, locale).flatMap((mirror) => {
+            const version = item?.mirrorVersions?.[mirror.kind];
+            return version && version !== item?.version ? [{ ...mirror, version }] : [];
+          })
+        : [],
+    [isZh, item, locale],
+  );
 
-  /** 首屏/吸顶条/侧边栏主推下载目标：严格按 迅雷网盘 > 百度网盘 优先，有适配包优先带 packageId */
+  /** Only Chinese visitors get China-region netdisk actions (Xunlei > Baidu). */
   const primaryMirrorAction = useMemo(() => {
-    if (!item) return null;
+    if (!item || !isZh) return null;
     for (const pkg of recommendedPackages) {
-      const pkgMirrors = getAvailableMirrors(pkg);
+      const pkgMirrors = getAvailableMirrors(pkg, locale);
       if (pkgMirrors[0]) {
         return {
           channel: pkgMirrors[0].kind as DownloadChannelKind,
@@ -305,21 +358,22 @@ export default function Detail() {
       };
     }
     return null;
-  }, [item, recommendedPackages, itemMirrors]);
+  }, [isZh, item, locale, recommendedPackages, itemMirrors]);
 
   const parsedPlatforms = useMemo(() => (item ? parsePlatforms(item.platform) : []), [item]);
   const interfaceType = useMemo(() => (item ? detectSoftwareInterface(item) : null), [item]);
   const starTrendRepositoryPath = item ? getStarTrendRepositoryPath(item.repositoryUrl) : null;
-  const pushedLabel = formatRelativeTime(item?.pushedAt);
+  const pushedLabel = formatRelativeTime(item?.pushedAt, locale);
   const verifiedDate = formatIsoDate(item?.updatedAt);
   const usingSnapshotProxy = Boolean(item?.previewProxyUrl && !snapshotProxyFailed);
   const snapshotSrc = usingSnapshotProxy ? item?.previewProxyUrl : item?.previewImageUrl;
   const hasSnapshot = Boolean(snapshotSrc && !snapshotBroken);
   const primaryRecommendedPkg = recommendedPackages[0] ?? null;
+  const displayName = item?.displayName?.trim() || item?.name || "";
 
   return (
     <div className="bg-paper">
-      {/* Sticky Mini Action Bar when scrolling long docs */}
+      {/* Sticky Mini Action Bar */}
       {item && (
         <div
           className={`fixed top-[58px] left-0 right-0 z-30 site-header border-b border-ink-faint transition-all duration-200 ${
@@ -335,10 +389,10 @@ export default function Detail() {
                 repositoryUrl={item.repositoryUrl}
                 avatarUrl={item.avatarUrl}
                 avatarProxyUrl={item.avatarProxyUrl}
-                name={item.name}
+                name={displayName}
                 className="w-7 h-7 p-0.5 rounded-lg shrink-0"
               />
-              <span className="font-bold text-sm text-ink truncate">{item.name}</span>
+              <span className="font-bold text-sm text-ink truncate">{displayName}</span>
               {interfaceType && <InterfaceBadge type={interfaceType} className="hidden sm:inline-flex" />}
               <Badge variant="mono" className="hidden sm:inline-flex">
                 {item.version}
@@ -368,11 +422,15 @@ export default function Detail() {
               ) : (
                 <Button type="button" size="xs" onClick={jumpToDownloads}>
                   <Download size={13} />
-                  <span>{packages.length > 0 ? `前往下载 (${packages.length})` : "前往下载"}</span>
+                  <span>
+                    {packages.length > 0
+                      ? t("detail.stickyDownloadsCount", { count: packages.length })
+                      : t("detail.stickyDownload")}
+                  </span>
                 </Button>
               )}
               <Button type="button" variant="secondary" size="xs" onClick={jumpToDownloads}>
-                <span>全部版本</span>
+                <span>{t("detail.allBuilds")}</span>
               </Button>
             </div>
           </div>
@@ -381,26 +439,29 @@ export default function Detail() {
 
       <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-6">
         {/* Clean Breadcrumb Navigation */}
-        <nav className="flex flex-wrap items-center justify-between gap-3 pb-5" aria-label="面包屑导航">
+        <nav
+          className="flex flex-wrap items-center justify-between gap-3 pb-5"
+          aria-label={t("detail.breadcrumbAria")}
+        >
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
             <Link
-              to={`/catalog${fromSearch}`}
+              to={localizePath(`/catalog${fromSearch}`)}
               className="inline-flex items-center gap-1 font-medium text-ink-muted hover:text-ink transition-colors"
             >
               <ArrowLeft size={14} />
-              <span>软件目录</span>
+              <span>{t("detail.catalogLink")}</span>
             </Link>
             {item && (
               <>
                 <ChevronRight size={13} className="opacity-50" />
                 <Link
-                  to={`/catalog?category=${encodeURIComponent(item.category)}`}
+                  to={buildCatalogUrl("", { category: item.category }, locale)}
                   className="hover:text-ink transition-colors"
                 >
-                  {item.category}
+                  {getCategoryLabel(item.category, locale)}
                 </Link>
                 <ChevronRight size={13} className="opacity-50" />
-                <span className="text-ink font-medium">{item.name}</span>
+                <span className="text-ink font-medium">{displayName}</span>
               </>
             )}
           </div>
@@ -412,7 +473,7 @@ export default function Detail() {
                 onClick={() =>
                   toggleCompareItem({
                     slug: item.slug,
-                    name: item.name,
+                    name: displayName,
                     category: item.category,
                     repositoryUrl: item.repositoryUrl,
                     avatarUrl: item.avatarUrl,
@@ -426,7 +487,11 @@ export default function Detail() {
                 }`}
               >
                 {isCompareSelected(item.slug) ? <Check size={13} /> : <Scale size={13} />}
-                <span>{isCompareSelected(item.slug) ? "已加入对比" : "加入对比"}</span>
+                <span>
+                  {isCompareSelected(item.slug)
+                    ? t("detail.inCompare")
+                    : t("detail.compare")}
+                </span>
               </button>
               <button
                 type="button"
@@ -436,12 +501,12 @@ export default function Detail() {
                 {copiedKey === "page-url" ? (
                   <>
                     <Check size={13} className="text-verified-text" />
-                    <span className="text-verified-text">已复制链接</span>
+                    <span className="text-verified-text">{t("detail.copiedLink")}</span>
                   </>
                 ) : (
                   <>
                     <Copy size={13} />
-                    <span>复制链接</span>
+                    <span>{t("detail.copyLink")}</span>
                   </>
                 )}
               </button>
@@ -458,7 +523,9 @@ export default function Detail() {
           <Card className="flex flex-wrap items-center justify-between gap-4 p-6 text-sm font-medium text-ink" role="alert">
             <span>{error}</span>
             <Button asChild variant="outline" size="sm">
-              <Link to="/catalog">回到软件目录</Link>
+              <Link to={localizePath("/catalog")}>
+                {t("detail.backToCatalog")}
+              </Link>
             </Button>
           </Card>
         ) : (
@@ -467,7 +534,6 @@ export default function Detail() {
               <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_316px] gap-6 items-start">
                 {/* Main Left Column */}
                 <div className="flex flex-col gap-5 min-w-0">
-                  {/* Primary Header & Netdisk-First Direct Action Housing */}
                   <div ref={heroCardRef}>
                     <section
                       className="surface-card rounded-2xl p-6 max-[720px]:p-4 flex flex-col gap-5"
@@ -479,23 +545,24 @@ export default function Detail() {
                           repositoryUrl={item.repositoryUrl}
                           avatarUrl={item.avatarUrl}
                           avatarProxyUrl={item.avatarProxyUrl}
-                          name={item.name}
+                          name={displayName}
                           eager
                           className="shrink-0 w-15 h-15 p-2 max-[720px]:w-12 max-[720px]:h-12"
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h1 id="detail-heading" className="detail-title m-0 font-bold text-ink [overflow-wrap:anywhere]">
-                              {item.name}
+                              {displayName}
                             </h1>
                             {interfaceType && <InterfaceBadge type={interfaceType} verbose />}
                             <Badge variant="mono">{item.version}</Badge>
-                            <Link to={`/catalog?category=${encodeURIComponent(item.category)}`}>
-                              <Badge className="hover:border-border-hover hover:text-ink">{item.category}</Badge>
+                            <Link to={buildCatalogUrl("", { category: item.category }, locale)}>
+                              <Badge className="hover:border-border-hover hover:text-ink">
+                                {getCategoryLabel(item.category, locale)}
+                              </Badge>
                             </Link>
                           </div>
 
-                          {/* Self-contained citable overview for GEO & users */}
                           <p className="mt-2 mb-0 text-[15px] leading-[1.68] text-ink-muted">
                             {item.summary}
                           </p>
@@ -505,7 +572,7 @@ export default function Detail() {
                               {parsedPlatforms.map((plat) => (
                                 <Link
                                   key={plat.key}
-                                  to={`/catalog?platform=${encodeURIComponent(plat.key)}`}
+                                  to={localizePath(`/catalog?platform=${encodeURIComponent(plat.key)}`)}
                                   className="px-2 py-0.5 rounded-md border border-ink-faint bg-well font-mono text-[11px] text-ink-muted hover:border-border-hover hover:text-ink transition-colors"
                                 >
                                   {plat.key}
@@ -514,7 +581,9 @@ export default function Detail() {
                               {verifiedDate && (
                                 <span className="ml-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted">
                                   <ShieldCheck size={12} className="text-verified-text shrink-0" aria-hidden="true" />
-                                  <span>资料更新于 {verifiedDate}</span>
+                                  <span>
+                                    {t("detail.syncedDate", { date: verifiedDate })}
+                                  </span>
                                 </span>
                               )}
                             </div>
@@ -522,7 +591,7 @@ export default function Detail() {
                         </div>
                       </div>
 
-                      {/* Netdisk-First Direct Action Bar */}
+                      {/* Primary Action Bar */}
                       <div className="pt-4 border-t border-ink-faint flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2.5">
                           {primaryMirrorAction ? (
@@ -562,7 +631,7 @@ export default function Detail() {
                             <>
                               <Button type="button" size="sm" onClick={jumpToDownloads}>
                                 <Download size={14} />
-                                <span>前往下载</span>
+                                <span>{t("detail.downloadReleases")}</span>
                               </Button>
                               <Button asChild variant="secondary" size="sm">
                                 <a
@@ -572,7 +641,7 @@ export default function Detail() {
                                   onClick={recordLocalClick}
                                   {...umamiDownloadProps(item.slug, "official", "hero")}
                                 >
-                                  <span>GitHub Release</span>
+                                  <span>{t("common.githubRelease")}</span>
                                   <ExternalLink size={13} />
                                 </a>
                               </Button>
@@ -583,7 +652,7 @@ export default function Detail() {
                         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                           {device && device.os !== "Unknown" && recommendedPackages.length > 0 ? (
                             <span className="inline-flex items-center gap-1.5">
-                              <span>已适配</span>
+                              <span>{t("detail.detected")}</span>
                               <Badge variant="mono" className="text-signal-hover border-signal/35 bg-signal-bg">
                                 {device.label}
                               </Badge>
@@ -591,7 +660,11 @@ export default function Detail() {
                           ) : packages.length > 0 ? (
                             <span className="inline-flex items-center gap-1 font-mono">
                               <Package size={13} />
-                              <span>{packages.length} 个平台安装包</span>
+                              <span>
+                                {packages.length === 1
+                                  ? t("detail.packageCountSingular", { count: packages.length })
+                                  : t("detail.packageCountPlural", { count: packages.length })}
+                              </span>
                             </span>
                           ) : null}
                         </div>
@@ -599,13 +672,13 @@ export default function Detail() {
                     </section>
                   </div>
 
-                  {/* Content Card: Both AI Summary & Original README stay in SSR DOM for full SEO/GEO indexing */}
+                  {/* Content Card: AI Summary (Streaming on 1st visit per slug+locale) & Original README */}
                   <Card className="p-6 max-[720px]:p-4">
                     <div className="pb-4 mb-5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-3">
                       <div
                         className="inline-flex flex-wrap items-center gap-1.5"
                         role="tablist"
-                        aria-label="软件介绍内容切换"
+                        aria-label={t("detail.overviewTabsAria")}
                       >
                         <button
                           type="button"
@@ -618,7 +691,7 @@ export default function Detail() {
                             contentTab === "summary" ? "text-ink" : "text-ink-muted hover:text-ink"
                           }`}
                         >
-                          中文介绍与导读
+                          {t("detail.tabSummary")}
                         </button>
                         <button
                           type="button"
@@ -631,7 +704,7 @@ export default function Detail() {
                             contentTab === "readme" ? "text-ink" : "text-ink-muted hover:text-ink"
                           }`}
                         >
-                          原版 README
+                          {t("detail.tabReadme")}
                         </button>
                       </div>
 
@@ -641,7 +714,7 @@ export default function Detail() {
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        <span>GitHub 原文</span>
+                        <span>{t("detail.sourceRepo")}</span>
                         <ArrowUpRight size={13} />
                       </a>
                     </div>
@@ -651,15 +724,23 @@ export default function Detail() {
                       role="tabpanel"
                       className={contentTab === "summary" ? "" : "hidden"}
                     >
-                      <h2 className="sr-only">{item.name} 是什么？中文介绍与核心功能</h2>
+                      <h2 className="sr-only">
+                        {t("detail.summaryHeading", { name: displayName })}
+                      </h2>
                       {aiSummaryHtml ? (
                         <div className="max-w-[70ch]">
-                          <ReadmeViewer html={aiSummaryHtml} />
+                          <StreamingSummary
+                            key={`${item.slug}:${locale}`}
+                            slug={item.slug}
+                            locale={locale}
+                            html={aiSummaryHtml}
+                            enabled={contentTab === "summary"}
+                          />
                         </div>
                       ) : (
                         <div className="py-6 flex flex-col items-start gap-3 text-sm text-ink-muted">
                           <p className="m-0">
-                            中文导读正在整理中，你可以先切换查看「原版 README」或直接滚动至下方下载安装包。
+                            {t("detail.summaryPending")}
                           </p>
                           <Button
                             type="button"
@@ -667,7 +748,7 @@ export default function Detail() {
                             size="sm"
                             onClick={() => setContentTab("readme")}
                           >
-                            查看原版 README
+                            {t("detail.viewOriginalReadme")}
                           </Button>
                         </div>
                       )}
@@ -678,27 +759,32 @@ export default function Detail() {
                       role="tabpanel"
                       className={contentTab === "readme" ? "" : "hidden"}
                     >
-                      <h2 className="sr-only">{item.name} 原版 README 使用文档</h2>
+                      <h2 className="sr-only">
+                        {t("detail.readmeHeading", { name: displayName })}
+                      </h2>
                       <ReadmeViewer html={readmeHtml} />
                     </section>
                   </Card>
 
                   {starTrendRepositoryPath && (
-                    <StarTrend key={item.slug} repoPath={starTrendRepositoryPath} />
+                    <StarTrend key={`${item.slug}:${locale}`} repoPath={starTrendRepositoryPath} />
                   )}
 
-                  {/* Software UI Snapshot Showcase (Instrument Monitor + Lightbox zoom) */}
+                  {/* Software UI Snapshot Showcase */}
                   {hasSnapshot && (
                     <section
                       className="instrument-housing rack-ticks rounded-2xl overflow-hidden text-ink"
-                      aria-label="软件界面快照"
+                      aria-label={t("detail.snapshotAria")}
                     >
-                      <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80" aria-hidden="true" />
+                      <div
+                        className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
+                        aria-hidden="true"
+                      />
                       <div className="px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="led-dot !size-1.5 shrink-0" aria-hidden="true" />
                           <span className="truncate text-xs font-semibold text-ink">
-                            {item.name} · 界面快照
+                            {displayName} · {t("detail.previewLabel")}
                           </span>
                         </div>
                         <button
@@ -708,7 +794,7 @@ export default function Detail() {
                           className="keycap-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0"
                         >
                           <Maximize2 size={11} />
-                          <span>放大查看</span>
+                          <span>{t("detail.zoom")}</span>
                         </button>
                       </div>
                       <div className="p-3 bg-paper-dim/60">
@@ -717,11 +803,11 @@ export default function Detail() {
                           aria-haspopup="dialog"
                           onClick={() => snapshotDialogRef.current?.showModal()}
                           className="instrument-screen group block w-full aspect-[16/10] max-h-[460px] rounded-xl p-2.5 text-left cursor-zoom-in"
-                          aria-label={`放大查看 ${item.name} 界面快照`}
+                          aria-label={t("detail.expandSnapshotAria", { name: displayName })}
                         >
                           <img
                             src={snapshotSrc}
-                            alt={`${item.name} 软件界面快照`}
+                            alt={t("detail.snapshotAlt", { name: displayName })}
                             loading="eager"
                             referrerPolicy={imageReferrerPolicy(snapshotSrc)}
                             onError={() => {
@@ -738,16 +824,21 @@ export default function Detail() {
                     </section>
                   )}
 
-                  {/* Release Notes / Changelog Card (AI Chinese Highlights + Optional Original Notes) */}
+                  {/* Release Notes / Changelog Card */}
                   {(releaseNotesSummaryHtml || releaseNotesHtml) && (
-                    <Card className="p-6 max-[720px]:p-4 flex flex-col gap-4" aria-label="版本更新日志">
+                    <Card
+                      className="p-6 max-[720px]:p-4 flex flex-col gap-4"
+                      aria-label={t("detail.releaseNotesAria")}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-ink-faint">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="m-0 text-base font-bold text-ink">版本更新日志</h2>
+                          <h2 className="m-0 text-base font-bold text-ink">
+                            {t("detail.releaseHighlights")}
+                          </h2>
                           <Badge variant="mono">{item.releaseNotesVersion || item.version}</Badge>
                           {releaseNotesSummaryHtml && (
                             <Badge className="bg-signal-bg text-signal-hover border-signal/35 text-[11px]">
-                              中文亮点摘要
+                              {t("detail.aiHighlights")}
                             </Badge>
                           )}
                         </div>
@@ -757,7 +848,11 @@ export default function Detail() {
                             onClick={() => setRawReleaseNotesOpen((prev) => !prev)}
                             className="keycap-secondary inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-ink-muted hover:text-ink cursor-pointer"
                           >
-                            <span>{rawReleaseNotesOpen ? "收起原版日志" : "查看原版 Release Notes"}</span>
+                            <span>
+                              {rawReleaseNotesOpen
+                                ? t("detail.hideUpstreamNotes")
+                                : t("detail.viewRawReleaseNotes")}
+                            </span>
                             <ChevronDown
                               size={14}
                               className={`transition-transform duration-150 ${rawReleaseNotesOpen ? "rotate-180" : ""}`}
@@ -778,23 +873,25 @@ export default function Detail() {
 
                       {releaseNotesSummaryHtml && releaseNotesHtml && rawReleaseNotesOpen && (
                         <div className="pt-4 border-t border-ink-faint max-w-[70ch]">
-                          <div className="mb-2 text-xs font-mono text-ink-muted">原版 GitHub Release Notes</div>
+                          <div className="mb-2 text-xs font-mono text-ink-muted">
+                            {t("detail.upstreamReleaseNotes")}
+                          </div>
                           <ReadmeViewer html={releaseNotesHtml} />
                         </div>
                       )}
                     </Card>
                   )}
 
-                  {/* Dedicated Lower Download Section (Hardware Download Bay) */}
+                  {/* Lower Download Section */}
                   <div id="downloads" ref={downloadsSectionRef} className="scroll-mt-[120px]">
                     <section
                       className="surface-card rounded-2xl p-6 max-[720px]:p-4 flex flex-col gap-4"
-                      aria-label="下载安装包"
+                      aria-label={t("detail.downloadsAria")}
                     >
                       <div className="pb-3.5 border-b border-ink-faint flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
                         <div className="flex items-center gap-2 min-w-0 max-w-full">
                           <h2 className="m-0 text-sm font-bold text-ink truncate">
-                            {item.name} 下载
+                            {t("detail.downloadSectionTitle", { name: displayName })}
                           </h2>
                           {item.version && (
                             <Badge variant="mono" className="inline-block max-w-[40%] truncate" title={item.version}>
@@ -815,7 +912,7 @@ export default function Detail() {
                         </a>
                       </div>
 
-                      {previousMirrors.length > 0 && (
+                      {isZh && previousMirrors.length > 0 && (
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="text-ink-muted">旧版网盘下载</span>
                           {previousMirrors.map((mirror) => (
@@ -834,7 +931,7 @@ export default function Detail() {
                         </div>
                       )}
 
-                      {itemMirrors.length > 0 ? (
+                      {isZh && itemMirrors.length > 0 ? (
                         <div className="flex flex-col gap-3.5">
                           <div className="instrument-screen rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-ink-muted leading-relaxed">
                             <Zap size={13} className="text-verified-text shrink-0" aria-hidden="true" />
@@ -855,7 +952,7 @@ export default function Detail() {
                             {itemMirrors.map((mirror, idx) => {
                               const mirrorPkgId =
                                 primaryRecommendedPkg &&
-                                getAvailableMirrors(primaryRecommendedPkg).some((m) => m.kind === mirror.kind)
+                                getAvailableMirrors(primaryRecommendedPkg, locale).some((m) => m.kind === mirror.kind)
                                   ? primaryRecommendedPkg.id
                                   : undefined;
                               return (
@@ -923,7 +1020,9 @@ export default function Detail() {
                               {...umamiDownloadProps(item.slug, "official", "recommend")}
                             >
                               <Download size={14} />
-                              <span>官方直链 ({primaryRecommendedPkg.format})</span>
+                              <span>
+                                {t("detail.officialDownloadFormat", { format: primaryRecommendedPkg.format })}
+                              </span>
                             </a>
                           </Button>
                         </div>
@@ -938,7 +1037,7 @@ export default function Detail() {
                               {...umamiDownloadProps(item.slug, "official", "recommend")}
                             >
                               <Download size={14} />
-                              <span>前往 GitHub 官方下载</span>
+                              <span>{t("detail.downloadOnGithub")}</span>
                               <ArrowUpRight size={14} />
                             </a>
                           </Button>
@@ -950,13 +1049,16 @@ export default function Detail() {
                         platformMatchesDevice(item.platform, device.os) === false &&
                         recommendedPackages.length === 0 && (
                           <div className="px-3.5 py-2.5 rounded-xl border border-signal/30 bg-signal-bg/60 text-xs leading-relaxed text-ink-muted">
-                            <strong className="text-ink">系统提示：</strong>当前检测到你正在使用{" "}
-                            <span className="font-mono font-semibold text-ink">{device.label}</span>，此软件主要支持{" "}
-                            <strong className="text-ink">{item.platform}</strong>。
+                            <strong className="text-ink">{t("detail.platformNoteLabel")} </strong>
+                            {t("detail.platformNoteFull", {
+                              device: device.label,
+                              name: displayName,
+                              platform: item.platform,
+                            })}
                           </div>
                         )}
 
-                      {/* Compact Collapsible Official Packages & SHA-256 List (stays in SSR DOM) */}
+                      {/* Official Packages & SHA-256 List */}
                       {latestVersionPackages.length > 0 && (
                         <div className="pt-3 border-t border-ink-faint flex flex-col gap-3">
                           <button
@@ -967,7 +1069,9 @@ export default function Detail() {
                           >
                             <span className="inline-flex items-center gap-2">
                               <Package size={13} className="text-signal shrink-0" aria-hidden="true" />
-                              <span>全部 {latestVersionPackages.length} 个平台安装包（GitHub 官方直链）</span>
+                              <span>
+                                {t("detail.allOfficialBuilds", { count: latestVersionPackages.length })}
+                              </span>
                             </span>
                             <ChevronDown
                               size={15}
@@ -987,7 +1091,7 @@ export default function Detail() {
                                     osTab === "all" ? "text-ink font-semibold" : "text-ink-muted hover:text-ink"
                                   }`}
                                 >
-                                  全部 ({latestVersionPackages.length})
+                                  {t("common.all")} ({latestVersionPackages.length})
                                 </button>
                                 {availableOsTabs.map((osName) => (
                                   <button
@@ -1017,7 +1121,7 @@ export default function Detail() {
                                     <div className="min-w-0 flex flex-wrap items-center gap-2">
                                       {isRecommended && (
                                         <Badge className="bg-signal/15 text-signal-hover border-signal/35 text-[11px]">
-                                          适配当前设备
+                                          {t("detail.recommended")}
                                         </Badge>
                                       )}
                                       <span className="font-mono text-[13px] font-medium text-ink break-all">
@@ -1035,9 +1139,9 @@ export default function Detail() {
                                           type="button"
                                           onClick={() => void copyText(pkg.sha256, copyId)}
                                           className="font-mono text-ink-muted hover:text-ink underline underline-offset-2 cursor-pointer"
-                                          title={`SHA-256 校验值（建议对照发布页核验）: ${pkg.sha256}`}
+                                          title={t("detail.copyShaTitle", { sha: pkg.sha256 })}
                                         >
-                                          {copiedKey === copyId ? "已复制" : "SHA-256 校验"}
+                                          {copiedKey === copyId ? t("common.copied") : t("detail.shaButton")}
                                         </button>
                                       )}
                                       <Button asChild variant="secondary" size="xs">
@@ -1048,7 +1152,7 @@ export default function Detail() {
                                           onClick={recordLocalClick}
                                           {...umamiDownloadProps(item.slug, "official", "list")}
                                         >
-                                          官方直链
+                                          {t("detail.downloadBtn")}
                                         </a>
                                       </Button>
                                     </div>
@@ -1064,13 +1168,13 @@ export default function Detail() {
 
                   {/* Visible FAQ Section synchronized with FAQPage JSON-LD */}
                   {(() => {
-                    const faqItems = buildDetailFaqItems(item, packages);
+                    const faqItems = buildDetailFaqItems(item, packages, locale);
                     return (
                       <section aria-labelledby="detail-faq-heading">
                         <Card className="p-5 sm:p-6 flex flex-col gap-3">
                           <div className="pb-2.5 border-b border-ink-faint">
                             <h2 id="detail-faq-heading" className="m-0 text-base font-bold tracking-tight text-ink">
-                              关于 {item.name} 的常见问题
+                              {t("detail.faqHeading", { name: displayName })}
                             </h2>
                           </div>
                           <dl className="m-0 divide-y divide-ink-faint">
@@ -1086,23 +1190,26 @@ export default function Detail() {
                     );
                   })()}
 
-                  {/* Clean Topic Tags Section below main content */}
+                  {/* Clean Topic Tags Section */}
                   {item.tags && item.tags.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="text-xs font-semibold text-ink-muted">相关标签：</span>
+                      <span className="text-xs font-semibold text-ink-muted">
+                        {t("detail.topicsLabel")}
+                      </span>
                       {item.tags.map((tag) => (
-                        <Link key={tag} to={`/catalog?tag=${encodeURIComponent(tag)}`}>
-                          <Badge className="hover:border-border-hover hover:text-ink">#{tag}</Badge>
+                        <Link key={tag} to={localizePath(`/catalog?tag=${encodeURIComponent(tag)}`)}>
+                          <Badge className="hover:border-border-hover hover:text-ink">
+                            #{getTagLabel(tag, locale)}
+                          </Badge>
                         </Link>
                       ))}
                     </div>
                   )}
                 </div>
 
-                {/* Right Sticky Sidebar: Instrument Spec Console */}
+                {/* Right Sticky Sidebar */}
                 <aside className="flex flex-col gap-5 lg:sticky lg:top-[76px]">
                   <section className="surface-card rounded-2xl p-5 flex flex-col gap-5">
-                    {/* Recessed GitHub Stars telemetry screen */}
                     <div className="instrument-screen rounded-xl p-3.5">
                       <div className="flex items-center gap-2">
                         <Star size={19} className="text-star fill-star shrink-0" aria-hidden="true" />
@@ -1111,20 +1218,23 @@ export default function Detail() {
                         </span>
                       </div>
                       <div className="mt-1.5 font-mono text-[11px] text-ink-muted">
-                        GitHub Stars{pushedLabel ? ` · 活跃于 ${pushedLabel}` : ""}
+                        GitHub Stars{pushedLabel ? ` · ${t("detail.activeAt", { date: pushedLabel })}` : ""}
                       </div>
                       {starTrendRepositoryPath && (
-                        <a href="#star-trend" className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-signal-hover transition-colors">
-                          查看 Star 趋势 <ChevronDown size={13} aria-hidden="true" />
+                        <a
+                          href="#star-trend"
+                          className="mt-2 inline-flex items-center gap-1 text-xs text-ink-muted hover:text-signal-hover transition-colors"
+                        >
+                          {t("detail.viewStarHistory")}{" "}
+                          <ChevronDown size={13} aria-hidden="true" />
                         </a>
                       )}
                     </div>
 
-                    {/* Leader-line Specs */}
                     <dl className="m-0 flex flex-col gap-2.5 text-xs">
                       {interfaceType && (
                         <div className="flex items-center">
-                          <dt className="text-ink-muted shrink-0">界面形态</dt>
+                          <dt className="text-ink-muted shrink-0">{t("detail.metaInterface")}</dt>
                           <span className="leader-line" aria-hidden="true" />
                           <dd className="m-0 shrink-0">
                             <InterfaceBadge type={interfaceType} verbose />
@@ -1132,40 +1242,44 @@ export default function Detail() {
                         </div>
                       )}
                       <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">所属分类</dt>
+                        <dt className="text-ink-muted shrink-0">{t("detail.metaCategory")}</dt>
                         <span className="leader-line" aria-hidden="true" />
                         <dd className="m-0 font-semibold text-ink shrink-0">
                           <Link
                             className="hover:text-signal-hover transition-colors"
-                            to={`/catalog?category=${encodeURIComponent(item.category)}`}
+                            to={buildCatalogUrl("", { category: item.category }, locale)}
                           >
-                            {item.category}
+                            {getCategoryLabel(item.category, locale)}
                           </Link>
                         </dd>
                       </div>
                       <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">开源协议</dt>
+                        <dt className="text-ink-muted shrink-0">{t("detail.metaLicense")}</dt>
                         <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">{item.license}</dd>
-                      </div>
-                      <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">国内镜像</dt>
-                        <span className="leader-line" aria-hidden="true" />
-                        <dd className="m-0 text-ink text-right">
-                          {itemMirrors.map((m) => m.label).join(" / ") || "暂无"}
+                        <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">
+                          {formatLicenseText(item.license, locale)}
                         </dd>
                       </div>
+                      {isZh && (
+                        <div className="flex items-center">
+                          <dt className="text-ink-muted shrink-0">国内镜像</dt>
+                          <span className="leader-line" aria-hidden="true" />
+                          <dd className="m-0 text-ink text-right">
+                            {itemMirrors.map((m) => m.label).join(" / ") || "暂无"}
+                          </dd>
+                        </div>
+                      )}
                       <div className="flex items-center">
-                        <dt className="text-ink-muted shrink-0">本站点击</dt>
+                        <dt className="text-ink-muted shrink-0">{t("detail.metaClicks")}</dt>
                         <span className="leader-line" aria-hidden="true" />
                         <dd className="m-0 font-mono tabular-nums text-ink shrink-0">
-                          {formatExactNumber(item.clickCount)} 次
+                          {t("detail.clicksValue", { count: formatExactNumber(item.clickCount) })}
                         </dd>
                       </div>
                     </dl>
 
                     <DownloadGuide
-                      key={item.slug}
+                      key={`${item.slug}:${locale}`}
                       slug={item.slug}
                       version={item.version}
                       officialUrl={item.officialUrl}
@@ -1194,32 +1308,37 @@ export default function Detail() {
                       ) : (
                         <Button type="button" size="default" className="w-full" onClick={jumpToDownloads}>
                           <Download size={15} />
-                          <span>前往下载安装包</span>
+                          <span>{t("detail.goToDownloads")}</span>
                         </Button>
                       )}
                       <Button asChild variant="secondary" size="sm" className="w-full">
                         <a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer">
-                          <span>访问 GitHub 仓库</span>
+                          <span>{t("detail.viewGithubRepo")}</span>
                           <ArrowUpRight size={14} />
                         </a>
                       </Button>
                     </div>
                     <p className="m-0 pt-3 border-t border-ink-faint text-[11px] leading-relaxed text-ink-muted">
-                      软件版权与许可归属原开源项目作者。国内网盘镜像均同步自 GitHub 官方发布页，纯净原包无二次捆绑。
+                      {t("detail.footerDisclaimer")}
                     </p>
                   </section>
                 </aside>
               </div>
 
               {related.length > 0 && (
-                <section className="mt-12 pt-8 pb-8 border-t border-ink-faint" aria-label="同类开源软件推荐">
+                <section
+                  className="mt-12 pt-8 pb-8 border-t border-ink-faint"
+                  aria-label={t("detail.similarAria")}
+                >
                   <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
-                    <h2 className="m-0 text-lg font-bold tracking-tight text-ink">更多同类开源软件</h2>
+                    <h2 className="m-0 text-lg font-bold tracking-tight text-ink">
+                      {t("detail.similarTitle")}
+                    </h2>
                     <Link
                       className="text-xs font-semibold text-signal hover:underline underline-offset-4 transition-colors"
-                      to={`/catalog?category=${encodeURIComponent(item.category)}`}
+                      to={buildCatalogUrl("", { category: item.category }, locale)}
                     >
-                      查看「{item.category}」全部 →
+                      {t("detail.browseAllCategory", { category: getCategoryLabel(item.category, locale) })}
                     </Link>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -1228,7 +1347,8 @@ export default function Detail() {
                         key={entry.slug}
                         item={entry}
                         fromSearch={fromSearch}
-                        reason={relatedReason(item, entry, parsedPlatforms)}
+                        headingAs="h3"
+                        reason={relatedReason(item, entry, parsedPlatforms, locale, t)}
                       />
                     ))}
                   </div>
@@ -1248,28 +1368,33 @@ export default function Detail() {
           }}
           className="rack-dialog instrument-housing rack-ticks fixed inset-0 m-auto max-h-[90dvh] max-w-[92vw] flex-col overflow-hidden rounded-2xl p-0 text-ink open:flex"
         >
-          <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80" aria-hidden="true" />
+          <div
+            className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-signal to-transparent opacity-80"
+            aria-hidden="true"
+          />
           <div className="px-4 h-10 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="led-dot !h-1.5 !w-1.5 shrink-0" aria-hidden="true" />
               <h2 id="snapshot-dialog-title" className="m-0 truncate text-xs font-semibold">
-                {item.name} · 界面快照
+                {displayName} · {t("detail.previewLabel")}
               </h2>
             </div>
             <button
               type="button"
               onClick={() => snapshotDialogRef.current?.close()}
               className="keycap-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-muted hover:text-ink cursor-pointer shrink-0"
-              aria-label="关闭大图预览"
+              aria-label={t("detail.closePreviewAria")}
             >
-              <span aria-hidden="true" className="hidden sm:inline font-mono text-[10px]">ESC</span>
+              <span aria-hidden="true" className="hidden sm:inline font-mono text-[10px]">
+                ESC
+              </span>
               <X size={14} aria-hidden="true" />
             </button>
           </div>
           <div className="p-3 bg-paper-dim/70 min-h-0 flex-1 flex items-center justify-center">
             <img
               src={snapshotSrc}
-              alt={`${item.name} 软件界面快照`}
+              alt={t("detail.snapshotAlt", { name: displayName })}
               loading="lazy"
               referrerPolicy={imageReferrerPolicy(snapshotSrc)}
               className="max-w-full max-h-[calc(90dvh-4.125rem)] rounded-xl border border-ink-faint bg-well object-contain"

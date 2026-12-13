@@ -11,6 +11,28 @@
     "platform": "Windows / macOS / Linux / Android / iOS",
     "version": "v1.18.2",
     "officialUrl": "https://github.com/localsend/localsend/releases/tag/v1.18.2",
+    "translations": {
+      "en": {
+        "summary": "Share files and text across devices on your local network without internet servers.",
+        "shortRole": "LAN File Transfer"
+      },
+      "ja": {
+        "summary": "インターネットや外部サーバーを使わず、同一LAN内の端末間でファイルやテキストを共有できます。",
+        "shortRole": "LANファイル共有"
+      },
+      "ko": {
+        "summary": "인터넷이나 외부 서버 없이 로컬 네트워크에서 기기 간 파일과 텍스트를 공유합니다.",
+        "shortRole": "LAN 파일 공유"
+      },
+      "es": {
+        "summary": "Comparte archivos y texto entre dispositivos de tu red local sin internet ni servidores externos.",
+        "shortRole": "Transferencia LAN"
+      },
+      "de": {
+        "summary": "Dateien und Texte im lokalen Netzwerk direkt zwischen Geräten teilen – ohne Internet oder Cloud-Server.",
+        "shortRole": "LAN-Dateitransfer"
+      }
+    },
     "published": true
   },
   {
@@ -25,6 +47,28 @@
     "platform": "Windows",
     "version": "v2.1.4",
     "officialUrl": "https://github.com/Flow-Launcher/Flow.Launcher/releases/tag/v2.1.4",
+    "translations": {
+      "en": {
+        "summary": "Keyboard-driven quick launcher to search apps, files, and community plugins on Windows.",
+        "shortRole": "Windows App Launcher"
+      },
+      "ja": {
+        "summary": "キーボード操作でアプリ、ローカルファイル、コミュニティプラグインを素早く検索できるWindows向けランチャー。",
+        "shortRole": "Windowsランチャー"
+      },
+      "ko": {
+        "summary": "키보드 단축키로 앱, 로컬 파일, 플러그인을 빠르게 검색하는 Windows용 오픈소스 런처입니다.",
+        "shortRole": "Windows 앱 런처"
+      },
+      "es": {
+        "summary": "Lanzador rápido por teclado para buscar aplicaciones, archivos y complementos en Windows.",
+        "shortRole": "Lanzador para Windows"
+      },
+      "de": {
+        "summary": "Tastaturgestützter Schnellstarter zum Durchsuchen von Apps, Dateien und Community-Plugins unter Windows.",
+        "shortRole": "Windows App-Launcher"
+      }
+    },
     "published": true
   },
   {
@@ -39,6 +83,28 @@
     "platform": "Windows",
     "version": "v26.10r6392",
     "officialUrl": "https://github.com/zufuliu/notepad4/releases/tag/v26.10r6392",
+    "translations": {
+      "en": {
+        "summary": "Lightweight native Windows text and source code editor with syntax highlighting and encoding tools.",
+        "shortRole": "Lightweight Code Editor"
+      },
+      "ja": {
+        "summary": "シンタックスハイライトや文字コード変換に対応した軽快なWindows向けテキスト・コードエディタ。",
+        "shortRole": "軽量コードエディタ"
+      },
+      "ko": {
+        "summary": "구문 강조와 인코딩 변환을 지원하는 가벼운 네이티브 Windows 텍스트 및 코드 편집기입니다.",
+        "shortRole": "경량 코드 편집기"
+      },
+      "es": {
+        "summary": "Editor nativo ligero de texto y código para Windows con resaltado de sintaxis y herramientas de codificación.",
+        "shortRole": "Editor de código ligero"
+      },
+      "de": {
+        "summary": "Leichtgewichtiger nativer Windows-Text- und Code-Editor mit Syntaxhervorhebung und Kodierungstools.",
+        "shortRole": "Schlanker Code-Editor"
+      }
+    },
     "published": true
   }
 ]

@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import { defineHandler } from "nitro";
+import { buildHreflangAlternates, SUPPORTED_LOCALES } from "@openpick/shared/i18n";
 import { collections, db, software } from "@openpick/server-core/db";
 import { buildCompareHref, curatedComparisons } from "../../src/lib/compare-url.ts";
 import { collectionOrder, matchCollectionItems } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
-import { buildCatalogUrl } from "../../src/lib/seo.ts";
+import { buildCatalogUrl, THIN_CATEGORY_THRESHOLD } from "../../src/lib/seo.ts";
 
 const SITEMAP_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
@@ -17,8 +18,35 @@ function escapeXml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
-function urlNode(loc: string, lastmod: string, changefreq: string, priority: string): string {
-  return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n${lastmod ? `    <lastmod>${lastmod}</lastmod>\n` : ""}    <changefreq>${changefreq}</changefreq>\n    <priority>${priority}</priority>\n  </url>`;
+function localizedUrlNodes(
+  origin: string,
+  strippedPathWithQuery: string,
+  lastmod: string,
+  changefreq: string,
+  priority: string,
+): string[] {
+  const alternates = buildHreflangAlternates(origin, strippedPathWithQuery);
+  const altLinks = alternates
+    .map(
+      (alt) =>
+        `    <xhtml:link rel="alternate" hreflang="${escapeXml(alt.hreflang)}" href="${escapeXml(alt.href)}" />`,
+    )
+    .join("\n");
+
+  return SUPPORTED_LOCALES.map((code) => {
+    const selfAlt = alternates.find((a) => a.hreflang === (code === "zh" ? "zh-Hans" : code)) ?? alternates[0]!;
+    return [
+      "  <url>",
+      `    <loc>${escapeXml(selfAlt.href)}</loc>`,
+      lastmod ? `    <lastmod>${lastmod}</lastmod>` : "",
+      `    <changefreq>${changefreq}</changefreq>`,
+      `    <priority>${priority}</priority>`,
+      altLinks,
+      "  </url>",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  });
 }
 
 function latest(rows: { updatedAt: string }[], initial = "") {
@@ -46,22 +74,31 @@ export default defineHandler(async (event) => {
         .from(software)
         .where(eq(software.published, true))
         .orderBy(...collectionOrder),
-      db().select({
-        slug: collections.slug, updatedAt: collections.updatedAt,
-        filterTags: collections.filterTags, filterCategory: collections.filterCategory,
-        featuredSlugs: collections.featuredSlugs,
-      }).from(collections).where(eq(collections.published, true)),
+      db()
+        .select({
+          slug: collections.slug,
+          updatedAt: collections.updatedAt,
+          filterTags: collections.filterTags,
+          filterCategory: collections.filterCategory,
+          featuredSlugs: collections.featuredSlugs,
+        })
+        .from(collections)
+        .where(eq(collections.published, true)),
     ]);
     rows = softwareRows;
     const published = new Map(softwareRows.map((row) => [row.slug, row]));
     for (const col of cols) {
       const members = matchCollectionItems(col, published);
-      if (members.length) collectionRows.push({ slug: col.slug, updatedAt: latest(members, col.updatedAt) });
+      const isThinOrMismatched =
+        members.length < 2 ||
+        (col.slug === "1password-alternatives" && members.every((m) => m.slug === "maigret"));
+      if (isThinOrMismatched) continue;
+      collectionRows.push({ slug: col.slug, updatedAt: latest(members, col.updatedAt) });
     }
     comparisons = curatedComparisons.flatMap(({ slugs }) => {
       const members = slugs.flatMap((slug) => published.get(slug) ?? []);
       return members.length === slugs.length
-        ? [urlNode(origin + buildCompareHref(slugs), latest(members), "weekly", "0.7")]
+        ? localizedUrlNodes(origin, buildCompareHref(slugs, "en"), latest(members), "weekly", "0.7")
         : [];
     });
   } catch {
@@ -73,13 +110,16 @@ export default defineHandler(async (event) => {
 
   const latestMod = latest(rows);
 
-  const categoryLatest = new Map<string, string>();
+  const categoryMeta = new Map<string, { latest: string; count: number }>();
   const platformLatest = new Map<string, string>();
   for (const row of rows) {
     const mod = row.updatedAt ? new Date(row.updatedAt).toISOString() : "";
     if (row.category) {
-      const prev = categoryLatest.get(row.category) ?? "";
-      if (!prev || mod > prev) categoryLatest.set(row.category, mod);
+      const prev = categoryMeta.get(row.category);
+      categoryMeta.set(row.category, {
+        latest: !prev || mod > prev.latest ? mod : prev.latest,
+        count: (prev?.count ?? 0) + 1,
+      });
     }
     const lowerPlat = (row.platform ?? "").toLowerCase();
     for (const plat of SITEMAP_PLATFORMS) {
@@ -91,30 +131,35 @@ export default defineHandler(async (event) => {
   }
 
   const urls = [
-    urlNode(`${origin}/`, latestMod, "daily", "1.0"),
-    urlNode(`${origin}/catalog`, latestMod, "daily", "0.9"),
-    urlNode(`${origin}/collections`, latest(collectionRows), "weekly", "0.85"),
-    urlNode(`${origin}/compare`, "", "weekly", "0.6"),
-    urlNode(`${origin}/about`, "", "monthly", "0.4"),
+    ...localizedUrlNodes(origin, "/", latestMod, "daily", "1.0"),
+    ...localizedUrlNodes(origin, "/catalog", latestMod, "daily", "0.9"),
+    ...localizedUrlNodes(origin, "/collections", latest(collectionRows), "weekly", "0.85"),
+    ...localizedUrlNodes(origin, "/compare", "", "weekly", "0.6"),
+    ...localizedUrlNodes(origin, "/about", "", "monthly", "0.4"),
     ...comparisons,
-    ...collectionRows.map((col) =>
-      urlNode(`${origin}/collections/${encodeURIComponent(col.slug)}`, col.updatedAt, "weekly", "0.8"),
+    ...collectionRows.flatMap((col) =>
+      localizedUrlNodes(origin, `/collections/${encodeURIComponent(col.slug)}`, col.updatedAt, "weekly", "0.8"),
     ),
-    ...Array.from(categoryLatest.entries())
+    ...Array.from(categoryMeta.entries())
+      .filter(([, meta]) => meta.count >= THIN_CATEGORY_THRESHOLD)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([cat, mod]) => urlNode(buildCatalogUrl(origin, { category: cat }), mod, "weekly", "0.7")),
-    ...SITEMAP_PLATFORMS.filter((plat) => platformLatest.has(plat)).map((plat) =>
-      urlNode(buildCatalogUrl(origin, { platform: plat }), platformLatest.get(plat)!, "weekly", "0.7"),
-    ),
-    ...rows.map((row) => {
+      .flatMap(([cat, meta]) => {
+        const relativePath = buildCatalogUrl("", { category: cat }, "en");
+        return localizedUrlNodes(origin, relativePath, meta.latest, "weekly", "0.75");
+      }),
+    ...SITEMAP_PLATFORMS.filter((plat) => platformLatest.has(plat)).flatMap((plat) => {
+      const relativePath = buildCatalogUrl("", { platform: plat }, "en");
+      return localizedUrlNodes(origin, relativePath, platformLatest.get(plat)!, "weekly", "0.7");
+    }),
+    ...rows.flatMap((row) => {
       const mod = row.updatedAt ? new Date(row.updatedAt).toISOString() : "";
-      return urlNode(`${origin}/software/${encodeURIComponent(row.slug)}`, mod, "weekly", "0.8");
+      return localizedUrlNodes(origin, `/software/${encodeURIComponent(row.slug)}`, mod, "weekly", "0.8");
     }),
   ];
 
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ...urls,
     "</urlset>",
     "",

@@ -1,3 +1,4 @@
+import { isChineseLocale, type SupportedLocale } from "@openpick/shared/i18n";
 import type { MirrorProvider, MirrorVersions } from "@openpick/shared/software";
 
 export type MirrorChannelKind = MirrorProvider;
@@ -27,8 +28,11 @@ export const MIRROR_PRIORITY: ReadonlyArray<{
   { kind: "baidu", field: "baiduUrl", label: "百度网盘", shortLabel: "百度" },
 ];
 
-export function getAvailableMirrors(source: MirrorSource | null | undefined): AvailableMirror[] {
-  if (!source) return [];
+export function getAvailableMirrors(
+  source: MirrorSource | null | undefined,
+  locale: SupportedLocale = "zh",
+): AvailableMirror[] {
+  if (!source || !isChineseLocale(locale)) return [];
   const result: AvailableMirror[] = [];
   for (const entry of MIRROR_PRIORITY) {
     const url = source[entry.field]?.trim();
@@ -44,8 +48,11 @@ export function getAvailableMirrors(source: MirrorSource | null | undefined): Av
   return result;
 }
 
-export function getCurrentMirrors(source: (MirrorSource & { version: string; mirrorVersions?: MirrorVersions }) | null) {
-  return getAvailableMirrors(source).filter(({ kind }) =>
+export function getCurrentMirrors(
+  source: (MirrorSource & { version: string; mirrorVersions?: MirrorVersions }) | null,
+  locale: SupportedLocale = "zh",
+) {
+  return getAvailableMirrors(source, locale).filter(({ kind }) =>
     !source?.mirrorVersions?.[kind] || source.mirrorVersions[kind] === source.version);
 }
 

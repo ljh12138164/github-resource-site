@@ -1,10 +1,22 @@
 import { desc, eq } from "drizzle-orm";
+import {
+  getFeedHref,
+  isChineseLocale,
+  LOCALE_CONFIGS,
+  localizePathname,
+  type SupportedLocale,
+} from "@openpick/shared/i18n";
+import { getCategoryLabel, type SoftwareTranslations } from "@openpick/shared/software";
+import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { db, software } from "@openpick/server-core/db";
+import { resolveLocalizedSummary } from "./catalog-queries.ts";
 
 export interface FeedEntry {
   slug: string;
   name: string;
+  displayName?: string;
   summary: string;
+  description?: string;
   category: string;
   tags: string[];
   platform: string;
@@ -16,6 +28,7 @@ export interface FeedEntry {
   releaseNotesVersion?: string;
   xunleiUrl: string;
   baiduUrl: string;
+  translations?: SoftwareTranslations;
   updatedAt: string;
 }
 
@@ -34,32 +47,135 @@ function safeIsoDate(raw: string | null | undefined, fallback: Date): Date {
   return Number.isNaN(ms) ? fallback : new Date(ms);
 }
 
-function buildEntrySummaryText(item: FeedEntry): string {
-  const mirrors: string[] = [];
-  if (item.xunleiUrl) mirrors.push("迅雷网盘");
-  if (item.baiduUrl) mirrors.push("百度网盘");
-  const mirrorText = mirrors.length ? `国内高速网盘：${mirrors.join(" / ")}` : "GitHub 官方源直链";
-  const parts = [
-    item.summary,
-    `版本：${item.version} | 适用平台：${item.platform} | 开源协议：${item.license}${item.stars > 0 ? ` | Stars：${item.stars}` : ""}`,
-    `下载渠道：${mirrorText}`,
-  ];
-  if (
-    item.releaseNotesSummary.trim() &&
-    (!item.releaseNotesVersion || item.releaseNotesVersion === item.version)
-  ) {
-    parts.push(`版本更新亮点：\n${item.releaseNotesSummary.trim()}`);
+const FEED_CHANNEL_COPY: Record<
+  SupportedLocale,
+  {
+    title: string;
+    description: string;
+    version: string;
+    platforms: string;
+    license: string;
+    officialSource: string;
+    highlights: string;
   }
+> = {
+  zh: {
+    title: "软架 SoftRack · 开源软件精选",
+    description: "精选持续维护的 GitHub 开源桌面与跨平台软件，提供中文导读、版本更新日志与国内网盘高速下载。",
+    version: "版本",
+    platforms: "适用平台",
+    license: "开源协议",
+    officialSource: "官方源码",
+    highlights: "版本更新亮点",
+  },
+  en: {
+    title: "SoftRack · Open-Source Software Directory",
+    description: "Curated GitHub open-source desktop and cross-platform software with AI capability briefs, release notes, and official binaries.",
+    version: "Version",
+    platforms: "Platforms",
+    license: "License",
+    officialSource: "Official Source",
+    highlights: "Release Highlights",
+  },
+  ja: {
+    title: "SoftRack · オープンソースソフトウェア厳選集",
+    description: "GitHub で継続保守されている高品質オープンソースアプリのAI概要、リリースハイライト、公式配布リンクを配信。",
+    version: "バージョン",
+    platforms: "対応OS",
+    license: "ライセンス",
+    officialSource: "公式リポジトリ",
+    highlights: "更新ハイライト",
+  },
+  ko: {
+    title: "SoftRack · 오픈소스 소프트웨어 큐레이션",
+    description: "GitHub에서 활발히 유지보수되는 오픈소스 데스크톱·크로스 플랫폼 앱의 AI 요약과 릴리스 노트를 제공합니다.",
+    version: "버전",
+    platforms: "지원 플랫폼",
+    license: "라이선스",
+    officialSource: "공식 저장소",
+    highlights: "주요 변경 사항",
+  },
+  es: {
+    title: "SoftRack · Directorio Open Source",
+    description: "Software abierto de GitHub con resúmenes técnicos de IA, notas de lanzamiento y enlaces oficiales.",
+    version: "Versión",
+    platforms: "Plataformas",
+    license: "Licencia",
+    officialSource: "Repositorio oficial",
+    highlights: "Novedades de versión",
+  },
+  de: {
+    title: "SoftRack · Open-Source-Software-Verzeichnis",
+    description: "Kuratierte Open-Source-Desktop- und Cross-Platform-Tools von GitHub mit KI-Kurzbeschreibungen und Release-Highlights.",
+    version: "Version",
+    platforms: "Plattformen",
+    license: "Lizenz",
+    officialSource: "Offizielles Repo",
+    highlights: "Release-Highlights",
+  },
+};
+
+function buildEntrySummaryText(item: FeedEntry, locale: SupportedLocale): string {
+  const isZh = isChineseLocale(locale);
+  const copy = FEED_CHANNEL_COPY[locale] ?? FEED_CHANNEL_COPY.en;
+  const summaryText = resolveLocalizedSummary(
+    {
+      summary: item.summary,
+      description: item.description,
+      category: item.category,
+      platform: item.platform,
+      translations: item.translations,
+    },
+    locale,
+  );
+  const localizedReleaseNotesSummary =
+    item.translations?.[locale]?.releaseNotesSummary?.trim() ||
+    (isZh ? item.releaseNotesSummary.trim() : "");
+  const effectiveNotesVersion =
+    item.translations?.[locale]?.releaseNotesVersion || item.releaseNotesVersion;
+  const hasCurrentReleaseNotes =
+    Boolean(localizedReleaseNotesSummary) &&
+    (!effectiveNotesVersion || effectiveNotesVersion === item.version);
+
+  const parts: string[] = [summaryText];
+
+  if (isZh) {
+    const mirrors: string[] = [];
+    if (item.xunleiUrl) mirrors.push("迅雷网盘");
+    if (item.baiduUrl) mirrors.push("百度网盘");
+    const mirrorText = mirrors.length ? `国内高速网盘：${mirrors.join(" / ")}` : "GitHub 官方源直链";
+    parts.push(
+      `版本：${item.version} | 适用平台：${item.platform} | 开源协议：${item.license}${item.stars > 0 ? ` | Stars：${item.stars}` : ""}`,
+      `下载渠道：${mirrorText}`,
+    );
+    if (hasCurrentReleaseNotes) {
+      parts.push(`版本更新亮点：\n${localizedReleaseNotesSummary}`);
+    }
+  } else {
+    parts.push(
+      `${copy.version}: ${item.version} | ${copy.platforms}: ${formatPlatformText(item.platform, locale)} | ${copy.license}: ${formatLicenseText(item.license, locale)}${item.stars > 0 ? ` | Stars: ${item.stars}` : ""}`,
+      `${copy.officialSource}: ${item.repositoryUrl}`,
+    );
+    if (hasCurrentReleaseNotes) {
+      parts.push(`${copy.highlights}:\n${localizedReleaseNotesSummary}`);
+    }
+  }
+
   return parts.join("\n\n");
 }
 
-export async function queryRecentFeedEntries(limit = 50): Promise<FeedEntry[]> {
+export async function queryRecentFeedEntries(
+  limit = 50,
+  locale: SupportedLocale = "zh",
+): Promise<FeedEntry[]> {
   try {
-    return await db()
+    const rows = await db()
       .select({
         slug: software.slug,
         name: software.name,
+        displayName: software.displayName,
         summary: software.summary,
+        description: software.description,
         category: software.category,
         tags: software.tags,
         platform: software.platform,
@@ -71,26 +187,48 @@ export async function queryRecentFeedEntries(limit = 50): Promise<FeedEntry[]> {
         releaseNotesVersion: software.releaseNotesVersion,
         xunleiUrl: software.xunleiUrl,
         baiduUrl: software.baiduUrl,
+        translations: software.translations,
         updatedAt: software.updatedAt,
       })
       .from(software)
       .where(eq(software.published, true))
       .orderBy(desc(software.updatedAt), desc(software.id))
       .limit(limit);
+
+    const isZh = isChineseLocale(locale);
+    return rows.map((row) => ({
+      ...row,
+      displayName: row.displayName ?? undefined,
+      translations: (row.translations as SoftwareTranslations | null) ?? undefined,
+      xunleiUrl: isZh ? row.xunleiUrl : "",
+      baiduUrl: isZh ? row.baiduUrl : "",
+    }));
   } catch {
     return [];
   }
 }
 
-export function buildRssXml(origin: string, entries: readonly FeedEntry[]): string {
+export function buildRssXml(
+  origin: string,
+  entries: readonly FeedEntry[],
+  locale: SupportedLocale = "zh",
+): string {
+  const copy = FEED_CHANNEL_COPY[locale] ?? FEED_CHANNEL_COPY.en;
   const now = new Date();
   const latestDate = entries.length ? safeIsoDate(entries[0]?.updatedAt, now) : now;
+  const selfUrl = `${origin}${getFeedHref("rss", locale)}`;
+  const siteLink = `${origin}${localizePathname("/", locale)}`;
+
   const itemsXml = entries.map((item) => {
-    const link = `${origin}/software/${encodeURIComponent(item.slug)}`;
+    const appName = item.displayName?.trim() || item.name;
+    const link = `${origin}${localizePathname(`/software/${encodeURIComponent(item.slug)}`, locale)}`;
     const pubDate = safeIsoDate(item.updatedAt, now).toUTCString();
-    const title = `${item.name} ${item.version} — ${item.category}`;
-    const desc = buildEntrySummaryText(item);
-    const categories = Array.from(new Set([item.category, ...(item.tags ?? [])])).filter(Boolean);
+    const catLabel = getCategoryLabel(item.category, locale);
+    const title = `${appName} ${item.version} — ${catLabel}`;
+    const desc = buildEntrySummaryText(item, locale);
+    const categories = Array.from(
+      new Set([catLabel, ...(item.tags ?? []).map((tag) => getTagLabel(tag, locale))]),
+    ).filter(Boolean);
     const catNodes = categories.map((cat) => `      <category>${escapeXml(cat)}</category>`).join("\n");
     return [
       "    <item>",
@@ -110,11 +248,11 @@ export function buildRssXml(origin: string, entries: readonly FeedEntry[]): stri
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
     "  <channel>",
-    "    <title>软架 SoftRack · 开源软件精选</title>",
-    `    <link>${escapeXml(`${origin}/`)}</link>`,
-    `    <atom:link href="${escapeXml(`${origin}/rss.xml`)}" rel="self" type="application/rss+xml" />`,
-    "    <description>精选持续维护的 GitHub 开源桌面与跨平台软件，提供中文导读、版本更新日志与国内网盘高速下载。</description>",
-    "    <language>zh-CN</language>",
+    `    <title>${escapeXml(copy.title)}</title>`,
+    `    <link>${escapeXml(siteLink)}</link>`,
+    `    <atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml" />`,
+    `    <description>${escapeXml(copy.description)}</description>`,
+    `    <language>${LOCALE_CONFIGS[locale].htmlLang}</language>`,
     `    <lastBuildDate>${latestDate.toUTCString()}</lastBuildDate>`,
     "    <ttl>30</ttl>",
     ...itemsXml,
@@ -124,15 +262,27 @@ export function buildRssXml(origin: string, entries: readonly FeedEntry[]): stri
   ].join("\n");
 }
 
-export function buildAtomXml(origin: string, entries: readonly FeedEntry[]): string {
+export function buildAtomXml(
+  origin: string,
+  entries: readonly FeedEntry[],
+  locale: SupportedLocale = "zh",
+): string {
+  const copy = FEED_CHANNEL_COPY[locale] ?? FEED_CHANNEL_COPY.en;
   const now = new Date();
   const latestDate = entries.length ? safeIsoDate(entries[0]?.updatedAt, now) : now;
+  const selfUrl = `${origin}${getFeedHref("atom", locale)}`;
+  const siteLink = `${origin}${localizePathname("/", locale)}`;
+
   const entryNodes = entries.map((item) => {
-    const link = `${origin}/software/${encodeURIComponent(item.slug)}`;
+    const appName = item.displayName?.trim() || item.name;
+    const link = `${origin}${localizePathname(`/software/${encodeURIComponent(item.slug)}`, locale)}`;
     const updated = safeIsoDate(item.updatedAt, now).toISOString();
-    const title = `${item.name} ${item.version} — ${item.category}`;
-    const summary = buildEntrySummaryText(item);
-    const categories = Array.from(new Set([item.category, ...(item.tags ?? [])])).filter(Boolean);
+    const catLabel = getCategoryLabel(item.category, locale);
+    const title = `${appName} ${item.version} — ${catLabel}`;
+    const summary = buildEntrySummaryText(item, locale);
+    const categories = Array.from(
+      new Set([catLabel, ...(item.tags ?? []).map((tag) => getTagLabel(tag, locale))]),
+    ).filter(Boolean);
     const catNodes = categories
       .map((cat) => `    <category term="${escapeXml(cat)}" />`)
       .join("\n");
@@ -152,12 +302,12 @@ export function buildAtomXml(origin: string, entries: readonly FeedEntry[]): str
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="zh-CN">',
-    `  <id>${escapeXml(`${origin}/`)}</id>`,
-    "  <title>软架 SoftRack · 开源软件精选</title>",
-    "  <subtitle>精选持续维护的 GitHub 开源桌面与跨平台软件，提供中文导读、版本更新日志与国内网盘高速下载。</subtitle>",
-    `  <link href="${escapeXml(`${origin}/atom.xml`)}" rel="self" type="application/atom+xml" />`,
-    `  <link href="${escapeXml(`${origin}/`)}" rel="alternate" type="text/html" />`,
+    `<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${LOCALE_CONFIGS[locale].htmlLang}">`,
+    `  <id>${escapeXml(siteLink)}</id>`,
+    `  <title>${escapeXml(copy.title)}</title>`,
+    `  <subtitle>${escapeXml(copy.description)}</subtitle>`,
+    `  <link href="${escapeXml(selfUrl)}" rel="self" type="application/atom+xml" />`,
+    `  <link href="${escapeXml(siteLink)}" rel="alternate" type="text/html" />`,
     `  <updated>${latestDate.toISOString()}</updated>`,
     ...entryNodes,
     "</feed>",

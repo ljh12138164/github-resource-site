@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { DEFAULT_WORKER_SUMMARY_LOCALES, isSupportedLocale, type SupportedLocale } from "@openpick/shared/i18n";
+import { workerLocaleSchema } from "@openpick/shared/worker";
 
 /** Worker 运行时配置校验模型，所有参数支持 CLI 传参与环境变量覆盖 */
 const workerConfigSchema = z.object({
@@ -24,6 +26,7 @@ const workerConfigSchema = z.object({
   statusHost: z.string().trim().min(1),
   statusPort: z.number().int().min(0).max(65535),
   stateDbPath: z.string().trim(),
+  summaryLocales: z.array(workerLocaleSchema).min(1),
 });
 
 export type WorkerConfig = z.infer<typeof workerConfigSchema>;
@@ -37,6 +40,20 @@ function readFlagValue(argv: string[], prefix: string): string | undefined {
     return argv[idx + 1];
   }
   return undefined;
+}
+
+function parseSummaryLocalesConfig(raw: string | undefined): SupportedLocale[] {
+  const source = raw?.trim();
+  if (!source) return [...DEFAULT_WORKER_SUMMARY_LOCALES];
+  const list = Array.from(
+    new Set(
+      source
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(isSupportedLocale),
+    ),
+  );
+  return list.length > 0 ? list : [...DEFAULT_WORKER_SUMMARY_LOCALES];
 }
 
 /** 解析并校验 `ai-worker` 启动参数；默认仅在常驻循环模式启用自动发现，单次执行可用 `--discover` 手动开启 */
@@ -80,6 +97,9 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
   const stateDbPath = argv.includes("--no-state-db")
     ? ""
     : (readFlagValue(argv, "--state-db") ?? process.env.AI_WORKER_STATE_DB ?? "data/worker-state.sqlite").trim();
+  const summaryLocales = parseSummaryLocalesConfig(
+    readFlagValue(argv, "--summary-locales") ?? process.env.WORKER_SUMMARY_LOCALES,
+  );
 
   return workerConfigSchema.parse({
     once,
@@ -104,5 +124,6 @@ export function loadWorkerConfig(argv = process.argv.slice(2)): WorkerConfig {
     statusHost,
     statusPort,
     stateDbPath,
+    summaryLocales,
   });
 }

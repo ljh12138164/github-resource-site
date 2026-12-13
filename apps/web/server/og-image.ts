@@ -3,9 +3,11 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
+import type { SupportedLocale } from "@openpick/shared/i18n";
 import { escapeXml } from "./feeds.ts";
 
 export interface OgCardPayload {
+  locale?: SupportedLocale;
   title: string;
   subtitle: string;
   badge: string;
@@ -226,8 +228,20 @@ export function buildOgCardSvg(payload: OgCardPayload): string {
     )
     .join("\n");
 
-  const footerLeft = payload.footerLeft ?? "软架 SoftRack · 开源软件精选";
-  const footerRight = payload.footerRight ?? "开源免费 · 纯净原包无捆绑";
+  const locale = payload.locale ?? "zh";
+  const ogBrandLabels: Record<SupportedLocale, { title: string; sub: string; footer: string }> = {
+    zh: { title: "软架 SoftRack", sub: "开源软件精选", footer: "开源免费 · 纯净原包无捆绑" },
+    en: { title: "SoftRack", sub: "Open-Source Directory", footer: "Open Source · Official Upstream Releases" },
+    ja: { title: "SoftRack", sub: "オープンソース厳選集", footer: "Open Source · 公式配布リリース" },
+    ko: { title: "SoftRack", sub: "오픈소스 큐레이션", footer: "Open Source · 공식 릴리스" },
+    es: { title: "SoftRack", sub: "Directorio Open Source", footer: "Open Source · Lanzamientos Oficiales" },
+    de: { title: "SoftRack", sub: "Open-Source-Verzeichnis", footer: "Open Source · Offizielle Releases" },
+  };
+  const brand = ogBrandLabels[locale] ?? ogBrandLabels.en;
+  const brandTitle = brand.title;
+  const brandSubtitle = brand.sub;
+  const footerLeft = payload.footerLeft ?? "software.ljhboard.cn";
+  const footerRight = payload.footerRight ?? brand.footer;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
@@ -262,8 +276,8 @@ export function buildOgCardSvg(payload: OgCardPayload): string {
       <rect x="12" y="41" width="32" height="9" rx="2.5" fill="#353942" />
       <circle cx="16.5" cy="45.5" r="1.6" fill="#4ade80" />
     </g>
-    <text x="62" y="23" font-family="${fontFamily}" font-size="22" font-weight="700" fill="#f3efe6">软架 SoftRack</text>
-    <text x="62" y="43" font-family="${fontFamily}" font-size="14" fill="#969aa3">开源软件精选</text>
+    <text x="62" y="23" font-family="${fontFamily}" font-size="22" font-weight="700" fill="#f3efe6">${brandTitle}</text>
+    <text x="62" y="43" font-family="${fontFamily}" font-size="14" fill="#969aa3">${brandSubtitle}</text>
   </g>
 
   <!-- Right Hardware Status LED Pill -->

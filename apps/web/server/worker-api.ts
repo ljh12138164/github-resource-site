@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { isSupportedLocale, type SupportedLocale } from "@openpick/shared/i18n";
 import { idParam, resolveCatalogCategory, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
 import {
   PACKAGE_SYNC_BATCH_SIZE,
@@ -56,7 +57,21 @@ const stateQuery = z.object({
   summarizeLimit: z.coerce.number().int().min(1).max(20).optional(),
   baiduLimit: z.coerce.number().int().min(1).max(10).optional(),
   excludeBaiduSlugs: z.string().trim().max(4000).optional(),
+  summaryLocales: z.string().trim().max(100).optional(),
 });
+
+function parseSummaryLocales(raw?: string): SupportedLocale[] {
+  if (!raw) return ["zh"];
+  const list = Array.from(
+    new Set(
+      raw
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(isSupportedLocale),
+    ),
+  );
+  return list.length > 0 ? list : ["zh"];
+}
 
 function parseExcludedSlugs(raw?: string): string[] {
   if (!raw) return [];
@@ -176,7 +191,10 @@ export const workerApi = new Hono()
       summarizeLimit = 5,
       baiduLimit = 2,
       excludeBaiduSlugs,
+      summaryLocales: rawSummaryLocales,
     } = c.req.valid("query");
+    const requestedSummaryLocales = parseSummaryLocales(rawSummaryLocales);
+    const nonZhLocales = requestedSummaryLocales.filter((loc) => loc !== "zh");
     const excludedBaidu = slug ? [] : parseExcludedSlugs(excludeBaiduSlugs);
 
     const [allRows, tagPool, syncPackageTargets] = await Promise.all([
@@ -193,27 +211,77 @@ export const workerApi = new Hono()
       .orderBy(asc(software.id))
       .limit(20);
 
-    const needsSummaryCond = or(
+    const needsZhSummaryCond = or(
       eq(software.aiSummary, ""),
       sql`cardinality(${software.tags}) = 0`,
       isNull(software.aiSummaryUpdatedAt),
       lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
     );
-    const summarizeTargets = await db()
+    const nonZhSummaryConds = nonZhLocales.map((loc) =>
+      and(
+        ne(software.readme, ""),
+        or(
+          sql`coalesce(${software.translations}->${loc}->>'aiSummary', '') = ''`,
+          sql`nullif(${software.translations}->${loc}->>'updatedAt', '') IS NULL`,
+          sql`(${software.readmeUpdatedAt} IS NOT NULL AND (${software.translations}->${loc}->>'updatedAt') ~ '^[0-9]{4}-' AND (${software.translations}->${loc}->>'updatedAt')::timestamptz < ${software.readmeUpdatedAt})`,
+        ),
+      ),
+    );
+    const needsSummaryCond = or(
+      ...(requestedSummaryLocales.includes("zh") ? [needsZhSummaryCond] : []),
+      ...nonZhSummaryConds,
+    )!;
+    const rawSummarizeTargets = await db()
       .select({
         id: software.id,
         slug: software.slug,
         name: software.name,
+        displayName: software.displayName,
         summary: software.summary,
         platform: software.platform,
         readme: software.readme,
         readmeUpdatedAt: software.readmeUpdatedAt,
+        aiSummary: software.aiSummary,
+        aiSummaryUpdatedAt: software.aiSummaryUpdatedAt,
+        translations: software.translations,
         tags: software.tags,
       })
       .from(software)
       .where(slug ? and(needsSummaryCond, eq(software.slug, slug)) : needsSummaryCond)
-      .orderBy(asc(software.id))
+      .orderBy(sql`(${software.aiSummary} = '') DESC`, desc(software.stars), asc(software.id))
       .limit(summarizeLimit);
+
+    const summarizeTargets = rawSummarizeTargets.map((row) => {
+      const readmeMs = row.readmeUpdatedAt ? Date.parse(row.readmeUpdatedAt) : NaN;
+      const zhUpdatedMs = row.aiSummaryUpdatedAt ? Date.parse(row.aiSummaryUpdatedAt) : NaN;
+      const missingLocales: SupportedLocale[] = [];
+      for (const loc of requestedSummaryLocales) {
+        if (loc === "zh") {
+          const stale = Number.isFinite(readmeMs) && (!Number.isFinite(zhUpdatedMs) || zhUpdatedMs < readmeMs);
+          if (!row.aiSummary || (row.tags ?? []).length === 0 || !row.aiSummaryUpdatedAt || stale) {
+            missingLocales.push("zh");
+          }
+        } else {
+          const entry = row.translations?.[loc];
+          const entryMs = entry?.updatedAt ? Date.parse(entry.updatedAt) : NaN;
+          const stale = Number.isFinite(readmeMs) && (!Number.isFinite(entryMs) || entryMs < readmeMs);
+          if (!entry?.aiSummary?.trim() || !entry?.updatedAt || stale) {
+            missingLocales.push(loc);
+          }
+        }
+      }
+      return {
+        id: row.id,
+        slug: row.slug,
+        name: row.displayName?.trim() || row.name,
+        summary: row.summary,
+        platform: row.platform,
+        readme: row.readme,
+        readmeUpdatedAt: row.readmeUpdatedAt,
+        tags: row.tags,
+        missingLocales: missingLocales.length > 0 ? missingLocales : requestedSummaryLocales,
+      };
+    });
 
     const hasCurrentVersionPkg = sql`EXISTS (
       SELECT 1 FROM ${softwarePackages}
@@ -321,10 +389,7 @@ export const workerApi = new Hono()
       .orderBy(asc(software.updatedAt), asc(software.id))
       .limit(20);
 
-    const needsReleaseNotesCond = and(
-      eq(software.published, true),
-      ne(software.version, ""),
-      ne(software.version, "latest"),
+    const needsZhReleaseNotesCond = and(
       or(
         ne(software.releaseNotesVersion, software.version),
         and(eq(software.releaseNotesSummary, ""), ne(software.releaseNotes, "")),
@@ -335,20 +400,67 @@ export const workerApi = new Hono()
         lt(software.releaseNotesUpdatedAt, sql`now() - interval '7 days'`),
       ),
     );
-    const releaseNotesTargets = await db()
+    const nonZhReleaseNotesConds = nonZhLocales.map((loc) =>
+      and(
+        ne(software.releaseNotes, ""),
+        or(
+          sql`coalesce(${software.translations}->${loc}->>'releaseNotesVersion', '') <> ${software.version}`,
+          sql`coalesce(${software.translations}->${loc}->>'releaseNotesSummary', '') = ''`,
+        ),
+      ),
+    );
+    const needsReleaseNotesCond = and(
+      eq(software.published, true),
+      ne(software.version, ""),
+      ne(software.version, "latest"),
+      or(
+        ...(requestedSummaryLocales.includes("zh") ? [needsZhReleaseNotesCond] : []),
+        ...nonZhReleaseNotesConds,
+      )!,
+    );
+    const rawReleaseNotesTargets = await db()
       .select({
         id: software.id,
         slug: software.slug,
         name: software.name,
+        displayName: software.displayName,
         repositoryUrl: software.repositoryUrl,
         version: software.version,
         releaseNotes: software.releaseNotes,
+        releaseNotesSummary: software.releaseNotesSummary,
         releaseNotesVersion: software.releaseNotesVersion,
+        translations: software.translations,
       })
       .from(software)
       .where(slug ? and(needsReleaseNotesCond, eq(software.slug, slug)) : needsReleaseNotesCond)
       .orderBy(desc(software.stars), asc(software.id))
       .limit(summarizeLimit);
+
+    const releaseNotesTargets = rawReleaseNotesTargets.map((row) => {
+      const missingLocales: SupportedLocale[] = [];
+      for (const loc of requestedSummaryLocales) {
+        if (loc === "zh") {
+          if (row.releaseNotesVersion !== row.version || (!row.releaseNotesSummary && row.releaseNotes)) {
+            missingLocales.push("zh");
+          }
+        } else {
+          const entry = row.translations?.[loc];
+          if (entry?.releaseNotesVersion !== row.version || !entry?.releaseNotesSummary?.trim()) {
+            missingLocales.push(loc);
+          }
+        }
+      }
+      return {
+        id: row.id,
+        slug: row.slug,
+        name: row.displayName?.trim() || row.name,
+        repositoryUrl: row.repositoryUrl,
+        version: row.version,
+        releaseNotes: row.releaseNotes,
+        releaseNotesVersion: row.releaseNotesVersion,
+        missingLocales: missingLocales.length > 0 ? missingLocales : requestedSummaryLocales,
+      };
+    });
 
     return c.json(
       {
@@ -392,11 +504,24 @@ export const workerApi = new Hono()
         await ensureTagsInDictionary(payload.tags);
         const snapshotUrl =
           payload.previewImageUrl || extractReadmeSnapshotUrl(payload.readme, payload.repositoryUrl);
+        const nowIso = new Date().toISOString();
+        const discoverTranslations = {
+          ...(payload.translations ?? {}),
+          zh: {
+            ...(payload.translations?.zh ?? {}),
+            summary: payload.summary,
+            ...(payload.shortRole ? { shortRole: payload.shortRole } : {}),
+            aiSummary: payload.aiSummary,
+            model: payload.aiSummaryModel,
+            updatedAt: nowIso,
+          },
+        };
         const [inserted] = await db()
           .insert(software)
           .values({
             slug: payload.slug,
             name: payload.name,
+            ...(payload.displayName ? { displayName: payload.displayName } : {}),
             summary: payload.summary,
             description: payload.description,
             category: resolveCatalogCategory(payload.category, payload.tags),
@@ -412,6 +537,7 @@ export const workerApi = new Hono()
             aiSummary: payload.aiSummary,
             aiSummaryModel: payload.aiSummaryModel,
             aiSummaryUpdatedAt: sql`now()`,
+            translations: discoverTranslations,
             ...(payload.releaseNotes ? { releaseNotes: payload.releaseNotes } : {}),
             ...(payload.releaseNotesSummary ? { releaseNotesSummary: payload.releaseNotesSummary } : {}),
             ...(payload.releaseNotes || payload.releaseNotesSummary
@@ -514,17 +640,43 @@ export const workerApi = new Hono()
           ? eq(software.readmeUpdatedAt, payload.readmeUpdatedAt)
           : isNull(software.readmeUpdatedAt);
 
+        const locale = payload.locale ?? "zh";
+        const nowIso = new Date().toISOString();
+        const translationPatch = {
+          ...(payload.oneLineSummary ? { summary: payload.oneLineSummary } : {}),
+          ...(payload.shortRole ? { shortRole: payload.shortRole } : {}),
+          aiSummary: payload.aiSummary,
+          model: payload.model,
+          updatedAt: nowIso,
+        };
+        const mergedTranslationSql = sql`jsonb_set(
+          coalesce(${software.translations}, '{}'::jsonb),
+          ARRAY[${locale}]::text[],
+          coalesce(${software.translations}->${locale}, '{}'::jsonb) || ${JSON.stringify(translationPatch)}::jsonb,
+          true
+        )`;
+
         const nextTags = payload.tags.length > 0 ? payload.tags : existing.tags;
-        await ensureTagsInDictionary(nextTags);
+        if (locale === "zh" && nextTags.length > 0) {
+          await ensureTagsInDictionary(nextTags);
+        }
         const [updated] = await db()
           .update(software)
-          .set({
-            aiSummary: payload.aiSummary,
-            tags: nextTags,
-            aiSummaryModel: payload.model,
-            aiSummaryUpdatedAt: sql`now()`,
-            updatedAt: sql`now()`,
-          })
+          .set(
+            locale === "zh"
+              ? {
+                  aiSummary: payload.aiSummary,
+                  tags: nextTags,
+                  aiSummaryModel: payload.model,
+                  aiSummaryUpdatedAt: sql`now()`,
+                  translations: mergedTranslationSql,
+                  updatedAt: sql`now()`,
+                }
+              : {
+                  translations: mergedTranslationSql,
+                  updatedAt: sql`now()`,
+                },
+          )
           .where(and(eq(software.id, existing.id), revisionGuard))
           .returning({ id: software.id });
         if (!updated) {
@@ -541,15 +693,38 @@ export const workerApi = new Hono()
         if (existing.version !== payload.version) {
           return c.json({ error: "软件版本已变化，忽略旧版本更新日志" }, 409);
         }
+        const locale = payload.locale ?? "zh";
+        const nowIso = new Date().toISOString();
+        const notePatch = {
+          releaseNotesSummary: payload.releaseNotesSummary,
+          releaseNotesVersion: payload.version,
+          updatedAt: nowIso,
+        };
+        const mergedTranslationSql = sql`jsonb_set(
+          coalesce(${software.translations}, '{}'::jsonb),
+          ARRAY[${locale}]::text[],
+          coalesce(${software.translations}->${locale}, '{}'::jsonb) || ${JSON.stringify(notePatch)}::jsonb,
+          true
+        )`;
+
         await db()
           .update(software)
-          .set({
-            releaseNotes: payload.releaseNotes,
-            releaseNotesSummary: payload.releaseNotesSummary,
-            releaseNotesVersion: payload.version,
-            releaseNotesUpdatedAt: sql`now()`,
-            updatedAt: sql`now()`,
-          })
+          .set(
+            locale === "zh"
+              ? {
+                  releaseNotes: payload.releaseNotes,
+                  releaseNotesSummary: payload.releaseNotesSummary,
+                  releaseNotesVersion: payload.version,
+                  releaseNotesUpdatedAt: sql`now()`,
+                  translations: mergedTranslationSql,
+                  updatedAt: sql`now()`,
+                }
+              : {
+                  ...(payload.releaseNotes ? { releaseNotes: payload.releaseNotes } : {}),
+                  translations: mergedTranslationSql,
+                  updatedAt: sql`now()`,
+                },
+          )
           .where(eq(software.id, existing.id));
         return c.json({ ok: true }, 200);
       }

@@ -423,7 +423,9 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     statusHost: "127.0.0.1",
     statusPort: 0,
     stateDbPath: "data/worker-state.sqlite",
+    summaryLocales: ["zh", "en", "ja", "ko", "es", "de"],
   });
+  assert.deepEqual(loadWorkerConfig(["--summary-locales=en,zh,en"]).summaryLocales, ["en", "zh"]);
   assert.equal(loadWorkerConfig([]).statusPort, 3810);
   assert.equal(loadWorkerConfig(["--no-baidu", "--no-state-db"]).baidu, false);
   assert.equal(loadWorkerConfig(["--no-baidu", "--no-state-db"]).stateDbPath, "");
@@ -982,46 +984,78 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.equal(searchSeo.robots, "noindex, follow");
   assert.equal(searchSeo.canonicalUrl, `${origin}/catalog`);
 
-  const detailSeo = buildDetailSeo(
-    {
-      id: 1,
-      slug: "localsend",
-      name: "LocalSend",
-      summary: "局域网跨平台加密传文件工具。",
-      description: "desc",
-      category: "文件传输",
-      tags: ["文件传输", "网络工具"],
-      repositoryUrl: "https://github.com/localsend/localsend",
-      license: "Apache-2.0",
-      platform: "Windows / macOS / Linux",
-      version: "v1.18.2",
-      officialUrl: "https://github.com/localsend/localsend/releases",
-      baiduUrl: "",
-      baiduBlocked: false,
-      xunleiUrl: "",
-      sha256: "",
-      readme: "",
-      aiSummary: "",
-      stars: 50000,
-      previewImageUrl: "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png",
-      avatarUrl: "",
-      published: true,
-      clickCount: 10,
-      updatedAt: "2026-11-22T04:48:16.224Z",
-    },
-    [],
-    origin,
-  );
-  assert.equal(detailSeo.canonicalUrl, `${origin}/software/localsend`);
-  assert.equal(detailSeo.image, `${origin}/og/localsend.png`);
+  const detailSample = {
+    id: 1,
+    slug: "localsend",
+    name: "LocalSend",
+    summary: "局域网跨平台加密传文件工具。",
+    description: "An open source cross-platform alternative to AirDrop.",
+    category: "文件传输",
+    tags: ["文件传输", "网络工具"],
+    repositoryUrl: "https://github.com/localsend/localsend",
+    license: "Apache-2.0",
+    platform: "Windows / macOS / Linux",
+    version: "v1.18.2",
+    officialUrl: "https://github.com/localsend/localsend/releases",
+    baiduUrl: "",
+    baiduBlocked: false,
+    xunleiUrl: "",
+    sha256: "",
+    readme: "",
+    aiSummary: "",
+    stars: 50000,
+    previewImageUrl: "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png",
+    avatarUrl: "",
+    published: true,
+    clickCount: 10,
+    updatedAt: "2026-11-22T04:48:16.224Z",
+  };
+  const detailSeo = buildDetailSeo(detailSample, [], origin, "zh");
+  assert.equal(detailSeo.canonicalUrl, `${origin}/zh/software/localsend`);
+  assert.equal(detailSeo.image, `${origin}/og/localsend.png?lang=zh`);
   const appSchema = detailSeo.jsonLd[0] as Record<string, unknown>;
-  assert.equal(appSchema.url, `${origin}/software/localsend`);
+  assert.equal(appSchema.url, `${origin}/zh/software/localsend`);
   assert.equal(appSchema.screenshot, "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png");
   assert.equal(appSchema.dateModified, "2026-11-22T04:48:16.224Z");
   const breadcrumb = detailSeo.jsonLd[1] as { itemListElement: Array<{ item: string }> };
-  assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`);
+  assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/zh/category/file-transfer`);
   assert.equal(appSchema.applicationCategory, "UtilitiesApplication");
   assert.equal(appSchema.isAccessibleForFree, true);
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "en" && a.href === `${origin}/software/localsend`));
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "zh-Hans" && a.href === `${origin}/zh/software/localsend`));
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "ja" && a.href === `${origin}/ja/software/localsend`));
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "ko" && a.href === `${origin}/ko/software/localsend`));
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "es" && a.href === `${origin}/es/software/localsend`));
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "de" && a.href === `${origin}/de/software/localsend`));
+  assert.ok(detailSeo.alternates?.some((a) => a.hreflang === "x-default" && a.href === `${origin}/software/localsend`));
+
+  const detailSeoEn = buildDetailSeo(
+    {
+      ...detailSample,
+      baiduUrl: "https://pan.baidu.com/s/def",
+      xunleiUrl: "https://pan.xunlei.com/s/ghi",
+    },
+    [],
+    origin,
+    "en",
+  );
+  assert.equal(detailSeoEn.canonicalUrl, `${origin}/software/localsend`);
+  assert.equal(detailSeoEn.image, `${origin}/og/localsend.png`);
+  assert.doesNotMatch(`${detailSeoEn.title}\n${detailSeoEn.description}\n${JSON.stringify(detailSeoEn.jsonLd)}`, /迅雷|百度|网盘|xunlei|baidu/i);
+
+  const detailSeoJa = buildDetailSeo(
+    {
+      ...detailSample,
+      baiduUrl: "https://pan.baidu.com/s/def",
+      xunleiUrl: "https://pan.xunlei.com/s/ghi",
+    },
+    [],
+    origin,
+    "ja",
+  );
+  assert.equal(detailSeoJa.canonicalUrl, `${origin}/ja/software/localsend`);
+  assert.equal(detailSeoJa.image, `${origin}/og/localsend.png?lang=ja`);
+  assert.doesNotMatch(`${detailSeoJa.title}\n${detailSeoJa.description}\n${JSON.stringify(detailSeoJa.jsonLd)}`, /迅雷|百度|网盘|xunlei|baidu/i);
 
   // Pagination links + netdisk priority + SVG og:image filtering + Baidu/IndexNow push
   const pagedSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?page=2`, {
@@ -1071,28 +1105,49 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     },
     [],
     origin,
+    "zh",
   );
   assert.match(mirroredDetailSeo.title, /迅雷\/百度网盘/);
   assert.match(mirroredDetailSeo.description, /迅雷网盘、百度网盘/);
-  assert.equal(mirroredDetailSeo.image, `${origin}/og/localsend.png`);
+  assert.equal(mirroredDetailSeo.image, `${origin}/og/localsend.png?lang=zh`);
   assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).screenshot, undefined);
   assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).applicationCategory, "DeveloperApplication");
 
   const { buildSoftwarePushUrls, pushUrlsToSearchEngines } = await import("../apps/web/server/search-push.ts");
   assert.deepEqual(buildSoftwarePushUrls("http://127.0.0.1:3000", ["localsend"]), []);
-  assert.deepEqual(buildSoftwarePushUrls(origin, ["localsend", "localsend"]), [`${origin}/software/localsend`]);
+  assert.deepEqual(
+    buildSoftwarePushUrls(origin, ["localsend", "localsend"]),
+    [
+      `${origin}/software/localsend`,
+      `${origin}/zh/software/localsend`,
+      `${origin}/ja/software/localsend`,
+      `${origin}/ko/software/localsend`,
+      `${origin}/es/software/localsend`,
+      `${origin}/de/software/localsend`,
+    ],
+  );
 
   // Multi-facet & mirror views must emit noindex, follow and consolidate canonical
-  const multiFacetSeo = buildCatalogSeo([], "", "开发工具", origin, `${origin}/catalog?category=开发工具&platform=Windows`, {
-    pathname: "/catalog",
+  const multiFacetSeo = buildCatalogSeo([], "", "开发工具", origin, `${origin}/zh/catalog?category=开发工具&platform=Windows`, {
+    pathname: "/zh/catalog",
     platform: "Windows",
     page: 2,
     totalPages: 4,
+    locale: "zh",
   });
   assert.equal(multiFacetSeo.robots, "noindex, follow");
-  assert.equal(multiFacetSeo.canonicalUrl, `${origin}/catalog?category=%E5%BC%80%E5%8F%91%E5%B7%A5%E5%85%B7`);
+  assert.equal(multiFacetSeo.canonicalUrl, `${origin}/zh/category/dev-tools`);
+  assert.equal(multiFacetSeo.alternates, undefined);
   assert.equal(multiFacetSeo.prevUrl, undefined);
   assert.equal(multiFacetSeo.nextUrl, undefined);
+
+  const thinCategorySeo = buildCatalogSeo([], "", "下载管理", origin, `${origin}/category/download-managers`, {
+    pathname: "/category/download-managers",
+    locale: "en",
+    categoryCount: 3,
+  });
+  assert.equal(thinCategorySeo.robots, "noindex, follow");
+  assert.equal(thinCategorySeo.alternates, undefined);
 
   const mirrorSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?mirror=baidu`, {
     pathname: "/catalog",
@@ -1144,6 +1199,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
         updatedAt: "2026-11-24T04:48:16.224Z",
       },
       [],
+      "zh",
     )[0]?.question,
   );
   assert.match(faqSchema.mainEntity[2]?.acceptedAnswer.text ?? "", /迅雷网盘/);
@@ -1182,8 +1238,10 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     },
     [],
     origin,
+    "zh",
   );
   assert.ok(halfWidthLength(longSlugSeo.title) <= 60);
+  assert.match(longSlugSeo.title, /剪贴板管理/);
   assert.ok(longSlugSeo.description.length <= 160);
   assert.ok(/[。…]$/.test(longSlugSeo.description));
 
@@ -1212,8 +1270,8 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     "",
     "文件传输",
     origin,
-    `${origin}/catalog?category=%E6%96%87%E4%BB%B6%E4%BC%A0%E8%BE%93`,
-    { pathname: "/catalog" },
+    `${origin}/zh/category/file-transfer`,
+    { pathname: "/zh/category/file-transfer", locale: "zh" },
   );
   assert.match(enrichedCategorySeo.description, /LocalSend/);
 
@@ -1256,6 +1314,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     origin,
   );
   assert.ok(halfWidthLength(colSeo.title) <= 60);
+  assert.equal(colSeo.robots, "noindex, follow");
   assert.equal(colSeo.description.match(/aingdesk/gi)?.length, 1);
 
   const prevBaiduToken = process.env.BAIDU_PUSH_TOKEN;
@@ -1282,6 +1341,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     assert.ok(cfCall);
     const cfFiles = (JSON.parse(cfCall.body) as { files: string[] }).files;
     assert.ok(cfFiles.includes(`${origin}/software/localsend`));
+    assert.ok(cfFiles.includes(`${origin}/zh/software/localsend`));
     assert.ok(cfFiles.includes(`${origin}/rss.xml`));
     assert.ok(cfFiles.includes(`${origin}/llms-full.txt`));
     const baiduCall = calls.find((c) => c.url.startsWith("http://data.zz.baidu.com/urls?"));
@@ -1339,7 +1399,9 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   const entryServerSrc = await readFile(path.resolve("apps/web/src/entry-server.tsx"), "utf8");
   assert.match(entryServerSrc, /codeva-iemohIq8PX/);
   assert.match(entryServerSrc, /rel="manifest" href="\/manifest\.webmanifest(\?[^"]*)?"/);
-  assert.match(entryServerSrc, /type="application\/rss\+xml"[^>]*href="\/rss\.xml"/);
+  assert.match(entryServerSrc, /type="application\/rss\+xml"[^>]*href="\$\{rssHref\}"/);
+  assert.match(entryServerSrc, /LOCALE_INIT_SCRIPT/);
+  assert.match(entryServerSrc, /SUMMARY_STREAM_INIT_SCRIPT/);
   assert.match(entryServerSrc, /src="\/stats\/script\.js" data-host-url="\/stats"/);
   assert.doesNotMatch(entryServerSrc, /DIRECTION_CONTRACT_COMMENT/);
 });
@@ -2570,12 +2632,198 @@ test("detectSoftwareInterface distinguishes GUI, CLI, and neutral records", asyn
 test("only curated comparisons with editorial guidance allow indexing", async () => {
   const { buildCompareSeo } = await import("../apps/web/src/lib/seo.ts");
   const { curatedComparisons, buildCompareHref } = await import("../apps/web/src/lib/compare-url.ts");
-  for (const { slugs, guide } of curatedComparisons) {
+  for (const { slugs, guides } of curatedComparisons) {
     const entries = [...slugs].reverse().map((slug) => ({ item: { slug, name: slug } })) as Parameters<typeof buildCompareSeo>[0];
-    const metadata = buildCompareSeo(entries);
-    assert.equal(metadata.robots, "index, follow");
-    assert.equal(metadata.description, guide);
-    assert.equal(metadata.canonicalUrl, buildCompareHref(slugs));
-    assert.equal(buildCompareSeo(entries.slice(1)).robots, "noindex, follow");
+    const enMeta = buildCompareSeo(entries, "", [...slugs], "en");
+    assert.equal(enMeta.robots, "index, follow");
+    assert.equal(enMeta.description, guides.en);
+    assert.equal(enMeta.canonicalUrl, buildCompareHref(slugs, "en"));
+
+    const zhMeta = buildCompareSeo(entries, "", [...slugs], "zh");
+    assert.equal(zhMeta.robots, "index, follow");
+    assert.equal(zhMeta.description, guides.zh);
+    assert.equal(zhMeta.canonicalUrl, buildCompareHref(slugs, "zh"));
+    assert.equal(buildCompareSeo(entries.slice(1), "", [...slugs.slice(1)], "en").robots, "noindex, follow");
   }
+});
+
+test("i18n routing helpers, browser language parser, seen-summary LRU, and non-zh mirror stripping work accurately", async () => {
+  const {
+    buildHreflangAlternates,
+    extractLocaleFromPathname,
+    isSearchOrAiBotUserAgent,
+    localizePathname,
+    parseAcceptLanguage,
+    parseLocaleCookie,
+    serializeLocaleCookie,
+  } = await import("@openpick/shared/i18n");
+  const { findCategoryBySlug, getCategoryLabel, getCategorySlug } = await import("@openpick/shared/software");
+  const { getTagLabel } = await import("@openpick/shared/taxonomy-i18n");
+  const { appendSeenSummaryKey, makeSummarySeenKey, parseSeenSummaryList } = await import("../apps/web/src/lib/summary-seen.ts");
+  const { buildAtomXml, buildRssXml } = await import("../apps/web/server/feeds.ts");
+  const { parseLlmSummaryJson } = await import("@openpick/server-core/summarize");
+  const { getAvailableMirrors, getCurrentMirrors } = await import("../apps/web/src/lib/download.ts");
+
+  assert.equal(parseAcceptLanguage("zh-CN,zh;q=0.9,en;q=0.8"), "zh");
+  assert.equal(parseAcceptLanguage("en-US,en;q=0.9,zh-CN;q=0.8"), "en");
+  assert.equal(parseAcceptLanguage("fr-FR;q=0.9,ja;q=0.8"), "ja");
+  assert.equal(parseAcceptLanguage("ko-KR,ko;q=0.9,en;q=0.8"), "ko");
+  assert.equal(parseAcceptLanguage("es-419,es;q=0.9,en;q=0.8"), "es");
+  assert.equal(parseAcceptLanguage("de-AT,de;q=0.9,en;q=0.8"), "de");
+  assert.equal(parseAcceptLanguage("fr-FR;q=0.9,nl-NL;q=0.8"), null);
+  assert.equal(parseLocaleCookie("foo=bar; openpick_lang=zh"), "zh");
+  assert.equal(parseLocaleCookie("foo=bar; openpick_lang=ja"), "ja");
+  assert.match(serializeLocaleCookie("zh", true), /openpick_lang=zh.*Secure/);
+
+  assert.deepEqual(extractLocaleFromPathname("/"), { locale: "en", hasPrefix: false, strippedPathname: "/" });
+  assert.deepEqual(extractLocaleFromPathname("/zh"), { locale: "zh", hasPrefix: true, strippedPathname: "/" });
+  assert.deepEqual(extractLocaleFromPathname("/ja"), { locale: "ja", hasPrefix: true, strippedPathname: "/" });
+  assert.deepEqual(extractLocaleFromPathname("/ko/collections"), {
+    locale: "ko",
+    hasPrefix: true,
+    strippedPathname: "/collections",
+  });
+  assert.deepEqual(extractLocaleFromPathname("/zh/software/localsend"), {
+    locale: "zh",
+    hasPrefix: true,
+    strippedPathname: "/software/localsend",
+  });
+  assert.deepEqual(extractLocaleFromPathname("/de/software/localsend"), {
+    locale: "de",
+    hasPrefix: true,
+    strippedPathname: "/software/localsend",
+  });
+  assert.equal(localizePathname("/software/localsend", "zh"), "/zh/software/localsend");
+  assert.equal(localizePathname("/software/localsend", "ja"), "/ja/software/localsend");
+  assert.equal(localizePathname("/es/software/localsend", "de"), "/de/software/localsend");
+  assert.equal(localizePathname("/zh/software/localsend", "en"), "/software/localsend");
+
+  assert.equal(isSearchOrAiBotUserAgent("Googlebot/2.1"), true);
+  assert.equal(isSearchOrAiBotUserAgent("Baiduspider/2.0"), true);
+  assert.equal(isSearchOrAiBotUserAgent("Bytespider"), true);
+  assert.equal(isSearchOrAiBotUserAgent("Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36"), false);
+
+  const alts = buildHreflangAlternates("https://software.ljhboard.cn", "/category/file-transfer");
+  assert.deepEqual(alts, [
+    { hreflang: "en", href: "https://software.ljhboard.cn/category/file-transfer" },
+    { hreflang: "zh-Hans", href: "https://software.ljhboard.cn/zh/category/file-transfer" },
+    { hreflang: "ja", href: "https://software.ljhboard.cn/ja/category/file-transfer" },
+    { hreflang: "ko", href: "https://software.ljhboard.cn/ko/category/file-transfer" },
+    { hreflang: "es", href: "https://software.ljhboard.cn/es/category/file-transfer" },
+    { hreflang: "de", href: "https://software.ljhboard.cn/de/category/file-transfer" },
+    { hreflang: "x-default", href: "https://software.ljhboard.cn/category/file-transfer" },
+  ]);
+
+  assert.equal(getCategorySlug("文件传输"), "file-transfer");
+  assert.equal(findCategoryBySlug("file-transfer"), "文件传输");
+  assert.equal(getCategoryLabel("文件传输", "en"), "File Transfer");
+  assert.equal(getCategoryLabel("文件传输", "ja"), "ファイル転送");
+  assert.equal(getCategoryLabel("文件传输", "ko"), "파일 전송");
+  assert.equal(getCategoryLabel("文件传输", "es"), "Transferencia de archivos");
+  assert.equal(getCategoryLabel("文件传输", "de"), "Dateiübertragung");
+  assert.equal(getTagLabel("文件传输", "en"), "File Transfer");
+  assert.equal(getTagLabel("文件传输", "ja"), "ファイル転送");
+
+  // Netdisk channels must only exist for Chinese locales
+  const mirrorSample = {
+    version: "v1.0.0",
+    baiduUrl: "https://pan.baidu.com/s/abc",
+    xunleiUrl: "https://pan.xunlei.com/s/xyz",
+  };
+  for (const nonZh of ["en", "ja", "ko", "es", "de"] as const) {
+    assert.equal(getAvailableMirrors(mirrorSample, nonZh).length, 0);
+    assert.equal(getCurrentMirrors(mirrorSample, nonZh).length, 0);
+  }
+  assert.equal(getCurrentMirrors(mirrorSample, "zh").length, 2);
+
+  // Seen summary tracking stores per-locale LRU up to capacity
+  let list = parseSeenSummaryList(JSON.stringify([makeSummarySeenKey("localsend", "en")]));
+  assert.deepEqual(list, ["localsend:en"]);
+  list = appendSeenSummaryKey(list, "localsend:zh", 2);
+  list = appendSeenSummaryKey(list, "notepad4:en", 2);
+  assert.deepEqual(list, ["localsend:zh", "notepad4:en"]);
+
+  // Localized LLM JSON output supports multi-language shortRole
+  const enParsed = parseLlmSummaryJson(
+    '{"oneLineSummary":"Local network encrypted file sharing tool","shortRole":"LAN File Transfer Tool","tags":["文件传输"],"aiSummary":"LocalSend enables fast P2P sharing over Wi-Fi."}',
+    "en",
+  );
+  assert.equal(enParsed.shortRole, "LAN File Transfer Tool");
+  const jaParsed = parseLlmSummaryJson(
+    '{"oneLineSummary":"ローカルネットワーク向け暗号化ファイル共有ツール","shortRole":"LANファイル共有ツール","tags":["文件传输"],"aiSummary":"同一Wi-Fi間で高速共有できます。"}',
+    "ja",
+  );
+  assert.equal(jaParsed.shortRole, "LANファイル共有ツール");
+
+  // Non-zh RSS / Atom feeds exclude netdisk mentions across locales
+  const enRss = buildRssXml(
+    "https://software.ljhboard.cn",
+    [
+      {
+        slug: "localsend",
+        name: "LocalSend",
+        summary: "局域网互传",
+        category: "文件传输",
+        tags: ["文件传输"],
+        platform: "Windows / macOS",
+        version: "v1.18.2",
+        license: "Apache-2.0",
+        stars: 50000,
+        repositoryUrl: "https://github.com/localsend/localsend",
+        releaseNotesSummary: "",
+        xunleiUrl: "https://pan.xunlei.com/s/test",
+        baiduUrl: "https://pan.baidu.com/s/test",
+        translations: {
+          en: {
+            summary: "LAN encrypted file sharing tool",
+            releaseNotesSummary: "- Added resume support",
+            releaseNotesVersion: "v1.18.2",
+          },
+          ja: {
+            summary: "高速LANファイル共有",
+            releaseNotesSummary: "- 再開機能を追加",
+            releaseNotesVersion: "v1.18.2",
+          },
+        },
+        updatedAt: "2026-12-01T08:00:00.000Z",
+      },
+    ],
+    "en",
+  );
+  assert.match(enRss, /LAN encrypted file sharing tool/);
+  assert.match(enRss, /Added resume support/);
+  assert.doesNotMatch(enRss, /迅雷|百度|网盘/);
+  const jaRss = buildRssXml(
+    "https://software.ljhboard.cn",
+    [
+      {
+        slug: "localsend",
+        name: "LocalSend",
+        summary: "局域网互传",
+        category: "文件传输",
+        tags: ["文件传输"],
+        platform: "Windows / macOS",
+        version: "v1.18.2",
+        license: "Apache-2.0",
+        stars: 50000,
+        repositoryUrl: "https://github.com/localsend/localsend",
+        releaseNotesSummary: "",
+        xunleiUrl: "https://pan.xunlei.com/s/test",
+        baiduUrl: "https://pan.baidu.com/s/test",
+        translations: {
+          ja: {
+            summary: "高速LANファイル共有",
+            releaseNotesSummary: "- 再開機能を追加",
+            releaseNotesVersion: "v1.18.2",
+          },
+        },
+        updatedAt: "2026-12-01T08:00:00.000Z",
+      },
+    ],
+    "ja",
+  );
+  assert.match(jaRss, /高速LANファイル共有/);
+  assert.doesNotMatch(jaRss, /迅雷|百度|网盘/);
+  const jaAtom = buildAtomXml("https://software.ljhboard.cn", [], "ja");
+  assert.match(jaAtom, /xml:lang="ja"/);
 });

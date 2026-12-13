@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SUPPORTED_LOCALES } from "./i18n.ts";
 import {
   baiduShareUrlSchema,
   slugSchema,
@@ -8,6 +9,8 @@ import {
   type Software,
   type SoftwarePackage,
 } from "./software.ts";
+
+export const workerLocaleSchema = z.enum(SUPPORTED_LOCALES);
 
 export const PACKAGE_SYNC_BATCH_SIZE = 50;
 
@@ -113,6 +116,20 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     avatarUrl: z.string().trim().max(2000).optional(),
     releaseNotes: z.string().max(40_000).optional(),
     releaseNotesSummary: z.string().max(8_000).optional(),
+    displayName: z.string().trim().max(100).optional(),
+    shortRole: z.string().trim().max(64).optional(),
+    translations: z
+      .partialRecord(
+        workerLocaleSchema,
+        z.object({
+          summary: z.string().trim().max(200).optional(),
+          shortRole: z.string().trim().max(64).optional(),
+          aiSummary: z.string().max(19_000).optional(),
+          model: z.string().trim().max(120).optional(),
+          updatedAt: z.string().trim().max(64).optional(),
+        }),
+      )
+      .optional(),
     packages: z.array(workerPackageInput).max(200),
   }),
   z.object({
@@ -142,8 +159,9 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     action: z.literal("release-notes"),
     slug: slugSchema,
     version: z.string().trim().min(1).max(80),
-    releaseNotes: z.string().max(40_000),
+    releaseNotes: z.string().max(40_000).default(""),
     releaseNotesSummary: z.string().max(8_000).default(""),
+    locale: workerLocaleSchema.optional().default("zh"),
   }),
   z.object({
     action: z.literal("readme"),
@@ -154,8 +172,11 @@ export const workerIngestInput = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("summary"),
     slug: slugSchema,
+    locale: workerLocaleSchema.optional().default("zh"),
+    oneLineSummary: z.string().trim().max(200).optional(),
+    shortRole: z.string().trim().max(64).optional(),
     aiSummary: z.string().min(1).max(19_000),
-    tags: z.array(z.string().trim().min(1).max(24)).max(4),
+    tags: z.array(z.string().trim().min(1).max(24)).max(4).default([]),
     model: z.string().trim().min(1).max(120),
     readmeUpdatedAt: z.string().trim().min(1).max(64).optional(),
   }),

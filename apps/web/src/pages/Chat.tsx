@@ -23,8 +23,11 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import { LOCALE_CONFIGS, type SupportedLocale } from "@openpick/shared/i18n";
 import { ImagePreviewGallery } from "../components/ImagePreviewGallery.tsx";
+import { useLocale } from "../lib/locale.tsx";
 import { createParser, type EventSourceMessage } from "eventsource-parser";
 import {
   deleteChatSession,
@@ -40,32 +43,167 @@ import {
 const MAX_CONTEXT_MESSAGES = 5;
 const MAX_MESSAGE_CHARS = 500;
 
-const EXAMPLE_PROMPTS = [
-  {
-    code: "01",
-    tag: "截图录屏",
-    icon: Camera,
-    prompt: "推荐几款好用的 Windows 免费截图和录屏开源软件",
-  },
-  {
-    code: "02",
-    tag: "极速检索",
-    icon: Search,
-    prompt: "有没有类似 Everything 的跨平台文件搜索工具？",
-  },
-  {
-    code: "03",
-    tag: "本地优先",
-    icon: FileText,
-    prompt: "想找支持本地优先、Markdown 的开源笔记软件",
-  },
-  {
-    code: "04",
-    tag: "商业平替",
-    icon: Layers,
-    prompt: "有什么可以平替 Photoshop 或 Figma 的开源设计工具？",
-  },
-] as const;
+const EXAMPLE_PROMPTS_I18N: Record<
+  SupportedLocale,
+  readonly { code: string; tag: string; icon: typeof Camera; prompt: string }[]
+> = {
+  zh: [
+    {
+      code: "01",
+      tag: "截图录屏",
+      icon: Camera,
+      prompt: "推荐几款好用的 Windows 免费截图和录屏开源软件",
+    },
+    {
+      code: "02",
+      tag: "极速检索",
+      icon: Search,
+      prompt: "有没有类似 Everything 的跨平台文件搜索工具？",
+    },
+    {
+      code: "03",
+      tag: "本地优先",
+      icon: FileText,
+      prompt: "想找支持本地优先、Markdown 的开源笔记软件",
+    },
+    {
+      code: "04",
+      tag: "商业平替",
+      icon: Layers,
+      prompt: "有什么可以平替 Photoshop 或 Figma 的开源设计工具？",
+    },
+  ],
+  en: [
+    {
+      code: "01",
+      tag: "Screen & OCR",
+      icon: Camera,
+      prompt: "Recommend lightweight open-source screenshot and screen recording tools for Windows and macOS.",
+    },
+    {
+      code: "02",
+      tag: "Fast Search",
+      icon: Search,
+      prompt: "What cross-platform open-source tools work best like Everything for instant file search?",
+    },
+    {
+      code: "03",
+      tag: "Local-First",
+      icon: FileText,
+      prompt: "Suggest an offline-first open-source Markdown notes app to replace Notion.",
+    },
+    {
+      code: "04",
+      tag: "Alternatives",
+      icon: Layers,
+      prompt: "What are the best open-source alternatives to TeamViewer or AnyDesk?",
+    },
+  ],
+  ja: [
+    {
+      code: "01",
+      tag: "画面録画",
+      icon: Camera,
+      prompt: "Windows と macOS 向けの軽量なオープンソース画面キャプチャ・録画ソフトを教えてください。",
+    },
+    {
+      code: "02",
+      tag: "高速検索",
+      icon: Search,
+      prompt: "Everything のように高速で使えるクロスプラットフォームのファイル検索ツールはありますか？",
+    },
+    {
+      code: "03",
+      tag: "ローカル優先",
+      icon: FileText,
+      prompt: "Notion の代わりになるオフライン対応 Markdown ノートアプリのおすすめは？",
+    },
+    {
+      code: "04",
+      tag: "商用代替",
+      icon: Layers,
+      prompt: "TeamViewer や AnyDesk のオープンソース代替ツールを比較したいです。",
+    },
+  ],
+  ko: [
+    {
+      code: "01",
+      tag: "캡처/녹화",
+      icon: Camera,
+      prompt: "Windows와 macOS에서 쓸 만한 가벼운 오픈소스 스크린샷 및 화면 녹화 앱을 추천해 주세요.",
+    },
+    {
+      code: "02",
+      tag: "빠른 검색",
+      icon: Search,
+      prompt: "Everything처럼 빠른 크로스 플랫폼 파일 검색 오픈소스 도구가 있을까요?",
+    },
+    {
+      code: "03",
+      tag: "로컬 우선",
+      icon: FileText,
+      prompt: "Notion을 대체할 오프라인 Markdown 노트 앱을 추천해 주세요.",
+    },
+    {
+      code: "04",
+      tag: "유료 대안",
+      icon: Layers,
+      prompt: "TeamViewer나 AnyDesk를 대체할 만한 오픈소스 원격 제어 도구는 무엇인가요?",
+    },
+  ],
+  es: [
+    {
+      code: "01",
+      tag: "Captura",
+      icon: Camera,
+      prompt: "Recomienda herramientas open source ligeras para capturas y grabación de pantalla en Windows y macOS.",
+    },
+    {
+      code: "02",
+      tag: "Búsqueda",
+      icon: Search,
+      prompt: "¿Qué alternativas multiplataforma a Everything existen para buscar archivos al instante?",
+    },
+    {
+      code: "03",
+      tag: "Local-First",
+      icon: FileText,
+      prompt: "Sugiere una aplicación de notas Markdown sin conexión como alternativa a Notion.",
+    },
+    {
+      code: "04",
+      tag: "Alternativas",
+      icon: Layers,
+      prompt: "¿Cuáles son las mejores alternativas open source a TeamViewer o AnyDesk?",
+    },
+  ],
+  de: [
+    {
+      code: "01",
+      tag: "Screenshot",
+      icon: Camera,
+      prompt: "Empfiehl leichte Open-Source-Tools für Screenshots und Bildschirmaufnahmen unter Windows und macOS.",
+    },
+    {
+      code: "02",
+      tag: "Schnellsuche",
+      icon: Search,
+      prompt: "Welche plattformübergreifenden Open-Source-Alternativen zu Everything gibt es für die Dateisuche?",
+    },
+    {
+      code: "03",
+      tag: "Lokal-First",
+      icon: FileText,
+      prompt: "Nenne eine Offline-Markdown-Notiz-App als Open-Source-Alternative zu Notion.",
+    },
+    {
+      code: "04",
+      tag: "Alternativen",
+      icon: Layers,
+      prompt: "Was sind die besten Open-Source-Alternativen zu TeamViewer oder AnyDesk?",
+    },
+  ],
+};
 
 function createId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -74,7 +212,7 @@ function createId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function formatSessionTime(ts: number): string {
+function formatSessionTime(ts: number, locale: SupportedLocale): string {
   try {
     const d = new Date(ts);
     const now = new Date();
@@ -82,10 +220,11 @@ function formatSessionTime(ts: number): string {
       d.getFullYear() === now.getFullYear() &&
       d.getMonth() === now.getMonth() &&
       d.getDate() === now.getDate();
+    const loc = LOCALE_CONFIGS[locale].htmlLang;
     if (sameDay) {
-      return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+      return d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
     }
-    return d.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+    return d.toLocaleDateString(loc, { month: "numeric", day: "numeric" });
   } catch {
     return "";
   }
@@ -130,6 +269,7 @@ function getPreviewSources(item: ChatSourceItem): {
 }
 
 function InlineScreenshot({ item }: { item: ChatSourceItem }) {
+  const { t } = useTranslation();
   const { thumbSrc, fallbackSrc } = getPreviewSources(item);
   const [src, setSrc] = useState<string | undefined>(thumbSrc);
 
@@ -143,13 +283,13 @@ function InlineScreenshot({ item }: { item: ChatSourceItem }) {
     <button
       type="button"
       data-image-preview
-      aria-label={`查看大图：${item.name} 预览`}
+      aria-label={t("chat.expandPreviewAria", { name: item.name })}
       className="instrument-screen group mt-2.5 block w-full max-w-[380px] rounded-xl text-left transition-all hover:border-border-hover cursor-zoom-in"
     >
       <div className="relative overflow-hidden">
         <img
           src={src}
-          alt={`${item.name} 预览`}
+          alt={t("chat.previewAlt", { name: item.name })}
           loading="lazy"
           onError={() => {
             if (src !== fallbackSrc && fallbackSrc) {
@@ -162,11 +302,11 @@ function InlineScreenshot({ item }: { item: ChatSourceItem }) {
         />
         <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md border border-white/15 bg-black/65 px-2 py-0.5 font-mono text-[10px] text-white/90 opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100">
           <ZoomIn size={11} aria-hidden="true" />
-          <span>预览</span>
+          <span>{t("chat.preview")}</span>
         </span>
       </div>
       <div className="flex items-center justify-between border-t border-ink-faint bg-paper-dim/90 px-2.5 py-1.5 font-mono text-[10px] text-ink-muted">
-        <span className="truncate">{item.name} · 界面快照</span>
+        <span className="truncate">{item.name} · {t("chat.screenshot")}</span>
         <span className="shrink-0 text-signal-hover opacity-80 group-hover:opacity-100">ZOOM</span>
       </div>
     </button>
@@ -180,10 +320,12 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
   content: string;
   sources?: ChatSourceItem[];
 }) {
+  const { localizePath } = useLocale();
   const allowedByHref = useMemo(() => {
     const map = new Map<string, ChatSourceItem>();
     for (const item of sources ?? []) {
       map.set(`/software/${encodeURIComponent(item.slug)}`, item);
+      map.set(`/zh/software/${encodeURIComponent(item.slug)}`, item);
     }
     return map;
   }, [sources]);
@@ -228,9 +370,10 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
         components={{
           a: ({ href, children }) => {
             if (href && allowedByHref.has(href)) {
+              const matchedSource = allowedByHref.get(href)!;
               return (
                 <Link
-                  to={href}
+                  to={localizePath(`/software/${encodeURIComponent(matchedSource.slug)}`)}
                   className="inline-flex items-baseline gap-0.5 rounded px-1 -mx-0.5 font-semibold text-signal hover:bg-signal-bg hover:text-signal-hover underline underline-offset-4 decoration-signal/50 transition-colors"
                 >
                   <span>{children}</span>
@@ -276,6 +419,8 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
 });
 
 export default function Chat() {
+  const { t } = useTranslation();
+  const { locale, localizePath } = useLocale();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -376,14 +521,14 @@ export default function Chat() {
       setSessions(loaded);
       setActiveSessionId(loadedActiveId);
       if (storageError) {
-        setStorageWarning("本地存储读取异常，当前对话仅在内存中保留");
+        setStorageWarning(t("chat.storageUnavailableWarning"));
       }
       setHydrated(true);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -399,16 +544,16 @@ export default function Chat() {
   const persistSession = useCallback(async (session: ChatSession) => {
     const ok = await saveChatSession(session);
     if (!ok) {
-      setStorageWarning("本地存储写入失败，当前对话仅在内存中保留");
+      setStorageWarning(t("chat.storageQuotaWarning"));
     }
-  }, []);
+  }, [t]);
 
   const persistActiveId = useCallback(async (id: string | null) => {
     const ok = await saveActiveSessionId(id);
     if (!ok) {
-      setStorageWarning("本地存储写入失败，当前对话仅在内存中保留");
+      setStorageWarning(t("chat.storageQuotaWarning"));
     }
-  }, []);
+  }, [t]);
 
   const abortActiveStream = useCallback(() => {
     const streamSessionId = activeStreamSessionIdRef.current;
@@ -502,7 +647,9 @@ export default function Chat() {
       }
       if (hydrated) {
         void deleteChatSession(id).then((ok) => {
-          if (!ok) setStorageWarning("本地存储删除失败，刷新后可能仍存在");
+          if (!ok) {
+            setStorageWarning(t("chat.storageDeleteWarning"));
+          }
         });
       }
     },
@@ -605,7 +752,7 @@ export default function Chat() {
         const res = await fetch("/api/software-chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: payloadMessages }),
+          body: JSON.stringify({ messages: payloadMessages, locale }),
           signal: controller.signal,
         });
 
@@ -613,7 +760,7 @@ export default function Chat() {
 
         if (!res.ok) {
           if (res.status === 503) setAvailable(false);
-          let errText = `请求失败 (${res.status})`;
+          let errText = t("chat.requestFailed", { status: res.status });
           try {
             const errJson = (await res.json()) as { error?: string };
             if (errJson?.error) errText = errJson.error;
@@ -625,7 +772,13 @@ export default function Chat() {
         }
 
         if (!res.body) {
-          updateAssistantInSession((m) => ({ ...m, error: "服务端未返回流式响应" }), true);
+          updateAssistantInSession(
+            (m) => ({
+              ...m,
+              error: t("chat.noStreamResponse"),
+            }),
+            true,
+          );
           return;
         }
 
@@ -662,7 +815,7 @@ export default function Chat() {
                 updateAssistantInSession(
                   (m) => ({
                     ...m,
-                    error: data?.message || "生成回复时发生错误",
+                    error: data?.message || t("chat.generateError"),
                   }),
                   true,
                 );
@@ -670,7 +823,7 @@ export default function Chat() {
                 updateAssistantInSession(
                   (m) => ({
                     ...m,
-                    error: "生成回复时发生错误",
+                    error: t("chat.generateError"),
                   }),
                   true,
                 );
@@ -694,7 +847,7 @@ export default function Chat() {
           updateAssistantInSession(
             (m) => ({
               ...m,
-              error: m.error || "连接已中断，回复可能不完整",
+              error: m.error || t("chat.streamInterrupted"),
             }),
             true,
           );
@@ -704,7 +857,7 @@ export default function Chat() {
           updateAssistantInSession(
             (m) => ({
               ...m,
-              error: m.error || "网络异常或连接已中断，请稍后重试",
+              error: m.error || t("chat.networkError"),
             }),
             true,
           );
@@ -717,7 +870,7 @@ export default function Chat() {
         }
       }
     },
-    [activeSession, available, commitSessions, hydrated, persistActiveId, persistSession, streaming],
+    [activeSession, available, commitSessions, hydrated, locale, persistActiveId, persistSession, streaming, t],
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -740,7 +893,7 @@ export default function Chat() {
             <History size={15} aria-hidden="true" />
           </div>
           <p className="m-0 text-xs text-ink-muted leading-relaxed">
-            发送首条提问后，会话记录会自动归档到本地记忆库
+            {t("chat.historyEmpty")}
           </p>
         </div>
       );
@@ -786,12 +939,12 @@ export default function Chat() {
                     onChange={(e) => setEditingTitle(e.target.value)}
                     maxLength={60}
                     autoFocus
-                    aria-label="重命名对话"
+                    aria-label={t("chat.renameAria")}
                     className="min-w-0 flex-1 rounded-lg border border-signal/60 bg-well px-2 py-1 text-xs text-ink focus:outline-none"
                   />
                   <button
                     type="submit"
-                    aria-label="保存名称"
+                    aria-label={t("chat.saveTitleAria")}
                     className="rounded-lg p-1.5 text-verified-text hover:bg-paper-dim cursor-pointer"
                   >
                     <Check size={13} aria-hidden="true" />
@@ -799,7 +952,7 @@ export default function Chat() {
                   <button
                     type="button"
                     onClick={() => setEditingId(null)}
-                    aria-label="取消重命名"
+                    aria-label={t("chat.cancelRenameAria")}
                     className="rounded-lg p-1.5 text-ink-muted hover:bg-paper-dim hover:text-ink cursor-pointer"
                   >
                     <X size={13} aria-hidden="true" />
@@ -807,21 +960,23 @@ export default function Chat() {
                 </form>
               ) : isConfirmingDelete ? (
                 <div className="flex items-center justify-between gap-2 bg-signal-bg/60 px-2.5 py-2">
-                  <span className="truncate text-xs font-medium text-ink">删除此记录？</span>
+                  <span className="truncate text-xs font-medium text-ink">
+                    {t("chat.deletePrompt")}
+                  </span>
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       onClick={() => handleDeleteSession(session.id)}
                       className="rounded-md bg-signal px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-signal-hover cursor-pointer"
                     >
-                      删除
+                      {t("common.delete")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(null)}
                       className="rounded-md border border-ink-faint bg-paper-dim px-2 py-0.5 text-[11px] text-ink-muted hover:text-ink cursor-pointer"
                     >
-                      取消
+                      {t("common.cancel")}
                     </button>
                   </div>
                 </div>
@@ -842,11 +997,11 @@ export default function Chat() {
                     <span className="flex items-center gap-1.5 font-mono text-[10px] text-ink-muted tabular-nums">
                       <span className={isActive ? "text-signal" : ""}>#{slotCode}</span>
                       <span>·</span>
-                      <span>{formatSessionTime(session.updatedAt)}</span>
+                      <span>{formatSessionTime(session.updatedAt, locale)}</span>
                       {turnCount > 0 && (
                         <>
                           <span>·</span>
-                          <span>{turnCount} 轮</span>
+                          <span>{t("chat.turns", { count: turnCount })}</span>
                         </>
                       )}
                     </span>
@@ -856,7 +1011,7 @@ export default function Chat() {
                     <button
                       type="button"
                       onClick={() => handleStartRename(session)}
-                      aria-label={`重命名 ${session.title}`}
+                      aria-label={t("chat.renameActionAria", { title: session.title })}
                       className="rounded-md p-1 text-ink-muted hover:bg-paper-dim hover:text-ink cursor-pointer"
                     >
                       <Pencil size={12} aria-hidden="true" />
@@ -864,7 +1019,7 @@ export default function Chat() {
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(session.id)}
-                      aria-label={`删除 ${session.title}`}
+                      aria-label={t("chat.deleteActionAria", { title: session.title })}
                       className="rounded-md p-1 text-ink-muted hover:bg-signal-bg hover:text-signal-hover cursor-pointer"
                     >
                       <Trash2 size={12} aria-hidden="true" />
@@ -883,17 +1038,19 @@ export default function Chat() {
     return (
       <section className="max-w-[1120px] w-full mx-auto px-6 max-[720px]:px-4 py-14">
         <div className="instrument-housing rack-ticks rounded-2xl p-7 sm:p-10">
-          <h1 className="detail-title mt-0 mb-2 font-bold text-ink">AI 找软件服务当前未开启</h1>
+          <h1 className="detail-title mt-0 mb-2 font-bold text-ink">
+            {t("chat.offlineHeadline")}
+          </h1>
           <p className="m-0 max-w-[540px] text-sm text-ink-muted leading-relaxed">
-            当前站点尚未启用 AI 检索终端。你可以直接进入软件目录，通过分类矩阵、适用平台与关键词快速筛选全部开源项目。
+            {t("chat.offlineTerminalDesc")}
           </p>
           <div className="mt-6">
             <Link
-              to="/catalog"
+              to={localizePath("/catalog")}
               className="keycap-primary inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold"
             >
               <ArrowLeft size={15} aria-hidden="true" />
-              <span>前往软件目录</span>
+              <span>{t("chat.browseCatalog")}</span>
             </Link>
           </div>
         </div>
@@ -920,12 +1077,20 @@ export default function Chat() {
               }
               aria-hidden="true"
             />
-            <span>{available === true ? "在线" : available === false ? "离线" : "正在连接…"}</span>
+            <span>
+              {available === true
+                ? t("chat.statusOnline")
+                : available === false
+                  ? t("chat.statusOffline")
+                  : t("chat.statusConnecting")}
+            </span>
           </div>
           <div className="flex flex-wrap items-baseline gap-2.5">
-            <h1 className="m-0 text-2xl sm:text-[26px] font-bold tracking-tight text-ink">AI 找软件</h1>
+            <h1 className="m-0 text-2xl sm:text-[26px] font-bold tracking-tight text-ink">
+              {t("chat.title")}
+            </h1>
             <p className="m-0 text-xs sm:text-sm text-ink-muted">
-              描述场景、平台或想平替的商业软件，精准检索站内收录的开源方案
+              {t("chat.subtitle")}
             </p>
           </div>
         </div>
@@ -938,7 +1103,7 @@ export default function Chat() {
             className="md:hidden keycap-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-xs font-semibold text-ink"
           >
             <History size={13} aria-hidden="true" />
-            <span>记忆库</span>
+            <span>{t("chat.historyBtn")}</span>
             {sessions.length > 0 && (
               <span className="rounded bg-well px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
                 {sessions.length}
@@ -952,7 +1117,7 @@ export default function Chat() {
             className="keycap-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] px-3.5 text-xs font-semibold text-ink"
           >
             <Plus size={14} className="text-signal" aria-hidden="true" />
-            <span>新对话</span>
+            <span>{t("chat.newChatBtn")}</span>
           </button>
         </div>
       </header>
@@ -966,7 +1131,7 @@ export default function Chat() {
           <button
             type="button"
             onClick={() => setStorageWarning(null)}
-            aria-label="关闭提示"
+            aria-label={t("chat.dismissNoticeAria")}
             className="rounded p-0.5 text-ink-muted hover:text-ink cursor-pointer"
           >
             <X size={13} aria-hidden="true" />
@@ -977,17 +1142,17 @@ export default function Chat() {
       {/* 移动端历史记忆库抽屉 */}
       {mobileHistoryOpen && (
         <aside
-          aria-label="历史对话列表"
+          aria-label={t("chat.historyDrawerAria")}
           className="md:hidden surface-card rounded-2xl p-3 max-h-[300px] flex flex-col overflow-hidden"
         >
           <div className="mb-2 flex items-center justify-between border-b border-ink-faint px-1.5 pb-2">
             <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-              记忆库 · {sessions.length}
+              {t("chat.historyTitle")} · {sessions.length}
             </span>
             <button
               type="button"
               onClick={() => setMobileHistoryOpen(false)}
-              aria-label="收起历史对话"
+              aria-label={t("chat.collapseHistoryAria")}
               className="rounded-lg p-1 text-ink-muted hover:bg-surface-focus hover:text-ink cursor-pointer"
             >
               <X size={14} aria-hidden="true" />
@@ -999,16 +1164,16 @@ export default function Chat() {
 
       {/* 主双舱工作区 */}
       <div className="flex-1 flex gap-6 min-h-[420px]">
-        {/* 左侧：会话记忆库机架 (Memory Bank) */}
+        {/* 左侧：会话记忆库机架 */}
         <aside
-          aria-label="历史对话"
+          aria-label={t("chat.historyAsideAria")}
           className="hidden md:flex w-[272px] shrink-0 flex-col surface-card rounded-2xl overflow-hidden h-fit max-h-[calc(100vh-196px)] sticky top-20"
         >
           <div className="flex items-center justify-between border-b border-ink-faint bg-paper/40 px-3.5 py-3">
             <div className="flex items-center gap-2">
               <Terminal size={13} className="text-signal" aria-hidden="true" />
               <span className="font-mono text-[11px] font-semibold tracking-wider text-ink uppercase">
-                记忆库
+                {t("chat.historyTitle")}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1018,8 +1183,8 @@ export default function Chat() {
               <button
                 type="button"
                 onClick={handleNewChat}
-                aria-label="新建对话"
-                title="新建对话"
+                aria-label={t("chat.newChatAria")}
+                title={t("chat.newChatAria")}
                 className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-ink-faint bg-surface-elevated text-ink-muted hover:border-border-hover hover:text-signal"
               >
                 <Plus size={12} aria-hidden="true" />
@@ -1035,7 +1200,6 @@ export default function Chat() {
           <div className="flex-1 flex flex-col">
             {messages.length === 0 ? (
               <div ref={emptyDeckRef} className="my-auto flex flex-col gap-5 py-2 sm:py-4">
-                {/* 调谐待机仪表舱 */}
                 <div className="instrument-housing rack-ticks relative overflow-hidden rounded-2xl p-6 sm:p-8">
                   <div
                     aria-hidden="true"
@@ -1044,26 +1208,27 @@ export default function Chat() {
                   <div className="relative flex flex-col items-start gap-4">
                     <div className="max-w-[540px]">
                       <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
-                        告诉我你想解决什么问题
+                        {t("chat.emptyTitle")}
                       </h2>
                       <p className="mt-2 mb-0 text-xs sm:text-sm text-ink-muted leading-relaxed">
-                        支持按功能需求、操作系统或商业软件平替进行检索。命中站内收录项目时，将自动附带详情页直达入口与界面预览图。
+                        {t("chat.emptyDesc")}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                {/* 4 张预设场景卡带 (Preset Cartridges) */}
                 {available !== false && (
                   <div>
                     <div className="mb-2.5 flex items-center justify-between px-1">
                       <span className="font-mono text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-                        试试这样提问
+                        {t("chat.tryAsking")}
                       </span>
-                      <span className="font-mono text-[10px] text-ink-muted">点击直接发送</span>
+                      <span className="font-mono text-[10px] text-ink-muted">
+                        {t("chat.clickToSend")}
+                      </span>
                     </div>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {EXAMPLE_PROMPTS.map((item) => {
+                      {EXAMPLE_PROMPTS_I18N[locale].map((item) => {
                         const Icon = item.icon;
                         return (
                           <button
@@ -1150,7 +1315,13 @@ export default function Chat() {
                             ) : msg.error ? (
                               <span className="h-2 w-2 rounded-full bg-signal" aria-hidden="true" />
                             ) : null}
-                            <span>{isStreamingThis ? "正在检索…" : msg.error ? "检索中断" : "AI 回答"}</span>
+                            <span>
+                              {isStreamingThis
+                                ? t("chat.badgeSearching")
+                                : msg.error
+                                  ? t("chat.badgeInterrupted")
+                                  : t("chat.badgeResponse")}
+                            </span>
                           </div>
 
                           {msg.content && !isStreamingThis && (
@@ -1158,17 +1329,17 @@ export default function Chat() {
                               type="button"
                               onClick={() => void handleCopyMessage(msg.id, msg.content)}
                               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] text-ink-muted transition-colors hover:bg-surface-focus hover:text-ink"
-                              aria-label="复制回答内容"
+                              aria-label={t("chat.copyResponseAria")}
                             >
                               {copiedId === msg.id ? (
                                 <>
                                   <Check size={11} className="text-verified-text" aria-hidden="true" />
-                                  <span className="text-verified-text">已复制</span>
+                                  <span className="text-verified-text">{t("common.copied")}</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy size={11} aria-hidden="true" />
-                                  <span>复制</span>
+                                  <span>{t("common.copy")}</span>
                                 </>
                               )}
                             </button>
@@ -1187,7 +1358,7 @@ export default function Chat() {
                                 <span className="rack-eq-bar" />
                               </span>
                               <span className="font-mono text-xs text-ink-muted">
-                                正在检索站内开源软件库并匹配方案…
+                                {t("chat.searchingCatalog")}
                               </span>
                             </div>
                           ) : null}
@@ -1202,18 +1373,19 @@ export default function Chat() {
                           )}
                         </div>
 
-                        {/* 命中软架直达条 (Matched Rack Strip) */}
                         {uniqueSources.length > 0 && (
                           <div className="border-t border-ink-faint bg-well/55 px-4 py-2.5 sm:px-5">
                             <div className="mb-2 flex items-center justify-between font-mono text-[10px] tracking-wider text-ink-muted uppercase">
-                              <span>站内命中 ({uniqueSources.length})</span>
-                              <span>点击直达详情</span>
+                              <span>
+                                {t("chat.catalogMatches", { count: uniqueSources.length })}
+                              </span>
+                              <span>{t("chat.clickToView")}</span>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                               {uniqueSources.map((srcItem) => (
                                 <Link
                                   key={srcItem.slug}
-                                  to={`/software/${encodeURIComponent(srcItem.slug)}`}
+                                  to={localizePath(`/software/${encodeURIComponent(srcItem.slug)}`)}
                                   className="channel-key group inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-ink"
                                 >
                                   <span className="h-1.5 w-1.5 rounded-full bg-signal/80" aria-hidden="true" />
@@ -1243,17 +1415,19 @@ export default function Chat() {
           {available === false ? (
             <div className="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-bold text-ink">AI 找软件服务当前离线</span>
+                <span className="text-xs font-bold text-ink">
+                  {t("chat.offlineHeadline")}
+                </span>
                 <span className="text-xs text-ink-muted">
-                  你仍可浏览左侧记忆库中的历史对话，或前往软件目录直接检索。
+                  {t("chat.offlineDesc")}
                 </span>
               </div>
               <Link
-                to="/catalog"
+                to={localizePath("/catalog")}
                 className="keycap-secondary inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3.5 text-xs font-semibold text-ink"
               >
                 <ArrowLeft size={13} aria-hidden="true" />
-                <span>回到软件目录</span>
+                <span>{t("chat.browseCatalog")}</span>
               </Link>
             </div>
           ) : (
@@ -1281,11 +1455,11 @@ export default function Chat() {
                     onBlur={() => setComposerFocused(false)}
                     onChange={(e) => setInput(e.target.value.slice(0, MAX_MESSAGE_CHARS))}
                     onKeyDown={handleKeyDown}
-                    placeholder="输入你的需求，例如：找一款轻量、支持深色模式的 Markdown 编辑器…"
+                    placeholder={t("chat.inputPlaceholder")}
                     rows={2}
                     maxLength={MAX_MESSAGE_CHARS}
                     disabled={available !== true || !hydrated}
-                    aria-label="输入找软件需求"
+                    aria-label={t("chat.inputAria")}
                     className="rack-scroll block min-h-[54px] max-h-[168px] w-full resize-none bg-transparent px-3.5 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted/75 focus:outline-none disabled:opacity-50"
                   />
                 </div>
@@ -1293,10 +1467,9 @@ export default function Chat() {
                 {/* 底部遥测仪表条与硬件发送键帽 */}
                 <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
                   <div className="flex items-center gap-3">
-                    {/* 5 格上下文窗口 LED 槽 */}
                     <div
                       className="flex items-center gap-1.5"
-                      title={`当前上下文窗口：已携带最近 ${contextUsedCount}/${MAX_CONTEXT_MESSAGES} 条对话`}
+                      title={t("chat.ctxTitle", { used: contextUsedCount, max: MAX_CONTEXT_MESSAGES })}
                     >
                       <span className="font-mono text-[10px] tracking-wider text-ink-muted uppercase">CTX</span>
                       <div className="flex items-center gap-1" aria-hidden="true">
@@ -1340,7 +1513,7 @@ export default function Chat() {
 
                   <div className="flex items-center gap-2.5 ml-auto">
                     <span className="hidden sm:inline font-mono text-[10px] text-ink-muted">
-                      Enter 发送 · Shift+Enter 换行
+                      {t("chat.keyHint")}
                     </span>
 
                     {streaming ? (
@@ -1350,7 +1523,7 @@ export default function Chat() {
                         className="keycap-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border-signal/50 px-3.5 text-xs font-semibold text-signal-hover"
                       >
                         <Square size={12} className="fill-current" aria-hidden="true" />
-                        <span>停止生成</span>
+                        <span>{t("chat.stop")}</span>
                       </button>
                     ) : (
                       <button
@@ -1359,7 +1532,7 @@ export default function Chat() {
                         className="keycap-primary inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] px-4 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Send size={13} aria-hidden="true" />
-                        <span>发送指令</span>
+                        <span>{t("chat.send")}</span>
                       </button>
                     )}
                   </div>

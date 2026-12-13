@@ -1,3 +1,5 @@
+import { extractLocaleFromPathname, localizePathname, SUPPORTED_LOCALES } from "@openpick/shared/i18n";
+
 export interface SearchPushResult {
   cloudflare?: { ok: boolean; status: number };
   baidu?: { ok: boolean; status: number; quotaExhausted?: boolean };
@@ -20,9 +22,28 @@ export function buildSoftwarePushUrls(origin: string, slugs: readonly string[]):
   for (const raw of slugs) {
     const slug = raw.trim();
     if (!slug) continue;
-    urls.add(`${base.origin}/software/${encodeURIComponent(slug)}`);
+    const basePath = `/software/${encodeURIComponent(slug)}`;
+    for (const locale of SUPPORTED_LOCALES) {
+      urls.add(`${base.origin}${localizePathname(basePath, locale)}`);
+    }
   }
   return Array.from(urls);
+}
+
+function buildLocalizedPurgeUrls(origin: string, urls: readonly string[]): string[] {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const out = new Set<string>(urls);
+  for (const u of urls) {
+    if (!u.startsWith(cleanOrigin)) continue;
+    const rawPath = u.slice(cleanOrigin.length) || "/";
+    const { strippedPathname } = extractLocaleFromPathname(rawPath);
+    if (strippedPathname.startsWith("/software/")) {
+      for (const locale of SUPPORTED_LOCALES) {
+        out.add(`${cleanOrigin}${localizePathname(strippedPathname, locale)}`);
+      }
+    }
+  }
+  return Array.from(out);
 }
 
 async function purgeCloudflareFiles(
@@ -53,7 +74,7 @@ async function purgeCloudflareFiles(
 }
 
 export async function purgeSoftwareDetailCache(origin: string, slug: string): Promise<void> {
-  const result = await purgeCloudflareFiles(buildSoftwarePushUrls(origin, [slug]));
+  const result = await purgeCloudflareFiles(buildLocalizedPurgeUrls(origin, buildSoftwarePushUrls(origin, [slug])));
   if (result && !result.ok) {
     console.warn("[mirror-cache-purge] Cloudflare purge failed", { slug, status: result.status });
   }
@@ -72,9 +93,11 @@ export async function pushUrlsToSearchEngines(
   const result: SearchPushResult = {};
   const cleanOrigin = origin.replace(/\/+$/, "");
   const files = Array.from(new Set([
-    ...urls,
-    `${cleanOrigin}/`,
-    `${cleanOrigin}/catalog`,
+    ...buildLocalizedPurgeUrls(origin, urls),
+    ...SUPPORTED_LOCALES.flatMap((locale) => [
+      `${cleanOrigin}${localizePathname("/", locale)}`,
+      `${cleanOrigin}${localizePathname("/catalog", locale)}`,
+    ]),
     `${cleanOrigin}/sitemap.xml`,
     `${cleanOrigin}/rss.xml`,
     `${cleanOrigin}/llms.txt`,

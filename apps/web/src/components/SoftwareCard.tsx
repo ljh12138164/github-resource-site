@@ -1,7 +1,8 @@
 import type { MouseEvent } from "react";
 import { AppWindow, Check, Scale, Star, Terminal, Zap } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import type { SoftwareListItem } from "@openpick/shared/software";
+import { getCategoryLabel, type SoftwareListItem } from "@openpick/shared/software";
 import { useCompare } from "../lib/compare.tsx";
 import {
   cleanLicense,
@@ -11,6 +12,7 @@ import {
   parsePlatforms,
   type SoftwareInterfaceType,
 } from "../lib/format.ts";
+import { useLocale } from "../lib/locale.tsx";
 import { ProjectAvatar } from "./ProjectAvatar.tsx";
 
 export function InterfaceBadge({
@@ -22,10 +24,11 @@ export function InterfaceBadge({
   verbose?: boolean;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const isCli = type === "cli";
   return (
     <span
-      title={isCli ? "CLI 命令行 / 终端工具" : "GUI 图形界面"}
+      title={isCli ? t("card.cliTitle") : t("card.guiTitle")}
       className={`inline-flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase leading-none shrink-0 ${
         isCli
           ? "border-signal/35 bg-signal-bg text-signal-hover"
@@ -33,12 +36,16 @@ export function InterfaceBadge({
       } ${className}`}
     >
       {isCli ? <Terminal size={10} aria-hidden="true" /> : <AppWindow size={10} aria-hidden="true" />}
-      <span>{verbose ? (isCli ? "CLI 命令行" : "GUI 图形界面") : isCli ? "CLI" : "GUI"}</span>
+      <span>
+        {verbose ? (isCli ? t("card.cliShort") : t("card.guiShort")) : isCli ? "CLI" : "GUI"}
+      </span>
     </span>
   );
 }
 
 export function MirrorBadge() {
+  const { isZh } = useLocale();
+  if (!isZh) return null;
   return (
     <span
       title="支持国内网盘高速下载"
@@ -54,15 +61,20 @@ interface SoftwareCardProps {
   item: SoftwareListItem;
   fromSearch?: string;
   reason?: string;
+  headingAs?: "h2" | "h3";
 }
 
-export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProps) {
+export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }: SoftwareCardProps) {
+  const { t } = useTranslation();
+  const { locale, isZh, localizePath } = useLocale();
+  const displayName = item.displayName?.trim() || item.name;
   const platforms = parsePlatforms(item.platform);
-  const licenseLabel = cleanLicense(item.license);
-  const pushedLabel = formatRelativeTime(item.pushedAt);
+  const licenseLabel = cleanLicense(item.license, locale);
+  const pushedLabel = formatRelativeTime(item.pushedAt, locale);
   const interfaceType = detectSoftwareInterface(item);
   const { isSelected, toggleItem } = useCompare();
   const inCompare = isSelected(item.slug);
+  const Heading = headingAs;
 
   const handleMouseMove = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -73,7 +85,7 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
   const handleToggleCompare = () => {
     toggleItem({
       slug: item.slug,
-      name: item.name,
+      name: displayName,
       category: item.category,
       repositoryUrl: item.repositoryUrl,
       avatarUrl: item.avatarUrl,
@@ -93,27 +105,27 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
             repositoryUrl={item.repositoryUrl}
             avatarUrl={item.avatarUrl}
             avatarProxyUrl={item.avatarProxyUrl}
-            name={item.name}
+            name={displayName}
             className="shrink-0 w-11 h-11 p-1.5"
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-ink truncate group-hover:text-signal-hover transition-colors">
+              <Heading className="m-0 text-[17px] font-bold tracking-[-0.015em] text-ink truncate group-hover:text-signal-hover transition-colors">
                 <Link
-                  to={`/software/${encodeURIComponent(item.slug)}`}
+                  to={localizePath(`/software/${encodeURIComponent(item.slug)}`)}
                   state={{ fromSearch }}
                   className="after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-signal"
                 >
-                  {item.name}
+                  {displayName}
                 </Link>
-              </h2>
+              </Heading>
               <button
                 type="button"
                 onClick={handleToggleCompare}
                 aria-pressed={inCompare}
-                aria-label={`${inCompare ? "移除对比" : "对比"} ${item.name}`}
+                aria-label={inCompare ? t("card.removeCompareAria", { name: displayName }) : t("card.addCompareAria", { name: displayName })}
                 data-active={inCompare}
-                title={inCompare ? "从对比列表移除" : "加入横向对比"}
+                title={inCompare ? t("card.removeCompareTitle") : t("card.addCompareTitle")}
                 className={`relative z-10 shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
                   inCompare
                     ? "border-signal/55 bg-signal-bg text-signal-hover"
@@ -121,13 +133,15 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
                 }`}
               >
                 {inCompare ? <Check size={12} /> : <Scale size={12} />}
-                <span className="hidden sm:inline">{inCompare ? "已选" : "对比"}</span>
+                <span className="hidden sm:inline">
+                  {inCompare ? t("card.addedCompare") : t("card.compare")}
+                </span>
               </button>
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-ink-muted">
               {interfaceType && <InterfaceBadge type={interfaceType} />}
-              <span className="font-sans text-ink-muted">{item.category}</span>
+              <span className="font-sans text-ink-muted">{getCategoryLabel(item.category, locale)}</span>
               {platforms.length > 0 && (
                 <>
                   <span className="text-ink-faint" aria-hidden="true">·</span>
@@ -143,7 +157,8 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
         </p>
         {reason && (
           <p className="m-0 border-t border-ink-faint pt-2 text-xs leading-relaxed text-ink-muted">
-            <span className="font-semibold text-ink">推荐理由</span>{" "}{reason}
+            <span className="font-semibold text-ink">{t("card.whyPick")}</span>{" "}
+            {reason}
           </p>
         )}
       </div>
@@ -160,7 +175,9 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
         </div>
 
         <div className="flex items-center">
-          <dt className="text-ink-muted shrink-0">{pushedLabel ? "最近活跃" : "最新版本"}</dt>
+          <dt className="text-ink-muted shrink-0">
+            {pushedLabel ? t("card.updated") : t("card.version")}
+          </dt>
           <span className="leader-line" aria-hidden="true" />
           <dd className="m-0 font-mono tabular-nums text-ink-muted shrink-0 truncate max-w-[55%]">
             {pushedLabel || item.version}
@@ -168,10 +185,10 @@ export function SoftwareCard({ item, fromSearch = "", reason }: SoftwareCardProp
         </div>
 
         <div className="flex items-center">
-          <dt className="text-ink-muted shrink-0">开源协议</dt>
+          <dt className="text-ink-muted shrink-0">{t("card.license")}</dt>
           <span className="leader-line" aria-hidden="true" />
           <dd className="m-0 inline-flex max-w-[65%] items-center gap-1.5 font-mono text-ink-muted">
-            {item.hasMirror && <MirrorBadge />}
+            {isZh && item.hasMirror && <MirrorBadge />}
             <span className="truncate">{licenseLabel}</span>
           </dd>
         </div>

@@ -48,6 +48,41 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const detail = await fetch(`${origin}/api/software/localsend`);
   assert.equal(detail.status, 200);
   assert.equal((await detail.json()).item.name, "LocalSend");
+  const catalogEn = await fetch(`${origin}/api/software?lang=en`);
+  assert.equal(catalogEn.status, 200);
+  const enItems = (await catalogEn.json()).items;
+  assert.ok(enItems.every((item) => !item.baiduUrl && !item.xunleiUrl));
+  const detailEn = await fetch(`${origin}/api/software/localsend?lang=en`);
+  assert.equal(detailEn.status, 200);
+  const detailEnBody = await detailEn.json();
+  assert.equal(detailEnBody.item.baiduUrl ?? "", "");
+  assert.equal(detailEnBody.item.xunleiUrl ?? "", "");
+  assert.ok((detailEnBody.packages ?? []).every((pkg) => !pkg.baiduUrl && !pkg.xunleiUrl));
+
+  const zhRedirectRes = await fetch(`${origin}/`, {
+    headers: { "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" },
+    redirect: "manual",
+  });
+  assert.equal(zhRedirectRes.status, 302);
+  assert.equal(zhRedirectRes.headers.get("location"), `${origin}/zh`);
+  assert.match(zhRedirectRes.headers.get("set-cookie") ?? "", /openpick_lang=zh/);
+
+  const jaRedirectRes = await fetch(`${origin}/`, {
+    headers: { "accept-language": "ja,en;q=0.8" },
+    redirect: "manual",
+  });
+  assert.equal(jaRedirectRes.status, 302);
+  assert.equal(jaRedirectRes.headers.get("location"), `${origin}/ja`);
+  assert.match(jaRedirectRes.headers.get("set-cookie") ?? "", /openpick_lang=ja/);
+
+  const botHomeRes = await fetch(`${origin}/`, {
+    headers: {
+      "accept-language": "zh-CN,zh;q=0.9",
+      "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    },
+    redirect: "manual",
+  });
+  assert.equal(botHomeRes.status, 200);
 
   const homeRes = await fetch(`${origin}/`);
   assert.equal(homeRes.status, 200);
@@ -56,6 +91,14 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(homeRes.headers.get("link") ?? "", /<\/assets\/entry-client-[^>]+\.css>; rel=preload; as=style/);
   assert.match(homeRes.headers.get("link") ?? "", /rel=preload; as=script; crossorigin/);
   const html = await homeRes.text();
+  assert.match(html, /<html lang="en"/);
+  assert.match(html, /hreflang="en"/);
+  assert.match(html, /hreflang="zh-Hans"/);
+  assert.match(html, /hreflang="ja"/);
+  assert.match(html, /hreflang="ko"/);
+  assert.match(html, /hreflang="es"/);
+  assert.match(html, /hreflang="de"/);
+  assert.match(html, /hreflang="x-default"/);
   assert.match(html, /<div id="root">.+<\/div>/s);
   assert.match(html, /id="__INITIAL_DATA__"/);
   assert.match(html, /src="\/stats\/script\.js" data-host-url="\/stats"/);
@@ -67,6 +110,14 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(footer, /href="\/rss\.xml"/);
   assert.match(footer, /href="\/llms\.txt"/);
   assert.doesNotMatch(html, /资源管理/);
+
+  const zhHomeRes = await fetch(`${origin}/zh`);
+  assert.equal(zhHomeRes.status, 200);
+  const zhHtml = await zhHomeRes.text();
+  assert.match(zhHtml, /<html lang="zh-CN"/);
+  const zhFooter = zhHtml.match(/<footer\b[^>]*>.*?<\/footer>/s)?.[0] ?? "";
+  assert.match(zhFooter, /href="https:\/\/beian\.miit\.gov\.cn\/"[^>]*>浙ICP备2026067260号-1<\/a>/);
+  assert.match(zhFooter, /href="\/rss\.xml\?lang=zh"/);
   const deferredRouteAsset = /\/assets\/(?:Catalog|Detail|Chat|Compare|Collections|CollectionDetail|SitePolicy)-[^"<>]+\.js/;
   assert.doesNotMatch(html, deferredRouteAsset);
   assert.doesNotMatch(homeRes.headers.get("link") ?? "", deferredRouteAsset);
@@ -74,11 +125,36 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const detailHtmlRes = await fetch(`${origin}/software/localsend`);
   assert.equal(detailHtmlRes.status, 200);
   const detailHtml = await detailHtmlRes.text();
-  assert.match(detailHtml, /<title>LocalSend /);
+  assert.match(detailHtml, /<title>LocalSend\b/);
   assert.match(detailHtml, /application\/ld\+json/);
   assert.match(detailHtml, /<link rel="modulepreload" href="\/assets\/Detail-[^"]+\.js"/);
   assert.match(detailHtml, /id="panel-summary"/);
   assert.match(detailHtml, /id="panel-readme"/);
+  assert.doesNotMatch(detailHtml, /迅雷网盘|百度网盘/);
+
+  const zhDetailHtmlRes = await fetch(`${origin}/zh/software/localsend`);
+  assert.equal(zhDetailHtmlRes.status, 200);
+  const zhDetailHtml = await zhDetailHtmlRes.text();
+  assert.match(zhDetailHtml, /<html lang="zh-CN"/);
+  assert.match(zhDetailHtml, /<title>LocalSend /);
+  assert.match(zhDetailHtml, /data-streaming-summary="1"/);
+
+  for (const [prefix, htmlLang] of [
+    ["ja", "ja"],
+    ["ko", "ko"],
+    ["es", "es"],
+    ["de", "de"],
+  ]) {
+    const locHomeRes = await fetch(`${origin}/${prefix}`);
+    assert.equal(locHomeRes.status, 200);
+    assert.match(await locHomeRes.text(), new RegExp(`<html lang="${htmlLang}"`));
+
+    const locDetailRes = await fetch(`${origin}/${prefix}/software/localsend`);
+    assert.equal(locDetailRes.status, 200);
+    const locDetailHtml = await locDetailRes.text();
+    assert.match(locDetailHtml, new RegExp(`<html lang="${htmlLang}"`));
+    assert.doesNotMatch(locDetailHtml, /迅雷网盘|百度网盘/);
+  }
 
   const filteredHtml = await (await fetch(`${origin}/?q=Notepad4`)).text();
   assert.match(filteredHtml, /Notepad4/);
@@ -90,18 +166,27 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     catalogPage.headers.get("cloudflare-cdn-cache-control"),
     "public, max-age=600, stale-while-revalidate=3600",
   );
-  for (const query of ["?q=Notepad4", `?category=${encodeURIComponent("文件传输")}`, "?page=1"]) {
+  const semanticCategoryPage = await fetch(`${origin}/category/file-transfer`);
+  assert.equal(semanticCategoryPage.status, 200);
+  assert.equal(
+    semanticCategoryPage.headers.get("cloudflare-cdn-cache-control"),
+    "public, max-age=600, stale-while-revalidate=3600",
+  );
+  for (const query of ["?q=Notepad4", "?page=1"]) {
     const variant = await fetch(`${origin}/catalog${query}`);
     assert.equal(variant.status, 200);
     assert.equal(variant.headers.get("cloudflare-cdn-cache-control"), null);
     assert.equal(variant.headers.get("cache-control"), "public, max-age=0, s-maxage=300, stale-while-revalidate=3600");
   }
+  const canonicalCategoryQuery = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件传输")}`, { redirect: "manual" });
+  assert.equal(canonicalCategoryQuery.status, 301);
+  assert.equal(canonicalCategoryQuery.headers.get("location"), `${origin}/category/file-transfer`);
   const legacyCategory = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件同步")}`, { redirect: "manual" });
   assert.equal(legacyCategory.status, 301);
-  assert.equal(legacyCategory.headers.get("location"), `${origin}/catalog?category=${encodeURIComponent("文件传输")}`);
+  assert.equal(legacyCategory.headers.get("location"), `${origin}/category/file-transfer`);
   const legacyCategoryPaged = await fetch(`${origin}/catalog?category=${encodeURIComponent("文件同步")}&page=3`, { redirect: "manual" });
   assert.equal(legacyCategoryPaged.status, 301);
-  assert.equal(legacyCategoryPaged.headers.get("location"), `${origin}/catalog?category=${encodeURIComponent("文件传输")}`);
+  assert.equal(legacyCategoryPaged.headers.get("location"), `${origin}/category/file-transfer`);
 
   const robotsRes = await fetch(`${origin}/robots.txt`);
   assert.equal(robotsRes.status, 200);
@@ -112,8 +197,16 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const sitemapRes = await fetch(`${origin}/sitemap.xml`);
   assert.equal(sitemapRes.status, 200);
   const sitemapXml = await sitemapRes.text();
+  assert.match(sitemapXml, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
   assert.match(sitemapXml, /<urlset/);
   assert.match(sitemapXml, /\/software\/localsend<\/loc>/);
+  assert.match(sitemapXml, /\/zh\/software\/localsend<\/loc>/);
+  assert.match(sitemapXml, /\/ja\/software\/localsend<\/loc>/);
+  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="zh-Hans"/);
+  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="ja"/);
+  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="ko"/);
+  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="es"/);
+  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="de"/);
 
   const llmsRes = await fetch(`${origin}/llms.txt`);
   assert.equal(llmsRes.status, 200);
@@ -128,6 +221,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(rssRes.headers.get("content-type") ?? "", /application\/rss\+xml/);
   const rssXml = await rssRes.text();
   assert.match(rssXml, /<rss version="2\.0"/);
+  assert.doesNotMatch(rssXml, /百度网盘|迅雷网盘/);
   const feedItem = rssXml.match(/<item>\s*<title>[^<]+<\/title>\s*<link>([^<]+)<\/link>/);
   assert.ok(feedItem, "RSS must contain a titled software entry");
   const feedLink = new URL(feedItem[1]);
@@ -135,10 +229,15 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(feedLink.pathname, /^\/software\/[^/]+$/);
   assert.equal((await fetch(feedLink)).status, 200);
 
+  const zhRssRes = await fetch(`${origin}/rss.xml?lang=zh`);
+  assert.equal(zhRssRes.status, 200);
+  const zhRssXml = await zhRssRes.text();
+  assert.match(zhRssXml, /\/zh\/software\/[^<]+/);
+
   const chatPage = await fetch(`${origin}/chat`);
   assert.equal(chatPage.status, 200);
   const chatHtml = await chatPage.text();
-  assert.match(chatHtml, /id="__INITIAL_DATA__"[^>]*>\{"route":"chat"\}/);
+  assert.match(chatHtml, /id="__INITIAL_DATA__"[^>]*>\{"route":"chat","locale":"en"\}/);
   assert.match(chatHtml, /<link rel="modulepreload" href="\/assets\/Chat-[^"]+\.js"/);
   const chatStatus = await fetch(`${origin}/api/software-chat`);
   assert.equal(chatStatus.status, 200);
@@ -165,11 +264,19 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
 
   const collectionsRes = await fetch(`${origin}/collections`);
   assert.equal(collectionsRes.status, 200);
-  assert.match(await collectionsRes.text(), /开源平替与场景装机合集/);
+  assert.match(await collectionsRes.text(), /Open-Source Alternatives/);
+
+  const zhCollectionsRes = await fetch(`${origin}/zh/collections`);
+  assert.equal(zhCollectionsRes.status, 200);
+  assert.match(await zhCollectionsRes.text(), /开源平替与场景装机合集/);
 
   const colDetailRes = await fetch(`${origin}/collections/airdrop-alternatives`);
   assert.equal(colDetailRes.status, 200);
-  assert.match(await colDetailRes.text(), /AirDrop 跨平台开源平替/);
+  assert.match(await colDetailRes.text(), /Open-Source AirDrop Alternatives|AirDrop 跨平台开源平替/);
+
+  const zhColDetailRes = await fetch(`${origin}/zh/collections/airdrop-alternatives`);
+  assert.equal(zhColDetailRes.status, 200);
+  assert.match(await zhColDetailRes.text(), /AirDrop 跨平台开源平替/);
 
   assert.doesNotMatch(sitemapXml, /localsend-vs-notepad4/);
   assert.doesNotMatch(sitemapXml, /\/about<\/loc>\s*<lastmod>/);
@@ -191,7 +298,10 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal((await fetch(`${origin}/catalog/`, { redirect: "manual" })).status, 301);
   const policy = await fetch(`${origin}/about`);
   assert.equal(policy.status, 200);
-  assert.match(await policy.text(), /收录原则与下载校验说明/);
+  assert.match(await policy.text(), /About SoftRack/);
+  const zhPolicy = await fetch(`${origin}/zh/about`);
+  assert.equal(zhPolicy.status, 200);
+  assert.match(await zhPolicy.text(), /收录原则与下载校验说明/);
 
   const trendingApiRes = await fetch(`${origin}/api/software?sort=trending`);
   assert.equal(trendingApiRes.status, 200);

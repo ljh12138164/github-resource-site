@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import type PhotoSwipeType from "photoswipe";
+import { useTranslation } from "react-i18next";
 
 export interface ImagePreviewGalleryProps {
   children: ReactNode;
@@ -7,6 +8,7 @@ export interface ImagePreviewGalleryProps {
 }
 
 export function ImagePreviewGallery({ children, className }: ImagePreviewGalleryProps) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pswpRef = useRef<PhotoSwipeType | null>(null);
   const openingRef = useRef(false);
@@ -19,7 +21,7 @@ export function ImagePreviewGallery({ children, className }: ImagePreviewGallery
       pswpRef.current?.destroy();
       pswpRef.current = null;
     };
-  }, []);
+  }, [t]);
 
   const handleClick = useCallback(async (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -70,11 +72,11 @@ export function ImagePreviewGallery({ children, className }: ImagePreviewGallery
         dataSource,
         index,
         wheelToZoom: true,
-        closeTitle: "关闭 (Esc)",
-        zoomTitle: "缩放",
-        arrowPrevTitle: "上一张",
-        arrowNextTitle: "下一张",
-        errorMsg: "图片加载失败",
+        closeTitle: t("gallery.closeTitle"),
+        zoomTitle: t("gallery.zoomTitle"),
+        arrowPrevTitle: t("gallery.arrowPrevTitle"),
+        arrowNextTitle: t("gallery.arrowNextTitle"),
+        errorMsg: t("gallery.errorMsg"),
       });
 
       pswp.on("gettingData", ({ index: slideIndex }) => {
@@ -109,7 +111,7 @@ export function ImagePreviewGallery({ children, className }: ImagePreviewGallery
     } finally {
       openingRef.current = false;
     }
-  }, []);
+  }, [t]);
 
   return (
     <div ref={containerRef} onClick={(e) => void handleClick(e)} className={className}>

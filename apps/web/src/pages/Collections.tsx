@@ -1,14 +1,18 @@
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Layers, Sparkles } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import type { CollectionSummary } from "@openpick/shared/software";
 import { ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { api } from "../lib/api.ts";
+import { useLocale } from "../lib/locale.tsx";
 import { applyCollectionsIndexSeo } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
 
 function CollectionCard({ col }: { col: CollectionSummary }) {
+  const { t } = useTranslation();
+  const { localizePath } = useLocale();
   const isAlt = col.kind === "alternative";
   const handleMouseMove = (event: MouseEvent<HTMLAnchorElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -18,7 +22,7 @@ function CollectionCard({ col }: { col: CollectionSummary }) {
 
   return (
     <Link
-      to={`/collections/${encodeURIComponent(col.slug)}`}
+      to={localizePath(`/collections/${encodeURIComponent(col.slug)}`)}
       onMouseMove={handleMouseMove}
       className="spotlight-card group rounded-2xl p-5 flex flex-col justify-between gap-4 text-left h-full"
     >
@@ -31,10 +35,19 @@ function CollectionCard({ col }: { col: CollectionSummary }) {
                 : "border-ink-faint bg-well text-ink-muted"
             }`}
           >
-            <span className={`size-1.5 shrink-0 rounded-full ${isAlt ? "bg-signal" : "bg-ink-muted"}`} aria-hidden="true" />
-            {isAlt ? (col.replacesName ? `替代 ${col.replacesName}` : "开源平替") : "场景合集"}
+            <span
+              className={`size-1.5 shrink-0 rounded-full ${isAlt ? "bg-signal" : "bg-ink-muted"}`}
+              aria-hidden="true"
+            />
+            {isAlt
+              ? col.replacesName
+                ? t("collections.replaceTargetBadge", { target: col.replacesName })
+                : t("collections.kindAltBadge")
+              : t("collections.kindStackBadge")}
           </span>
-          <span className="shrink-0 font-mono tabular-nums text-xs text-ink-muted">{col.itemCount} 款软件</span>
+          <span className="shrink-0 font-mono tabular-nums text-xs text-ink-muted">
+            {t("common.appsCount", { count: col.itemCount })}
+          </span>
         </div>
 
         <div>
@@ -61,7 +74,7 @@ function CollectionCard({ col }: { col: CollectionSummary }) {
           ))}
         </div>
         <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted group-hover:text-signal-hover transition-colors shrink-0">
-          <span>进入专题</span>
+          <span>{t("collections.exploreStack")}</span>
           <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
         </span>
       </div>
@@ -70,22 +83,26 @@ function CollectionCard({ col }: { col: CollectionSummary }) {
 }
 
 export default function Collections() {
+  const { t } = useTranslation();
+  const { locale } = useLocale();
   const initialData = useInitialData();
-  const matched = initialData?.route === "collections" ? initialData : null;
+  const matched =
+    initialData?.route === "collections" && initialData.locale === locale ? initialData : null;
   const [items, setItems] = useState<CollectionSummary[]>(() => matched?.collections ?? []);
   const [filter, setFilter] = useState<"all" | CollectionSummary["kind"]>("all");
   const [loading, setLoading] = useState(!matched);
-  const skipInitialRef = useRef(Boolean(matched));
+  const hydratedLocaleRef = useRef<string | null>(matched ? locale : null);
 
   useEffect(() => {
-    if (skipInitialRef.current) {
-      skipInitialRef.current = false;
+    if (hydratedLocaleRef.current === locale) {
+      hydratedLocaleRef.current = null;
       return;
     }
+    hydratedLocaleRef.current = null;
     const controller = new AbortController();
     setLoading(true);
     api.api.collections
-      .$get({}, { init: { signal: controller.signal } })
+      .$get({ query: { lang: locale } }, { init: { signal: controller.signal } })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.items)) setItems(data.items);
@@ -95,11 +112,11 @@ export default function Collections() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
-    applyCollectionsIndexSeo(items);
-  }, [items]);
+    applyCollectionsIndexSeo(items, locale);
+  }, [items, locale]);
 
   const alternatives = useMemo(() => items.filter((c) => c.kind === "alternative"), [items]);
   const bundles = useMemo(() => items.filter((c) => c.kind === "collection"), [items]);
@@ -113,23 +130,25 @@ export default function Collections() {
         <header className="flex flex-col justify-between gap-5 border-b border-ink-faint pb-6 lg:flex-row lg:items-end">
           <div className="flex flex-col gap-2">
             <h1 className="m-0 text-balance text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              开源平替与场景装机合集
+              {t("collections.pageTitle")}
             </h1>
             <p className="m-0 max-w-[64ch] text-sm leading-[1.7] text-ink-muted">
-              不知道软件名字、只想找商业工具的免费开源替代品？按替代对象与常见装机场景整理，一键直达对比与国内网盘高速下载。
+              {t("collections.pageSubtitle")}
             </p>
           </div>
 
           <div
             className="flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-xl border border-ink-faint bg-well p-1"
             role="group"
-            aria-label="筛选专题类型"
+            aria-label={t("collections.filterAria")}
           >
-            {([
-              ["all", "全部专题", items.length],
-              ["alternative", "商业软件平替", alternatives.length],
-              ["collection", "场景装机合集", bundles.length],
-            ] as const).map(([key, label, count]) => (
+            {(
+              [
+                ["all", t("collections.filterAll"), items.length],
+                ["alternative", t("collections.filterAlt"), alternatives.length],
+                ["collection", t("collections.filterStack"), bundles.length],
+              ] as const
+            ).map(([key, label, count]) => (
               <button
                 key={key}
                 type="button"
@@ -155,7 +174,9 @@ export default function Collections() {
           </div>
         ) : !showAlternatives && !showBundles ? (
           <Card className="p-8 text-sm text-ink-muted">
-            {items.length === 0 ? "暂无已发布的专题合集。" : "这个类型暂无专题。"}
+            {items.length === 0
+              ? t("collections.emptyPublished")
+              : t("collections.emptyFiltered")}
           </Card>
         ) : (
           <div className="flex flex-col gap-10">
@@ -163,7 +184,7 @@ export default function Collections() {
               <section className="flex flex-col gap-4" aria-labelledby="software-alternatives">
                 <h2 id="software-alternatives" className="m-0 flex items-center gap-2 text-lg font-bold text-ink">
                   <Sparkles size={16} className="text-signal" aria-hidden="true" />
-                  商业软件开源平替
+                  {t("collections.kindAltTitle")}
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {alternatives.map((col) => (
@@ -177,7 +198,7 @@ export default function Collections() {
               <section className="flex flex-col gap-4" aria-labelledby="software-bundles">
                 <h2 id="software-bundles" className="m-0 flex items-center gap-2 text-lg font-bold text-ink">
                   <Layers size={16} className="text-signal" aria-hidden="true" />
-                  场景装机合集
+                  {t("collections.kindStackTitle")}
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {bundles.map((col) => (

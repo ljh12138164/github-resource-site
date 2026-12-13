@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { SupportedLocale } from "@openpick/shared/i18n";
 import type {
   CatalogStats,
   CollectionDetail,
@@ -15,6 +16,7 @@ export type CatalogMirror = "" | "any" | "baidu" | "xunlei";
 export type InitialPageData =
   | {
       route: "home";
+      locale: SupportedLocale;
       items: SoftwareListItem[];
       categories: Array<{ name: string; count: number }>;
       collections: CollectionSummary[];
@@ -22,6 +24,8 @@ export type InitialPageData =
     }
   | {
       route: "catalog";
+      locale: SupportedLocale;
+      categorySlug?: string;
       items: SoftwareListItem[];
       total: number;
       page: number;
@@ -34,6 +38,7 @@ export type InitialPageData =
     }
   | {
       route: "detail";
+      locale: SupportedLocale;
       item: Software;
       packages: SoftwarePackage[];
       related: SoftwareListItem[];
@@ -44,24 +49,29 @@ export type InitialPageData =
     }
   | {
       route: "collections";
+      locale: SupportedLocale;
       collections: CollectionSummary[];
     }
   | {
       route: "collection-detail";
+      locale: SupportedLocale;
       collection: CollectionDetail;
       otherCollections: CollectionSummary[];
     }
   | {
       route: "compare";
+      locale: SupportedLocale;
       slugs: string[];
       entries: CompareSoftwareEntry[];
       suggestions: SoftwareListItem[];
     }
   | {
       route: "chat" | "about";
+      locale: SupportedLocale;
     }
   | {
       route: "not-found";
+      locale: SupportedLocale;
       pathname: string;
     };
 

@@ -28,6 +28,8 @@ import {
   summarizeReleaseNotesWithLocalModel,
 } from "@openpick/server-core/summarize";
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "@openpick/shared/worker";
+import type { SupportedLocale } from "@openpick/shared/i18n";
+import type { SoftwareTranslations } from "@openpick/shared/software";
 import { MIRROR_PLATFORMS, selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import {
   BaiduResourceViolationError,
@@ -185,6 +187,15 @@ function markDiscoverCandidateFailure(
   markCooldown(discoverRepoCooldown, repositoryUrl, ttlMs, now);
 }
 
+function mergeTranslationPatchSql(locale: SupportedLocale, patch: Record<string, unknown>) {
+  return sql`jsonb_set(
+    coalesce(${software.translations}, '{}'::jsonb),
+    ARRAY[${locale}]::text[],
+    coalesce(${software.translations}->${locale}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb,
+    true
+  )`;
+}
+
 /**
  * 阶段 1：不限 Topic 全站宽搜 + 本地大模型判定是否为可独立使用的好用开源软件（含桌面/移动/CLI/自托管/浏览器扩展等全类型）。
  * 对通过 AI 评审的新项目立即通过 LangChain 提炼中文简介、软件类型标签与 AI 概要并写入数据库。
@@ -231,16 +242,53 @@ export async function discoverGithubSoftwareStage(
 
       const readme = cand.readme?.trim() ? cand.readme : (await fetchGithubReadme(cand.repositoryUrl)).readme;
       const existingTags = await getDictionaryTagNames();
-      const { aiSummary, oneLineSummary, category, tags, model } = await summarizeReadmeWithLocalModel({
+      const { aiSummary, oneLineSummary, shortRole, category, tags, model } = await summarizeReadmeWithLocalModel({
         name: cand.name,
         summary: cand.description,
         platform: cand.platform,
         readme,
         existingTags,
+        locale: "zh",
       });
 
       const finalTags = tags.length > 0 ? tags : ["系统工具"];
       await ensureTagsInDictionary(finalTags);
+
+      const nowIso = new Date().toISOString();
+      const translations: SoftwareTranslations = {
+        zh: {
+          summary: (oneLineSummary || cand.description).slice(0, 190),
+          ...(shortRole ? { shortRole } : {}),
+          aiSummary,
+          model,
+          updatedAt: nowIso,
+        },
+      };
+
+      for (const extraLocale of config.summaryLocales) {
+        if (extraLocale === "zh" || isStopping()) continue;
+        try {
+          const localized = await summarizeReadmeWithLocalModel({
+            name: cand.name,
+            summary: cand.description,
+            platform: cand.platform,
+            readme,
+            existingTags,
+            locale: extraLocale,
+          });
+          translations[extraLocale] = {
+            summary: (localized.oneLineSummary || cand.description).slice(0, 190),
+            ...(localized.shortRole ? { shortRole: localized.shortRole } : {}),
+            aiSummary: localized.aiSummary,
+            model: localized.model,
+            updatedAt: new Date().toISOString(),
+          };
+        } catch (locErr) {
+          workerLogger.warn("discover", `secondary locale ${extraLocale} summary skipped for ${cand.slug}`, {
+            error: locErr instanceof Error ? locErr.message : String(locErr),
+          });
+        }
+      }
 
       // 主表优先记录 Windows x64 包的 SHA-256，若无则回退至首个带校验值的安装包
       const primarySha =
@@ -270,6 +318,7 @@ export async function discoverGithubSoftwareStage(
           aiSummary,
           aiSummaryModel: model,
           aiSummaryUpdatedAt: sql`now()`,
+          translations,
           stars: cand.stars,
           ...(cand.pushedAt ? { pushedAt: cand.pushedAt } : {}),
           previewImageUrl: snapshotUrl,
@@ -548,11 +597,23 @@ export async function summarizeWithLangChainStage(
     return { summarized: 0, failed: 0 };
   }
 
+  const nonZhLocales = config.summaryLocales.filter((loc) => loc !== "zh");
   const needsWork = or(
     eq(software.aiSummary, ""),
     sql`cardinality(${software.tags}) = 0`,
     isNull(software.aiSummaryUpdatedAt),
     lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
+    ...nonZhLocales.map(
+      (loc) => sql`(
+        coalesce(${software.translations} -> ${loc} ->> 'aiSummary', '') = ''
+        OR (${software.translations} -> ${loc} ->> 'updatedAt') IS NULL
+        OR (
+          ${software.readmeUpdatedAt} IS NOT NULL
+          AND (${software.translations} -> ${loc} ->> 'updatedAt') ~ '^[0-9]{4}-'
+          AND (${software.translations} -> ${loc} ->> 'updatedAt')::timestamptz < ${software.readmeUpdatedAt}
+        )
+      )`,
+    ),
   );
   const whereClause = config.targetSlug ? and(needsWork, eq(software.slug, config.targetSlug)) : needsWork;
 
@@ -573,48 +634,87 @@ export async function summarizeWithLangChainStage(
       workerLogger.info("langchain", "dry-run would summarize & tag", { slug: item.slug });
       continue;
     }
-    try {
-      const existingTags = await getDictionaryTagNames();
-      const { aiSummary, tags, model } = await summarizeReadmeWithLocalModel({
-        ...item,
-        existingTags,
-      });
-      const nextTags = tags.length > 0 ? tags : item.tags;
-      await ensureTagsInDictionary(nextTags);
 
-      const revisionGuard = item.readmeUpdatedAt
-        ? eq(software.readmeUpdatedAt, item.readmeUpdatedAt)
-        : isNull(software.readmeUpdatedAt);
-      const [updated] = await db()
-        .update(software)
-        .set({
-          aiSummary,
-          tags: nextTags,
-          aiSummaryModel: model,
-          aiSummaryUpdatedAt: sql`now()`,
-          updatedAt: sql`now()`,
-        })
-        .where(and(eq(software.id, item.id), revisionGuard))
-        .returning({ id: software.id });
-
-      if (!updated) {
-        workerLogger.warn("langchain", `skipped stale summary for ${item.slug} (README updated concurrently)`);
-        continue;
+    const readmeMs = item.readmeUpdatedAt ? Date.parse(item.readmeUpdatedAt) : NaN;
+    const zhUpdatedMs = item.aiSummaryUpdatedAt ? Date.parse(item.aiSummaryUpdatedAt) : NaN;
+    const translations = (item.translations as SoftwareTranslations | null) ?? {};
+    const missingLocales = config.summaryLocales.filter((loc) => {
+      if (loc === "zh") {
+        const stale = Number.isFinite(readmeMs) && (!Number.isFinite(zhUpdatedMs) || zhUpdatedMs < readmeMs);
+        return !item.aiSummary || (item.tags ?? []).length === 0 || !item.aiSummaryUpdatedAt || stale;
       }
+      const entry = translations[loc];
+      const entryMs = entry?.updatedAt ? Date.parse(entry.updatedAt) : NaN;
+      const stale = Number.isFinite(readmeMs) && (!Number.isFinite(entryMs) || entryMs < readmeMs);
+      return !entry?.aiSummary?.trim() || !entry?.updatedAt || stale;
+    });
+    const targetLocales = missingLocales.length > 0 ? missingLocales : config.summaryLocales;
 
-      summarized++;
-      workerLogger.info("langchain", `summarized & tagged ${item.slug}`, {
-        model,
-        tags: nextTags,
-        chars: aiSummary.length,
-      });
-    } catch (error) {
-      failed++;
-      workerLogger.warn("langchain", `summarization failed for ${item.slug}`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      // 模型异常时立刻退出本轮循环，交由外层调度执行指数退避重试
-      break;
+    for (const targetLocale of targetLocales) {
+      if (isStopping()) break;
+      try {
+        const existingTags = await getDictionaryTagNames();
+        const { aiSummary, oneLineSummary, shortRole, tags, model } = await summarizeReadmeWithLocalModel({
+          ...item,
+          name: item.displayName?.trim() || item.name,
+          existingTags,
+          locale: targetLocale,
+        });
+        const nextTags = tags.length > 0 ? tags : item.tags;
+        if (targetLocale === "zh") {
+          await ensureTagsInDictionary(nextTags);
+        }
+
+        const revisionGuard = item.readmeUpdatedAt
+          ? eq(software.readmeUpdatedAt, item.readmeUpdatedAt)
+          : isNull(software.readmeUpdatedAt);
+        const translationPatch = {
+          ...(oneLineSummary ? { summary: oneLineSummary } : {}),
+          ...(shortRole ? { shortRole } : {}),
+          aiSummary,
+          model,
+          updatedAt: new Date().toISOString(),
+        };
+        const mergedSql = mergeTranslationPatchSql(targetLocale, translationPatch);
+
+        const [updated] = await db()
+          .update(software)
+          .set(
+            targetLocale === "zh"
+              ? {
+                  aiSummary,
+                  tags: nextTags,
+                  aiSummaryModel: model,
+                  aiSummaryUpdatedAt: sql`now()`,
+                  translations: mergedSql,
+                  updatedAt: sql`now()`,
+                }
+              : {
+                  translations: mergedSql,
+                  updatedAt: sql`now()`,
+                },
+          )
+          .where(and(eq(software.id, item.id), revisionGuard))
+          .returning({ id: software.id });
+
+        if (!updated) {
+          workerLogger.warn("langchain", `skipped stale ${targetLocale} summary for ${item.slug} (README updated concurrently)`);
+          break;
+        }
+
+        summarized++;
+        workerLogger.info("langchain", `summarized & tagged ${item.slug} (${targetLocale})`, {
+          model,
+          tags: nextTags,
+          chars: aiSummary.length,
+        });
+      } catch (error) {
+        failed++;
+        workerLogger.warn("langchain", `summarization failed for ${item.slug} (${targetLocale})`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return { summarized, failed };
+      }
     }
   }
 
@@ -759,6 +859,7 @@ interface RemoteWorkerState {
     readme: string;
     readmeUpdatedAt?: string | null;
     tags: string[];
+    missingLocales?: SupportedLocale[];
   }>;
   releaseNotesTargets?: Array<{
     id: number;
@@ -768,6 +869,7 @@ interface RemoteWorkerState {
     version: string;
     releaseNotes: string;
     releaseNotesVersion: string;
+    missingLocales?: SupportedLocale[];
   }>;
   baiduTargets?: Array<{
     id: number;
@@ -834,6 +936,7 @@ async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState
   const url = new URL(`${config.siteUrl}/api/worker/state`);
   url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
   url.searchParams.set("baiduLimit", String(config.baiduLimit));
+  url.searchParams.set("summaryLocales", config.summaryLocales.join(","));
   if (config.targetSlug) {
     url.searchParams.set("slug", config.targetSlug);
   } else if (!config.once) {
@@ -1036,14 +1139,40 @@ async function runRemoteAiStages(
       workerStatus.setCurrentTask("discover", cand.slug, `由本地模型总结打标并入库（★ ${cand.stars}）`);
       try {
         const readme = cand.readme?.trim() ? cand.readme : (await fetchGithubReadme(cand.repositoryUrl)).readme;
-        const { aiSummary, oneLineSummary, category, tags, model } = await summarizeReadmeWithLocalModel({
+        const { aiSummary, oneLineSummary, shortRole, category, tags, model } = await summarizeReadmeWithLocalModel({
           name: cand.name,
           summary: cand.description,
           platform: cand.platform,
           readme,
           existingTags: state.tagPool,
+          locale: "zh",
         });
         const finalTags = tags.length > 0 ? tags : ["系统工具"];
+        const extraTranslations: SoftwareTranslations = {};
+        for (const extraLocale of config.summaryLocales) {
+          if (extraLocale === "zh" || isStopping()) continue;
+          try {
+            const localized = await summarizeReadmeWithLocalModel({
+              name: cand.name,
+              summary: cand.description,
+              platform: cand.platform,
+              readme,
+              existingTags: state.tagPool,
+              locale: extraLocale,
+            });
+            extraTranslations[extraLocale] = {
+              summary: (localized.oneLineSummary || cand.description).slice(0, 190),
+              ...(localized.shortRole ? { shortRole: localized.shortRole } : {}),
+              aiSummary: localized.aiSummary,
+              model: localized.model,
+              updatedAt: new Date().toISOString(),
+            };
+          } catch (locErr) {
+            workerLogger.warn("discover", `secondary locale ${extraLocale} summary skipped for ${cand.slug}`, {
+              error: locErr instanceof Error ? locErr.message : String(locErr),
+            });
+          }
+        }
         const primarySha =
           cand.packages.find((p) => p.os === "Windows" && p.arch === "x64" && p.sha256)?.sha256 ??
           cand.packages.find((p) => Boolean(p.sha256))?.sha256 ??
@@ -1093,6 +1222,7 @@ async function runRemoteAiStages(
           slug: cand.slug,
           name: cand.name,
           summary: (oneLineSummary || cand.description).slice(0, 190),
+          ...(shortRole ? { shortRole } : {}),
           description: cand.description,
           category,
           tags: finalTags,
@@ -1105,6 +1235,7 @@ async function runRemoteAiStages(
           readme: hostedReadme,
           aiSummary,
           aiSummaryModel: model,
+          ...(Object.keys(extraTranslations).length > 0 ? { translations: extraTranslations } : {}),
           stars: cand.stars,
           pushedAt: cand.pushedAt ?? null,
           previewImageUrl: snapshotUrl,
@@ -1222,40 +1353,58 @@ async function runRemoteAiStages(
         workerLogger.info("langchain", "dry-run would summarize & tag", { slug: item.slug });
         continue;
       }
-      workerStatus.upsertQueueItem("summarize", item.slug, "running", "本地模型推理中");
-      workerStatus.setCurrentTask("summarize", item.slug, `调用本地模型总结 README 并自动打标（${item.readme.length} 字）`);
-      try {
-        const { aiSummary, tags, model } = await summarizeReadmeWithLocalModel({
-          ...item,
-          existingTags: state.tagPool,
-        });
-        await postRemoteIngest(config, {
-          action: "summary",
-          slug: item.slug,
-          aiSummary,
-          tags,
-          model,
-          ...(item.readmeUpdatedAt ? { readmeUpdatedAt: item.readmeUpdatedAt } : {}),
-        });
-        mutatedWikiSlugs.add(item.slug);
-        summarized++;
-        workerStatus.upsertQueueItem("summarize", item.slug, "done", `${model} · ${tags.join("/")}`);
-        workerLogger.info("langchain", `remote summarized & tagged ${item.slug}`, { model, tags });
-      } catch (error) {
-        llmFailed++;
-        const msg = error instanceof Error ? error.message : String(error);
-        workerStatus.upsertQueueItem("summarize", item.slug, "failed", msg);
-        workerLogger.warn("langchain", `summarization failed for ${item.slug}`, { error: msg });
-        break;
-      } finally {
-        workerStatus.clearCurrentTask("summarize");
+      const targetLocales: readonly SupportedLocale[] =
+        item.missingLocales?.length ? item.missingLocales : ["zh"];
+      let abortedOnLlm = false;
+      for (const targetLocale of targetLocales) {
+        if (isStopping()) break;
+        workerStatus.upsertQueueItem("summarize", item.slug, "running", `本地模型推理中 (${targetLocale})`);
+        workerStatus.setCurrentTask(
+          "summarize",
+          item.slug,
+          `调用本地模型总结 README [${targetLocale}] 并自动打标（${item.readme.length} 字）`,
+        );
+        try {
+          const { aiSummary, oneLineSummary, shortRole, tags, model } = await summarizeReadmeWithLocalModel({
+            ...item,
+            existingTags: state.tagPool,
+            locale: targetLocale,
+          });
+          await postRemoteIngest(config, {
+            action: "summary",
+            slug: item.slug,
+            locale: targetLocale,
+            aiSummary,
+            ...(oneLineSummary ? { oneLineSummary } : {}),
+            ...(shortRole ? { shortRole } : {}),
+            tags,
+            model,
+            ...(item.readmeUpdatedAt ? { readmeUpdatedAt: item.readmeUpdatedAt } : {}),
+          });
+          mutatedWikiSlugs.add(item.slug);
+          summarized++;
+          workerStatus.upsertQueueItem("summarize", item.slug, "done", `${targetLocale} · ${model} · ${tags.join("/")}`);
+          workerLogger.info("langchain", `remote summarized & tagged ${item.slug} (${targetLocale})`, { model, tags });
+        } catch (error) {
+          llmFailed++;
+          abortedOnLlm = true;
+          const msg = error instanceof Error ? error.message : String(error);
+          workerStatus.upsertQueueItem("summarize", item.slug, "failed", msg);
+          workerLogger.warn("langchain", `summarization failed for ${item.slug} (${targetLocale})`, { error: msg });
+          break;
+        } finally {
+          workerStatus.clearCurrentTask("summarize");
+        }
       }
+      if (abortedOnLlm) break;
     }
 
     for (const item of state.releaseNotesTargets ?? []) {
       if (isStopping()) break;
       if (config.dryRun) continue;
-      workerStatus.setCurrentTask("summarize", item.slug, `抓取并提炼 ${item.version} 中文更新日志`);
+      const targetLocales: readonly SupportedLocale[] =
+        item.missingLocales?.length ? item.missingLocales : ["zh"];
+      workerStatus.setCurrentTask("summarize", item.slug, `抓取并提炼 ${item.version} 多语言更新日志`);
       try {
         const rawNotes =
           item.releaseNotesVersion === item.version && item.releaseNotes.trim()
@@ -1265,27 +1414,39 @@ async function runRemoteAiStages(
           workerLogger.warn("langchain", `release notes fetch failed transiently for ${item.slug}, will retry`);
           continue;
         }
-        let summary = "";
-        if (rawNotes.trim()) {
+        if (!rawNotes.trim()) {
+          await postRemoteIngest(config, {
+            action: "release-notes",
+            slug: item.slug,
+            version: item.version,
+            locale: targetLocales[0] ?? "zh",
+            releaseNotes: rawNotes,
+            releaseNotesSummary: "",
+          });
+          continue;
+        }
+        for (const targetLocale of targetLocales) {
+          if (isStopping()) break;
           const res = await summarizeReleaseNotesWithLocalModel({
             name: item.name,
             version: item.version,
             releaseNotes: rawNotes,
+            locale: targetLocale,
           });
-          summary = res.summary;
+          await postRemoteIngest(config, {
+            action: "release-notes",
+            slug: item.slug,
+            version: item.version,
+            locale: targetLocale,
+            releaseNotes: rawNotes,
+            releaseNotesSummary: res.summary,
+          });
+          if (res.summary) summarized++;
+          workerLogger.info("langchain", `remote release notes synced for ${item.slug} (${targetLocale})`, {
+            version: item.version,
+            hasSummary: Boolean(res.summary),
+          });
         }
-        await postRemoteIngest(config, {
-          action: "release-notes",
-          slug: item.slug,
-          version: item.version,
-          releaseNotes: rawNotes,
-          releaseNotesSummary: summary,
-        });
-        if (summary) summarized++;
-        workerLogger.info("langchain", `remote release notes synced for ${item.slug}`, {
-          version: item.version,
-          hasSummary: Boolean(summary),
-        });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         workerLogger.warn("langchain", `release notes sync failed for ${item.slug}`, { error: msg });
@@ -1666,13 +1827,14 @@ async function runRemoteMirrorsParallel(
   };
 }
 
-/** 阶段 4b：为已发布软件拉取最新 Release Notes 并用本地大模型提炼中文更新亮点 */
+/** 阶段 4b：为已发布软件拉取最新 Release Notes 并用本地大模型提炼多语种版本更新亮点 */
 export async function syncReleaseNotesStage(
   config: WorkerConfig,
   isStopping: () => boolean,
 ): Promise<number> {
   if (!isLlmConfigured() || config.dryRun) return 0;
 
+  const nonZhLocales = config.summaryLocales.filter((loc) => loc !== "zh");
   const cond = and(
     eq(software.published, true),
     ne(software.version, ""),
@@ -1680,10 +1842,22 @@ export async function syncReleaseNotesStage(
     or(
       ne(software.releaseNotesVersion, software.version),
       and(eq(software.releaseNotesSummary, ""), ne(software.releaseNotes, "")),
+      ...nonZhLocales.map(
+        (loc) => sql`(
+          ${software.releaseNotes} <> ''
+          AND (
+            coalesce(${software.translations} -> ${loc} ->> 'releaseNotesSummary', '') = ''
+            OR coalesce(${software.translations} -> ${loc} ->> 'releaseNotesVersion', '') <> ${software.version}
+          )
+        )`,
+      ),
     ),
     or(
       isNull(software.releaseNotesUpdatedAt),
       ne(software.releaseNotesVersion, software.version),
+      ...nonZhLocales.map(
+        (loc) => sql`coalesce(${software.translations} -> ${loc} ->> 'releaseNotesSummary', '') = ''`,
+      ),
       lt(software.releaseNotesUpdatedAt, sql`now() - interval '7 days'`),
     ),
     ...(config.targetSlug ? [eq(software.slug, config.targetSlug)] : []),
@@ -1694,10 +1868,13 @@ export async function syncReleaseNotesStage(
       id: software.id,
       slug: software.slug,
       name: software.name,
+      displayName: software.displayName,
       repositoryUrl: software.repositoryUrl,
       version: software.version,
       releaseNotes: software.releaseNotes,
+      releaseNotesSummary: software.releaseNotesSummary,
       releaseNotesVersion: software.releaseNotesVersion,
+      translations: software.translations,
     })
     .from(software)
     .where(cond)
@@ -1707,7 +1884,7 @@ export async function syncReleaseNotesStage(
   let updated = 0;
   for (const item of targets) {
     if (isStopping()) break;
-    workerStatus.setCurrentTask("summarize", item.slug, `抓取并提炼 ${item.version} 中文更新日志`);
+    workerStatus.setCurrentTask("summarize", item.slug, `抓取并提炼 ${item.version} 多语言更新日志`);
     try {
       const rawNotes =
         item.releaseNotesVersion === item.version && item.releaseNotes.trim()
@@ -1717,26 +1894,65 @@ export async function syncReleaseNotesStage(
         workerLogger.warn("langchain", `local release notes fetch failed transiently for ${item.slug}, will retry`);
         continue;
       }
-      let summary = "";
-      if (rawNotes.trim()) {
+
+      if (!rawNotes.trim()) {
+        await db()
+          .update(software)
+          .set({
+            releaseNotes: rawNotes,
+            releaseNotesSummary: "",
+            releaseNotesVersion: item.version,
+            releaseNotesUpdatedAt: sql`now()`,
+            updatedAt: sql`now()`,
+          })
+          .where(and(eq(software.id, item.id), eq(software.version, item.version)));
+        continue;
+      }
+
+      const existingTranslations = (item.translations as SoftwareTranslations | null) ?? {};
+      const missingLocales = config.summaryLocales.filter((loc) => {
+        if (loc === "zh") {
+          return item.releaseNotesVersion !== item.version || !item.releaseNotesSummary.trim();
+        }
+        const entry = existingTranslations[loc];
+        return entry?.releaseNotesVersion !== item.version || !entry?.releaseNotesSummary?.trim();
+      });
+      const targetLocales = missingLocales.length > 0 ? missingLocales : config.summaryLocales;
+
+      for (const targetLocale of targetLocales) {
+        if (isStopping()) break;
         const res = await summarizeReleaseNotesWithLocalModel({
-          name: item.name,
+          name: item.displayName?.trim() || item.name,
           version: item.version,
           releaseNotes: rawNotes,
+          locale: targetLocale,
         });
-        summary = res.summary;
-      }
-      await db()
-        .update(software)
-        .set({
-          releaseNotes: rawNotes,
-          releaseNotesSummary: summary,
+        const mergedSql = mergeTranslationPatchSql(targetLocale, {
+          releaseNotesSummary: res.summary,
           releaseNotesVersion: item.version,
-          releaseNotesUpdatedAt: sql`now()`,
-          updatedAt: sql`now()`,
-        })
-        .where(and(eq(software.id, item.id), eq(software.version, item.version)));
-      if (summary) updated++;
+          updatedAt: new Date().toISOString(),
+        });
+        await db()
+          .update(software)
+          .set(
+            targetLocale === "zh"
+              ? {
+                  releaseNotes: rawNotes,
+                  releaseNotesSummary: res.summary,
+                  releaseNotesVersion: item.version,
+                  releaseNotesUpdatedAt: sql`now()`,
+                  translations: mergedSql,
+                  updatedAt: sql`now()`,
+                }
+              : {
+                  releaseNotes: rawNotes,
+                  translations: mergedSql,
+                  updatedAt: sql`now()`,
+                },
+          )
+          .where(and(eq(software.id, item.id), eq(software.version, item.version)));
+        if (res.summary) updated++;
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       workerLogger.warn("langchain", `local release notes sync failed for ${item.slug}`, { error: msg });

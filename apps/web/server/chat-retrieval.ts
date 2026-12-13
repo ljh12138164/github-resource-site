@@ -1,6 +1,9 @@
 import MiniSearch from "minisearch";
+import type { SupportedLocale } from "@openpick/shared/i18n";
+import type { SoftwareTranslations } from "@openpick/shared/software";
 import { pgClient } from "@openpick/server-core/db";
 import { embedText, embeddingQuery, embeddingVersion } from "@openpick/server-core/embedding";
+import { resolveLocalizedSummary } from "./catalog-queries.ts";
 
 interface Source {
   slug: string;
@@ -11,10 +14,14 @@ interface Source {
   scenario: string;
   body: string;
   previewImageUrl: string;
+  translations?: SoftwareTranslations;
 }
 
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
-const common = new Set(["有什么", "可以", "软件", "工具", "哪些", "一个", "一款", "推荐", "适合", "帮", "找", "在", "用", "的", "能", "和", "我", "上", "吗", "请", "哪个"]);
+const common = new Set([
+  "有什么", "可以", "软件", "工具", "哪些", "一个", "一款", "推荐", "适合", "帮", "找", "在", "用", "的", "能", "和", "我", "上", "吗", "请", "哪个",
+  "what", "which", "best", "good", "for", "with", "and", "the", "a", "an", "to", "is", "are", "can", "open", "source", "opensource", "tool", "tools", "app", "apps", "software", "find", "me", "recommend", "like", "alternative",
+]);
 
 function tokenize(text: string) {
   return [...segmenter.segment(text.normalize("NFKC"))]
@@ -71,16 +78,36 @@ export function semanticRanking(candidates: Array<{ slug: string; vector: Float3
   }).sort((a, b) => b.score - a.score).slice(0, 20).map(({ slug }) => slug);
 }
 
-export async function retrieveSoftware(question: string, previousQuestion = "") {
+export async function retrieveSoftware(
+  question: string,
+  previousQuestion = "",
+  locale: SupportedLocale = "zh",
+) {
   const base = process.env.CHAT_EMBED_URL;
   const semantic = base ? Promise.all([
     embedText(base, embeddingQuery(question, previousQuestion), 1500),
     catalogVectors(),
   ]).catch(() => undefined) : undefined;
-  const sources = await pgClient()<Array<Source & { revision: string }>>`
-    SELECT slug, name, left(summary, 200) AS summary, platform, tags, "wikiScenario" AS scenario,
-      left("aiSummary", 900) AS body, "previewImageUrl", "wikiRevision" AS revision
+  const rawSources = await pgClient()<Array<Source & {
+    revision: string;
+    displayName: string;
+    category: string;
+    description: string;
+  }>>`
+    SELECT slug, name, display_name AS "displayName", category, left(description, 300) AS description,
+      left(summary, 200) AS summary, platform, tags, "wikiScenario" AS scenario,
+      left("aiSummary", 900) AS body, "previewImageUrl", "wikiRevision" AS revision, translations
     FROM software WHERE published ORDER BY id`;
+  const sources = rawSources.map((row) => {
+    const localizedSummary = resolveLocalizedSummary(row, locale);
+    const localizedBody = row.translations?.[locale]?.aiSummary?.slice(0, 900) || row.body;
+    return {
+      ...row,
+      name: row.displayName?.trim() || row.name,
+      summary: localizedSummary,
+      body: locale === "zh" ? localizedBody : `${row.translations?.[locale]?.summary || ""} ${row.description} ${localizedBody}`.trim(),
+    };
+  });
   // Let the embedding response settle before synchronous catalog tokenization.
   const match = await semantic;
   const lexical = lexicalRanking(sources, question, previousQuestion);

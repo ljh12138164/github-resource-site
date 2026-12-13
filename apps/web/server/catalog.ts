@@ -8,6 +8,7 @@ import {
   compareQuery,
   downloadParam,
   downloadQuery,
+  langQuery,
   slugParam,
 } from "@openpick/shared/software";
 import {
@@ -71,34 +72,39 @@ export const catalog = new Hono()
     const stats = await queryCatalogStats();
     return c.json(stats, 200);
   })
-  .get("/collections", async (c) => {
-    const items = await queryCollections();
+  .get("/collections", zValidator("query", langQuery), async (c) => {
+    const { lang } = c.req.valid("query");
+    const items = await queryCollections({ locale: lang ?? "zh" });
     return c.json({ items }, 200);
   })
-  .get("/collections/:slug", zValidator("param", slugParam), async (c) => {
+  .get("/collections/:slug", zValidator("param", slugParam), zValidator("query", langQuery), async (c) => {
     const { slug } = c.req.valid("param");
-    const collection = await queryCollectionDetail(slug);
+    const { lang } = c.req.valid("query");
+    const collection = await queryCollectionDetail(slug, lang ?? "zh");
     if (!collection) return c.json({ error: "专题合集不存在" }, 404);
     return c.json({ collection }, 200);
   })
   .get("/compare", zValidator("query", compareQuery), async (c) => {
-    const { slugs } = c.req.valid("query");
-    const items = await queryCompareSoftware(slugs);
+    const { slugs, lang } = c.req.valid("query");
+    const items = await queryCompareSoftware(slugs, lang ?? "zh");
     return c.json({ items }, 200);
   })
   .get("/software", zValidator("query", catalogQuery), async (c) => {
     const query = c.req.valid("query");
     const pageData = await queryPublishedSoftwarePage({
       ...query,
+      locale: query.lang ?? "zh",
       limit: query.limit ?? (query.page ? undefined : 500),
     });
     return c.json(pageData, 200);
   })
-  .get("/software/:slug", zValidator("param", slugParam), async (c) => {
+  .get("/software/:slug", zValidator("param", slugParam), zValidator("query", langQuery), async (c) => {
     const { slug } = c.req.valid("param");
-    const detail = await querySoftwareDetail(slug);
+    const { lang } = c.req.valid("query");
+    const locale = lang ?? "zh";
+    const detail = await querySoftwareDetail(slug, locale);
     if (!detail) return c.json({ error: "软件不存在或已下架" }, 404);
-    const related = await queryRelatedSoftware(detail.item);
+    const related = await queryRelatedSoftware(detail.item, 6, locale);
     return c.json({ ...detail, related }, 200);
   })
   .get(

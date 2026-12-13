@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { boolean, date, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 import postgres from "postgres";
-import type { MirrorVersions } from "@openpick/shared/software";
+import type { CollectionTranslations, MirrorVersions, SoftwareTranslations } from "@openpick/shared/software";
 
 export const tagsTable = pgTable("tags", {
   id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
@@ -44,6 +44,8 @@ export const software = pgTable("software", {
   pushedAt: timestamp("pushedAt", { withTimezone: true, mode: "string" }),
   previewImageUrl: text("previewImageUrl").notNull().default(""),
   avatarUrl: text("avatarUrl").notNull().default(""),
+  displayName: text("display_name").notNull().default(""),
+  translations: jsonb("translations").$type<SoftwareTranslations>().notNull().default({}),
   published: boolean("published").notNull().default(false),
   clickCount: integer("clickCount").notNull().default(0),
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
@@ -99,6 +101,7 @@ export const collections = pgTable("collections", {
   featuredSlugs: text("featured_slugs").array().notNull().default(sql`'{}'::text[]`),
   sortOrder: integer("sort_order").notNull().default(100),
   published: boolean("published").notNull().default(true),
+  translations: jsonb("translations").$type<CollectionTranslations>().notNull().default({}),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
 

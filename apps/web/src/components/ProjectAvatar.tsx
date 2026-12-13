@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { imageReferrerPolicy } from "../lib/format.ts";
 
 export { imageReferrerPolicy };
@@ -38,6 +39,7 @@ export function ProjectAvatar({
   className = "",
   eager = false,
 }: ProjectAvatarProps) {
+  const { t } = useTranslation();
   const originalSrc = githubAvatarUrl(repositoryUrl);
   const normalizedAvatar = avatarUrl?.trim() || null;
   const normalizedProxy = avatarProxyUrl?.trim() || null;
@@ -60,7 +62,7 @@ export function ProjectAvatar({
       {src ? (
         <img
           src={src}
-          alt={`${name} 项目图标`}
+          alt={t("avatar.iconAlt", { name })}
           loading={eager ? "eager" : "lazy"}
           decoding="async"
           referrerPolicy={imageReferrerPolicy(src)}

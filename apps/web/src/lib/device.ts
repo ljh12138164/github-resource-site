@@ -1,3 +1,4 @@
+import type { SupportedLocale } from "@openpick/shared/i18n";
 import type { SoftwarePackage } from "@openpick/shared/software";
 
 export type DeviceOs = "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "Unknown";
@@ -17,7 +18,27 @@ interface NavigatorUADataLike {
   getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string; bitness?: string; platform?: string }>;
 }
 
-function hintFor(os: DeviceOs, arch: DeviceArch): string {
+function hintFor(os: DeviceOs, arch: DeviceArch, locale: SupportedLocale = "zh"): string {
+  if (locale === "en") {
+    switch (os) {
+      case "Windows":
+        if (arch === "arm64") return "Windows arm64 installer (.exe / .msi / arm64.zip)";
+        return "Windows 64-bit (x64 / x86_64 .exe or .msi) installer";
+      case "macOS":
+        if (arch === "arm64") return "macOS Apple Silicon (arm64 / universal .dmg)";
+        if (arch === "x64") return "macOS Intel (x86_64 / universal .dmg)";
+        return "macOS (.dmg — choose Apple Silicon arm64, Intel, or universal)";
+      case "Linux":
+        if (arch === "arm64") return "Linux arm64 / aarch64 (.AppImage / .deb / .tar.gz)";
+        return "Linux x86_64 (.AppImage / .deb / .rpm / .tar.gz)";
+      case "Android":
+        return arch === "arm32" ? "Android ARM32 (armeabi-v7a .apk)" : "Android (.apk — match your device ABI)";
+      case "iOS":
+        return "iOS (App Store / .ipa)";
+      default:
+        return "Verify your OS and CPU architecture before downloading";
+    }
+  }
   switch (os) {
     case "Windows":
       if (arch === "arm64") return "Windows arm64 安装包（.exe / .msi / arm64.zip）";
@@ -38,9 +59,15 @@ function hintFor(os: DeviceOs, arch: DeviceArch): string {
   }
 }
 
-function detectSync(): DetectedDevice {
+function detectSync(locale: SupportedLocale = "zh"): DetectedDevice {
   if (typeof navigator === "undefined") {
-    return { os: "Unknown", arch: "", label: "未识别设备", packageHint: hintFor("Unknown", ""), ambiguousMacArch: false };
+    return {
+      os: "Unknown",
+      arch: "",
+      label: locale === "en" ? "Unknown device" : "未识别设备",
+      packageHint: hintFor("Unknown", "", locale),
+      ambiguousMacArch: false,
+    };
   }
   const ua = navigator.userAgent || "";
   const nav = navigator as Navigator & { userAgentData?: NavigatorUADataLike };
@@ -73,12 +100,12 @@ function detectSync(): DetectedDevice {
     arch = "x64";
   }
 
-  const label = arch ? `${os} (${arch})` : os === "Unknown" ? "未识别系统" : os;
-  return { os, arch, label, packageHint: hintFor(os, arch), ambiguousMacArch };
+  const label = arch ? `${os} (${arch})` : os === "Unknown" ? (locale === "en" ? "Unknown OS" : "未识别系统") : os;
+  return { os, arch, label, packageHint: hintFor(os, arch, locale), ambiguousMacArch };
 }
 
-export async function detectClientDevice(): Promise<DetectedDevice> {
-  const base = detectSync();
+export async function detectClientDevice(locale: SupportedLocale = "zh"): Promise<DetectedDevice> {
+  const base = detectSync(locale);
   const nav = typeof navigator !== "undefined" ? (navigator as Navigator & { userAgentData?: NavigatorUADataLike }) : undefined;
   if (!nav?.userAgentData?.getHighEntropyValues) return base;
 
@@ -96,7 +123,7 @@ export async function detectClientDevice(): Promise<DetectedDevice> {
       os: base.os,
       arch,
       label,
-      packageHint: hintFor(base.os, arch),
+      packageHint: hintFor(base.os, arch, locale),
       ambiguousMacArch: base.os === "macOS" && !arch,
     };
   } catch {

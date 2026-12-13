@@ -1,6 +1,41 @@
 import { z } from "zod";
+import { SUPPORTED_LOCALES, type SupportedLocale } from "./i18n.ts";
 
-export { catalogCategories, findCatalogCategory, legacyTagCategories, resolveCatalogCategory } from "./catalog-categories.ts";
+export {
+  catalogCategories,
+  CATALOG_CATEGORY_META,
+  findCatalogCategory,
+  findCategoryBySlug,
+  getCategoryIntro,
+  getCategoryLabel,
+  getCategoryRoleLabel,
+  getCategorySlug,
+  legacyTagCategories,
+  resolveCatalogCategory,
+} from "./catalog-categories.ts";
+
+export const localeParamSchema = z.enum(SUPPORTED_LOCALES);
+
+export interface SoftwareLocaleTranslation {
+  summary?: string;
+  shortRole?: string;
+  aiSummary?: string;
+  releaseNotesSummary?: string;
+  releaseNotesVersion?: string;
+  updatedAt?: string;
+  model?: string;
+}
+
+export type SoftwareTranslations = Partial<Record<SupportedLocale, SoftwareLocaleTranslation>>;
+
+export interface CollectionLocaleTranslation {
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  replacesName?: string;
+}
+
+export type CollectionTranslations = Partial<Record<SupportedLocale, CollectionLocaleTranslation>>;
 
 export const PRESET_TAGS = [
   "文件传输",
@@ -58,6 +93,21 @@ export const softwareInput = z.strictObject({
   stars: z.coerce.number().int().min(0).max(10_000_000).default(0),
   previewImageUrl: z.union([z.literal(""), httpsUrl]).default(""),
   avatarUrl: z.union([z.literal(""), httpsUrl]).default(""),
+  displayName: z.string().trim().max(100).optional(),
+  translations: z
+    .partialRecord(
+      localeParamSchema,
+      z.object({
+        summary: z.string().trim().max(200).optional(),
+        shortRole: z.string().trim().max(64).optional(),
+        aiSummary: z.string().max(19_000).optional(),
+        releaseNotesSummary: z.string().max(8_000).optional(),
+        releaseNotesVersion: z.string().max(80).optional(),
+        updatedAt: z.string().max(64).optional(),
+        model: z.string().max(120).optional(),
+      }),
+    )
+    .optional(),
   published: z.boolean().default(false),
 });
 
@@ -80,6 +130,9 @@ export type Software = SoftwareInput & {
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
   mirrorVersions?: MirrorVersions;
+  shortRole?: string;
+  translations?: SoftwareTranslations;
+  hasLocalizedSummary?: boolean;
 };
 
 export interface SoftwarePackage {
@@ -122,6 +175,8 @@ export type SoftwareListItem = Pick<
   weeklyClicks?: number;
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
+  displayName?: string;
+  shortRole?: string;
 };
 
 export type CollectionKind = "alternative" | "collection";
@@ -183,6 +238,7 @@ export const catalogQuery = z.object({
   sort: z.enum(["default", "stars", "updated", "clicks", "trending"]).optional(),
   page: z.coerce.number().int().min(1).max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
+  lang: localeParamSchema.optional(),
 });
 
 export const compareQuery = z.object({
@@ -202,6 +258,11 @@ export const compareQuery = z.object({
       ).slice(0, 4),
     )
     .refine((list) => list.length >= 1 && list.every((s) => slugSchema.safeParse(s).success), "软件标识格式不正确"),
+  lang: localeParamSchema.optional(),
+});
+
+export const langQuery = z.object({
+  lang: localeParamSchema.optional(),
 });
 
 export const slugParam = z.object({ slug: slugSchema });

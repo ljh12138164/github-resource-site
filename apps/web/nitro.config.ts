@@ -16,20 +16,16 @@ export default defineConfig({
   },
   routeRules: {
     "/**": { headers: SECURITY_HEADERS },
-    "/": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
-      },
-    },
-    "/catalog": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600",
-      },
-    },
+    "/": { cache: false, headers: SECURITY_HEADERS },
+    "/catalog": { cache: false, headers: SECURITY_HEADERS },
+    "/category/**": { cache: false, headers: SECURITY_HEADERS },
+    "/software/**": { cache: false, headers: SECURITY_HEADERS },
+    "/collections": { cache: false, headers: SECURITY_HEADERS },
+    "/collections/**": { cache: false, headers: SECURITY_HEADERS },
+    "/compare": { cache: false, headers: SECURITY_HEADERS },
+    "/compare/**": { cache: false, headers: SECURITY_HEADERS },
+    "/zh": { cache: false, headers: SECURITY_HEADERS },
+    "/zh/**": { cache: false, headers: SECURITY_HEADERS },
     "/favicon.svg": {
       headers: {
         ...SECURITY_HEADERS,
@@ -40,41 +36,6 @@ export default defineConfig({
       headers: {
         ...SECURITY_HEADERS,
         "cache-control": "public, max-age=86400, s-maxage=86400",
-      },
-    },
-    "/software/**": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=1800, stale-while-revalidate=86400",
-      },
-    },
-    "/collections": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
-      },
-    },
-    "/collections/**": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
-      },
-    },
-    "/compare": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
-      },
-    },
-    "/compare/**": {
-      cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=0, s-maxage=120, stale-while-revalidate=600",
       },
     },
     "/og/**": {

@@ -14,13 +14,20 @@ import {
   Star,
   Zap,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type { CatalogStats, CollectionSummary, SoftwareListItem } from "@openpick/shared/software";
+import {
+  getCategoryLabel,
+  type CatalogStats,
+  type CollectionSummary,
+  type SoftwareListItem,
+} from "@openpick/shared/software";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { api } from "../lib/api.ts";
 import { cleanLicense, formatExactNumber, formatStarCount, parsePlatforms } from "../lib/format.ts";
-import { applyCatalogSeo, hasLegacyCatalogQuery } from "../lib/seo.ts";
+import { useLocale } from "../lib/locale.tsx";
+import { applyCatalogSeo, buildCatalogUrl, hasLegacyCatalogQuery } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
 
 if (typeof window !== "undefined") {
@@ -30,27 +37,6 @@ if (typeof window !== "undefined") {
 const SHOWCASE_INTERVAL_MS = 5500;
 const HOME_CATEGORY_TILES = 11;
 
-const VALUE_PILLARS = [
-  {
-    code: "01",
-    icon: Cpu,
-    title: "本机系统与架构自动匹配",
-    desc: "自动识别 Windows / macOS (Apple Silicon / Intel) / Linux / Android，直接标出最适合当前设备的安装包。",
-  },
-  {
-    code: "02",
-    icon: Sparkles,
-    title: "中文 AI 概要与原版 README",
-    desc: "既能快速看懂核心功能与适用场景，也完整保留 GitHub 原版 README 与界面快照，信息透明可溯源。",
-  },
-  {
-    code: "03",
-    icon: FileCheck2,
-    title: "国内网盘高速下载",
-    desc: "优先提供迅雷、百度网盘国内免代理高速下载，安装包均源自 GitHub 官方发布页，纯净无捆绑。",
-  },
-] as const;
-
 interface HomeProps {
   onOpenCommandSearch?: () => void;
 }
@@ -58,8 +44,11 @@ interface HomeProps {
 export default function Home({ onOpenCommandSearch }: HomeProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { t } = useTranslation();
+  const { locale, isZh, localizePath } = useLocale();
   const initialData = useInitialData();
-  const matchedHome = initialData?.route === "home" ? initialData : null;
+  const matchedHome =
+    initialData?.route === "home" && initialData.locale === locale ? initialData : null;
 
   const [items, setItems] = useState<SoftwareListItem[]>(() => matchedHome?.items ?? []);
   const [categories, setCategories] = useState<Array<{ name: string; count: number }>>(
@@ -76,22 +65,27 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   const heroRef = useRef<HTMLElement>(null);
   const showcaseCardRef = useRef<HTMLDivElement>(null);
   const showcaseContentRef = useRef<HTMLDivElement>(null);
-  const skipInitialFetchRef = useRef(Boolean(matchedHome));
+  const hydratedLocaleRef = useRef<string | null>(matchedHome ? locale : null);
 
   useEffect(() => {
     if (hasLegacyCatalogQuery(searchParams)) {
-      navigate(`/catalog?${searchParams.toString()}`, { replace: true });
+      navigate(localizePath(`/catalog?${searchParams.toString()}`), { replace: true });
     }
-  }, [searchParams, navigate]);
+  }, [localizePath, searchParams, navigate]);
 
   useEffect(() => {
-    if (skipInitialFetchRef.current) {
-      skipInitialFetchRef.current = false;
+    if (hydratedLocaleRef.current === locale) {
+      hydratedLocaleRef.current = null;
       return;
     }
+    hydratedLocaleRef.current = null;
     const controller = new AbortController();
+
     api.api.software
-      .$get({ query: { sort: "default", limit: "30" } }, { init: { signal: controller.signal } })
+      .$get(
+        { query: { sort: "default", limit: "30", lang: locale } },
+        { init: { signal: controller.signal } },
+      )
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.items)) setItems(data.items);
@@ -115,7 +109,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
       .catch(() => {});
 
     api.api.collections
-      .$get({}, { init: { signal: controller.signal } })
+      .$get({ query: { lang: locale } }, { init: { signal: controller.signal } })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.items)) setCollections(data.items);
@@ -123,26 +117,52 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
       .catch(() => {});
 
     return () => controller.abort();
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
-    applyCatalogSeo(items, "", "");
-  }, [items]);
+    applyCatalogSeo(items, "", "", { pathname: localizePath("/"), locale });
+  }, [items, locale, localizePath]);
+
+  const valuePillars = useMemo(
+    () =>
+      [
+        {
+          code: "01",
+          icon: Cpu,
+          title: t("home.pillar1Title"),
+          desc: t("home.pillar1Desc"),
+        },
+        {
+          code: "02",
+          icon: Sparkles,
+          title: t("home.pillar2Title"),
+          desc: t("home.pillar2Desc"),
+        },
+        {
+          code: "03",
+          icon: FileCheck2,
+          title: t("home.pillar3Title"),
+          desc: t("home.pillar3Desc"),
+        },
+      ] as const,
+    [t],
+  );
 
   const showcaseItems = useMemo(() => {
     if (!items.length) return [];
-    const withMirrorAndSnap = items.filter(
-      (item) => item.hasMirror && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug],
-    );
+    const withMirrorAndSnap = isZh
+      ? items.filter((item) => item.hasMirror && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug])
+      : [];
     const withSnap = items.filter(
-      (item) => !item.hasMirror && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug],
+      (item) => (!isZh || !item.hasMirror) && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug],
     );
     const rest = items.filter((item) => !withMirrorAndSnap.includes(item) && !withSnap.includes(item));
     return [...withMirrorAndSnap, ...withSnap, ...rest].slice(0, 5);
-  }, [items, failedSnapshots]);
+  }, [failedSnapshots, isZh, items]);
 
   const activeShowcaseIdx = showcaseIndex % Math.max(1, showcaseItems.length);
   const activeShowcase = showcaseItems[activeShowcaseIdx] ?? null;
+  const activeShowcaseName = activeShowcase?.displayName?.trim() || activeShowcase?.name || "";
   const activeSnapshotUsingProxy = Boolean(
     activeShowcase?.previewProxyUrl && !failedSnapshotProxies[activeShowcase.slug],
   );
@@ -264,7 +284,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
         ref={heroRef}
         onMouseMove={handleHeroPointerMove}
         className="hero-stage border-b border-ink-faint"
-        aria-label="软架 SoftRack 首页概览"
+        aria-label={t("home.overviewAria")}
       >
         <div className="hero-dot-grid pointer-events-none absolute inset-0 opacity-75" aria-hidden="true" />
         <div className="hero-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
@@ -273,10 +293,10 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
           {/* 左侧主控制面板 */}
           <div className="py-12 lg:py-20 lg:pr-10 lg:border-r border-ink-faint flex flex-col justify-center items-start gap-6">
             <h1 className="hero-headline m-0 font-bold text-ink">
-              发现真正好用的
+              {t("home.heroTitleBefore")}
               <br />
               <span className="relative inline-block">
-                开源桌面与跨端软件
+                {t("home.heroTitleAccent")}
                 <span
                   aria-hidden="true"
                   className="absolute right-0 -bottom-1 left-0 h-[3px] rounded-full bg-gradient-to-r from-signal via-signal/60 to-transparent"
@@ -285,25 +305,25 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
             </h1>
 
             <p className="m-0 max-w-[45ch] text-[15px] leading-[1.75] text-ink-muted">
-              精选持续维护的 GitHub 开源应用，自动识别你的操作系统与芯片架构，提供中文功能导读、原版 README 与国内网盘高速下载。
+              {t("home.heroDesc")}
             </p>
 
             {/* 硬件键帽操作组 */}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <Link
-                to="/catalog"
+                to={localizePath("/catalog")}
                 className="keycap-primary inline-flex h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold"
               >
-                <span>浏览软件目录</span>
+                <span>{t("home.browseCatalog")}</span>
                 <ArrowRight size={15} aria-hidden="true" />
               </Link>
 
               <Link
-                to="/chat"
+                to={localizePath("/chat")}
                 className="keycap-secondary inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-ink"
               >
                 <Sparkles size={15} className="text-signal" aria-hidden="true" />
-                <span>AI 找软件</span>
+                <span>{t("home.aiMatch")}</span>
               </Link>
 
               {onOpenCommandSearch && (
@@ -313,7 +333,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                   className="hidden sm:inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl border border-ink-faint bg-paper-dim/80 px-3.5 text-xs font-medium text-ink-muted transition-colors hover:border-border-hover hover:text-ink"
                 >
                   <Search size={14} aria-hidden="true" />
-                  <span>快捷搜索</span>
+                  <span>{t("home.quickSearch")}</span>
                   <kbd className="rounded border border-ink-faint bg-well px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                     ⌘K
                   </kbd>
@@ -321,34 +341,40 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
               )}
             </div>
 
-            {/* 凹陷玻璃遥测读数条 (Recessed Telemetry Readout) */}
+            {/* 凹陷玻璃遥测读数条 */}
             <div className="instrument-screen mt-2 w-full rounded-xl">
               <div className="grid grid-cols-3 divide-x divide-ink-faint">
                 <div className="px-3.5 py-3 sm:px-4">
                   <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
                     {formatExactNumber(effectiveTotal)}
                   </div>
-                  <div className="mt-1 text-[11px] text-ink-muted">收录开源软件</div>
+                  <div className="mt-1 text-[11px] text-ink-muted">
+                    {t("home.statIndexed")}
+                  </div>
                 </div>
 
                 <div className="px-3.5 py-3 sm:px-4">
                   <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
                     {formatExactNumber(categories.length || 3)}
                   </div>
-                  <div className="mt-1 text-[11px] text-ink-muted">软件细分分类</div>
+                  <div className="mt-1 text-[11px] text-ink-muted">
+                    {t("home.statCategories")}
+                  </div>
                 </div>
 
                 <div className="px-3.5 py-3 sm:px-4">
                   <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-ink leading-none">
                     {platformCount}
                   </div>
-                  <div className="mt-1 text-[11px] text-ink-muted">覆盖主流平台</div>
+                  <div className="mt-1 text-[11px] text-ink-muted">
+                    {t("home.statPlatforms")}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* 右侧实时机架监视器 (Live Showcase Monitor) */}
+          {/* 右侧实时机架监视器 */}
           <div className="pb-12 lg:py-16 lg:pl-10 flex items-center">
             {activeShowcase && (
               <div
@@ -361,7 +387,6 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                   ref={showcaseCardRef}
                   className="instrument-housing rack-ticks rounded-2xl overflow-hidden will-change-transform"
                 >
-                  {/* 监视器顶栏铭牌 */}
                   <div className="px-4 h-11 border-b border-ink-faint bg-well/90 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 min-w-0">
                       {showcasePaused ? (
@@ -375,13 +400,13 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                       </span>
                       <span className="text-ink-faint" aria-hidden="true">·</span>
                       <span className="font-mono text-xs text-ink truncate">
-                        {activeShowcase.name}
+                        {activeShowcaseName}
                         {activeShowcase.version ? ` ${activeShowcase.version}` : ""}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {activeShowcase.hasMirror && (
+                      {isZh && activeShowcase.hasMirror && (
                         <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-verified/30 bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified-text">
                           <Zap size={10} aria-hidden="true" />
                           <span>国内加速</span>
@@ -394,7 +419,6 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                     </div>
                   </div>
 
-                  {/* 自动切频信号进度轨 */}
                   {showcaseItems.length > 1 && (
                     <div className="h-[2px] w-full bg-well overflow-hidden" aria-hidden="true">
                       <div
@@ -405,10 +429,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                     </div>
                   )}
 
-                  {/* 监视器主体屏幕 */}
                   <div ref={showcaseContentRef}>
                     <Link
-                      to={`/software/${encodeURIComponent(activeShowcase.slug)}`}
+                      to={localizePath(`/software/${encodeURIComponent(activeShowcase.slug)}`)}
                       className="block group"
                     >
                       <div className="p-3 bg-paper-dim/60">
@@ -416,7 +439,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                           <div className="instrument-screen relative aspect-[16/10] w-full rounded-xl p-2.5 flex items-center justify-center">
                             <img
                               src={activeSnapshotSrc}
-                              alt={`${activeShowcase.name} 软件界面快照`}
+                              alt={t("home.snapshotAlt", { name: activeShowcaseName })}
                               loading={showcaseIndex === 0 ? "eager" : "lazy"}
                               fetchPriority={showcaseIndex === 0 ? "high" : "auto"}
                               decoding="async"
@@ -441,17 +464,17 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                                 repositoryUrl={activeShowcase.repositoryUrl}
                                 avatarUrl={activeShowcase.avatarUrl}
                                 avatarProxyUrl={activeShowcase.avatarProxyUrl}
-                                name={activeShowcase.name}
+                                name={activeShowcaseName}
                                 eager
                                 className="w-14 h-14 p-2"
                               />
                               <span className="px-2.5 py-1 rounded-md border border-ink-faint bg-paper-dim font-mono text-xs text-ink-muted">
-                                {cleanLicense(activeShowcase.license)}
+                                {cleanLicense(activeShowcase.license, locale)}
                               </span>
                             </div>
                             <div className="relative flex flex-col gap-2">
                               <div className="text-2xl font-bold tracking-tight text-ink">
-                                {activeShowcase.name}
+                                {activeShowcaseName}
                               </div>
                               <p className="m-0 text-sm leading-relaxed text-ink-muted line-clamp-2">
                                 {activeShowcase.summary}
@@ -471,31 +494,30 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                         )}
                       </div>
 
-                      {/* 监视器信息铭牌底栏 */}
                       <div className="px-4 py-3.5 border-t border-ink-faint flex items-center justify-between gap-3 bg-paper-dim">
                         <div className="flex items-center gap-3 min-w-0">
                           <ProjectAvatar
                             repositoryUrl={activeShowcase.repositoryUrl}
                             avatarUrl={activeShowcase.avatarUrl}
                             avatarProxyUrl={activeShowcase.avatarProxyUrl}
-                            name={activeShowcase.name}
+                            name={activeShowcaseName}
                             eager
                             className="w-9 h-9 p-1 shrink-0"
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-sm font-bold text-ink truncate group-hover:text-signal transition-colors">
-                                {activeShowcase.name}
+                                {activeShowcaseName}
                               </span>
                               <span className="rounded border border-ink-faint bg-well px-1.5 py-0.5 font-mono text-[10px] text-ink-muted shrink-0">
-                                {activeShowcase.category}
+                                {getCategoryLabel(activeShowcase.category, locale)}
                               </span>
                             </div>
                             <p className="m-0 mt-0.5 text-xs text-ink-muted truncate">{activeShowcase.summary}</p>
                           </div>
                         </div>
                         <span className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-signal/35 bg-signal-bg px-2.5 py-1.5 text-xs font-semibold text-signal-hover transition-colors group-hover:border-signal">
-                          <span>详情</span>
+                          <span>{t("home.viewDetails")}</span>
                           <ArrowUpRight
                             size={13}
                             className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
@@ -506,12 +528,12 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                     </Link>
                   </div>
 
-                  {/* 底部硬件频道切频按键 */}
                   {showcaseItems.length > 1 && (
                     <div className="px-3 py-2.5 border-t border-ink-faint bg-well flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                       {showcaseItems.map((entry, idx) => {
                         const active = entry.slug === activeShowcase.slug;
                         const num = String(idx + 1).padStart(2, "0");
+                        const entryName = entry.displayName?.trim() || entry.name;
                         return (
                           <button
                             key={entry.slug}
@@ -528,7 +550,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                               {num}
                             </span>
                             <span className={active ? "text-ink font-semibold" : "text-ink-muted"}>
-                              {entry.name}
+                              {entryName}
                             </span>
                           </button>
                         );
@@ -543,14 +565,19 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
       </section>
 
       {/* ====================================================================
-          BAND 2: Rack Architecture Modules (Spotlight 光斑追踪)
+          BAND 2: Rack Architecture Modules
          ==================================================================== */}
-      <section className="home-scroll-section border-b border-ink-faint bg-paper-dim/35" aria-label="站点特性">
+      <section
+        className="home-scroll-section border-b border-ink-faint bg-paper-dim/35"
+        aria-label={t("home.whyAria")}
+      >
         <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-12 lg:py-14">
-          <h2 className="mt-0 mb-6 text-xl font-bold tracking-tight text-ink">为什么使用软架</h2>
+          <h2 className="mt-0 mb-6 text-xl font-bold tracking-tight text-ink">
+            {t("home.whyTitle")}
+          </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {VALUE_PILLARS.map(({ code, icon: Icon, title, desc }) => (
+            {valuePillars.map(({ code, icon: Icon, title, desc }) => (
               <div
                 key={code}
                 onMouseMove={handleSpotlightMove}
@@ -574,36 +601,41 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
           BAND 3: Featured High-Star Software
          ==================================================================== */}
       {featuredItems.length > 0 && (
-        <section className="home-scroll-section border-b border-ink-faint" aria-label="精选高星软件">
+        <section
+          className="home-scroll-section border-b border-ink-faint"
+          aria-label={t("home.featuredAria")}
+        >
           <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">高星精选软件</h2>
+                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
+                  {t("home.featuredTitle")}
+                </h2>
                 <p className="mt-1.5 mb-0 text-sm text-ink-muted">
-                  按 GitHub 热度与近期维护活跃度精选的代表性开源应用
+                  {t("home.featuredDesc")}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Link
-                  to="/catalog?sort=trending"
+                  to={localizePath("/catalog?sort=trending")}
                   className="keycap-secondary inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3 text-xs font-semibold text-ink"
                 >
                   <Flame size={13} className="text-signal" aria-hidden="true" />
-                  <span>本周热门</span>
+                  <span>{t("home.trending")}</span>
                 </Link>
                 <Link
-                  to="/catalog?sort=stars"
+                  to={localizePath("/catalog?sort=stars")}
                   className="keycap-secondary inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3 text-xs font-semibold text-ink"
                 >
                   <Star size={13} className="text-star" aria-hidden="true" />
-                  <span>高星排行</span>
+                  <span>{t("home.topStarred")}</span>
                 </Link>
                 <Link
-                  to="/catalog"
+                  to={localizePath("/catalog")}
                   className="keycap-primary inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3.5 text-xs font-semibold"
                 >
-                  <span>全部目录</span>
+                  <span>{t("home.fullCatalog")}</span>
                   <ArrowRight size={13} aria-hidden="true" />
                 </Link>
               </div>
@@ -611,7 +643,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {featuredItems.map((item) => (
-                <SoftwareCard key={item.slug} item={item} />
+                <SoftwareCard key={item.slug} item={item} headingAs="h3" />
               ))}
             </div>
           </div>
@@ -619,24 +651,31 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
       )}
 
       {/* ====================================================================
-          BAND 4: Top Channel Matrix (替代原先的 92 个按钮墙)
+          BAND 4: Top Channel Matrix
          ==================================================================== */}
       {topCategories.length > 0 && (
-        <section className="home-scroll-section border-b border-ink-faint bg-paper-dim/30" aria-label="按分类频道浏览">
+        <section
+          className="home-scroll-section border-b border-ink-faint bg-paper-dim/30"
+          aria-label={t("home.categoriesAria")}
+        >
           <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">高频分类频道</h2>
+                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
+                  {t("home.categoriesTitle")}
+                </h2>
                 <p className="mt-1.5 mb-0 text-sm text-ink-muted">
-                  按收录体量排序的热门软件分类，进入目录可打开全部分类矩阵与多维筛选
+                  {t("home.categoriesDesc")}
                 </p>
               </div>
 
               <Link
-                to="/catalog"
+                to={localizePath("/catalog")}
                 className="inline-flex items-center gap-1.5 text-sm font-semibold text-signal hover:underline underline-offset-4"
               >
-                <span>查看全部 {categories.length} 个分类</span>
+                <span>
+                  {t("home.allCategoriesBtn", { count: categories.length })}
+                </span>
                 <ArrowRight size={15} aria-hidden="true" />
               </Link>
             </div>
@@ -648,7 +687,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                 return (
                   <Link
                     key={cat.name}
-                    to={`/catalog?category=${encodeURIComponent(cat.name)}`}
+                    to={buildCatalogUrl("", { category: cat.name }, locale)}
                     className="channel-key group flex flex-col justify-between gap-2.5 rounded-xl p-3.5"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -662,7 +701,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
 
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-bold text-ink group-hover:text-signal-hover transition-colors">
-                        {cat.name}
+                        {getCategoryLabel(cat.name, locale)}
                       </span>
                       <ArrowUpRight
                         size={13}
@@ -681,9 +720,8 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                 );
               })}
 
-              {/* 第 12 格：查看全部分类入口卡片 */}
               <Link
-                to="/catalog"
+                to={localizePath("/catalog")}
                 className="group flex flex-col justify-between gap-2.5 rounded-xl border border-dashed border-signal/45 bg-signal-bg/60 p-3.5 transition-all hover:border-signal hover:bg-signal-bg"
               >
                 <div className="flex items-center justify-between font-mono text-[10px] tracking-wider text-signal-hover">
@@ -692,7 +730,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                 </div>
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-sm font-bold text-ink group-hover:text-signal-hover transition-colors">
-                    全部 {categories.length} 个分类
+                    {t("home.allCategoriesHeading", { count: categories.length })}
                   </span>
                   <ArrowRight
                     size={14}
@@ -701,7 +739,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                   />
                 </div>
                 <span className="font-mono text-[10px] text-ink-muted">
-                  进入目录完整筛选 →
+                  {t("home.openFullFilters")}
                 </span>
               </Link>
             </div>
@@ -713,20 +751,25 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
           BAND 5: Curated Alternatives & Collections
          ==================================================================== */}
       {collections.length > 0 && (
-        <section className="home-scroll-section border-b border-ink-faint" aria-label="开源平替与装机合集">
+        <section
+          className="home-scroll-section border-b border-ink-faint"
+          aria-label={t("home.collectionsAria")}
+        >
           <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14 flex flex-col gap-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">开源平替与装机合集</h2>
+                <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
+                  {t("home.collectionsTitle")}
+                </h2>
                 <p className="mt-1.5 mb-0 text-sm text-ink-muted">
-                  按商业软件平替与高频装机场景整理的主题清单，支持一键横向对比
+                  {t("home.collectionsDesc")}
                 </p>
               </div>
               <Link
-                to="/collections"
+                to={localizePath("/collections")}
                 className="inline-flex items-center gap-1.5 text-sm font-semibold text-signal hover:underline underline-offset-4"
               >
-                <span>查看全部专题</span>
+                <span>{t("home.allCollections")}</span>
                 <ArrowRight size={15} aria-hidden="true" />
               </Link>
             </div>
@@ -735,7 +778,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
               {collections.slice(0, 3).map((col) => (
                 <Link
                   key={col.slug}
-                  to={`/collections/${encodeURIComponent(col.slug)}`}
+                  to={localizePath(`/collections/${encodeURIComponent(col.slug)}`)}
                   onMouseMove={handleSpotlightMove}
                   className="spotlight-card group rounded-2xl p-5 flex flex-col justify-between gap-5"
                 >
@@ -744,11 +787,13 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                       <span className="inline-flex items-center gap-1.5 rounded-md border border-signal/30 bg-signal-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-signal-hover">
                         {col.kind === "alternative"
                           ? col.replacesName
-                            ? `替代 ${col.replacesName}`
-                            : "开源平替"
-                          : "场景合集"}
+                            ? t("collections.replaceTargetBadge", { target: col.replacesName })
+                            : t("collections.kindAltBadge")
+                          : t("collections.kindStackBadge")}
                       </span>
-                      <span className="font-mono text-xs text-ink-muted tabular-nums">{col.itemCount} 款</span>
+                      <span className="font-mono text-xs text-ink-muted tabular-nums">
+                        {t("common.appsCount", { count: col.itemCount })}
+                      </span>
                     </div>
                     <h3 className="m-0 text-base font-bold text-ink group-hover:text-signal-hover transition-colors">
                       {col.title}
@@ -770,7 +815,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                       ))}
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted group-hover:text-signal-hover transition-colors">
-                      <span>进入专题</span>
+                      <span>{t("home.exploreCollection")}</span>
                       <ArrowRight
                         size={13}
                         className="transition-transform group-hover:translate-x-0.5"
@@ -788,33 +833,33 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
       {/* ====================================================================
           BAND 6: AI Signal Terminal Callout
          ==================================================================== */}
-      <section className="home-scroll-section" aria-label="AI 找软件入口">
+      <section className="home-scroll-section" aria-label={t("home.ctaAria")}>
         <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-14">
           <div className="surface-card rounded-2xl p-6 sm:p-8 lg:p-10">
             <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
               <div className="max-w-[560px] flex flex-col gap-2.5">
                 <h2 className="m-0 text-xl sm:text-2xl font-bold tracking-tight text-ink">
-                  记不住软件名？直接告诉 AI 你的使用场景
+                  {t("home.ctaTitle")}
                 </h2>
                 <p className="m-0 text-sm leading-relaxed text-ink-muted">
-                  例如「Windows 免费录屏」「类似 Everything 的跨平台检索」「替代 Photoshop 的开源工具」，AI 会优先匹配站内已收录项目并附带详情直达。
+                  {t("home.ctaDesc")}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <Link
-                  to="/chat"
+                  to={localizePath("/chat")}
                   className="keycap-primary inline-flex h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold"
                 >
                   <Sparkles size={15} aria-hidden="true" />
-                  <span>启动 AI 找软件</span>
+                  <span>{t("home.ctaPrimary")}</span>
                   <ArrowRight size={15} aria-hidden="true" />
                 </Link>
                 <Link
-                  to="/catalog"
+                  to={localizePath("/catalog")}
                   className="keycap-secondary inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-ink"
                 >
-                  <span>浏览完整目录</span>
+                  <span>{t("home.ctaSecondary")}</span>
                 </Link>
               </div>
             </div>
