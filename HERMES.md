@@ -1,5 +1,9 @@
 # HERMES
 
+## 2026-12-13 软件详情 Markdown
+
+- [feat/detail-markdown](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Fdetail-markdown) → main。两种 Markdown 访问方式已完成本地验证，待审阅发布。发布前核对 Cloudflare 绕过规则，发布后复核公网响应，见[开发记录](docs/development/detail-markdown.md)。
+
 ## 2026-12-12 页脚备案链接
 
 - [feat/footer-icp](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Ffooter-icp) → main。移除页脚博客和 Token，改用主站备案链接。待审阅发布，见[开发记录](docs/development/footer-icp.md)。

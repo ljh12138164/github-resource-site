@@ -282,6 +282,8 @@ export default defineHandler(async (event) => {
   const lines = [
     copy.title,
     "",
+    "Markdown: /md" + localizePathname("/software/{slug}", locale) + ".md · Accept: text/markdown",
+    "",
     copy.intro,
     "",
     ...(totalCount > 0

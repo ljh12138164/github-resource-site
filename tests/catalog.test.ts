@@ -119,10 +119,14 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
   assert.ok(item.id);
   assert.equal((await client.api.software[":slug"].$get({ param: { slug }, query: {} })).status, 404);
 
+  const { softwareMarkdown } = await import("../apps/web/server/software-markdown.ts");
+  const markdown = () => softwareMarkdown(new Request("https://example.com/"), "https://example.com", "/software/" + slug, "zh", true);
+  assert.equal((await markdown()).status, 404);
   const mcpPublish = await callMcp(2, "upsert_software", { ...input, published: true });
   assert.equal(mcpPublish.result.isError, undefined);
   assert.equal(JSON.parse(mcpPublish.result.content[0].text).action, "updated");
 
+  assert.equal((await markdown()).status, 200);
   const [initialWiki] = await pendingWiki(1, slug);
   assert.ok(initialWiki);
   assert.equal(await saveWiki(slug, initialWiki.revision, "按用途查找工具"), true);
@@ -182,6 +186,7 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
 
   const mcpHide = await callMcp(3, "upsert_software", { ...input, published: false });
   assert.equal(mcpHide.result.isError, undefined);
+  assert.equal((await markdown()).status, 404);
   assert.equal(await getWiki(slug), undefined);
   assert.equal((await app.request(target)).status, 404);
   assert.equal((await client.api.software[":slug"].$get({ param: { slug }, query: {} })).status, 404);
