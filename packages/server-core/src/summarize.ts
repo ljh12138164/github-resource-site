@@ -3,7 +3,8 @@ import { ChatPromptTemplate } from "@langchain/core/prompts";
 import { StringOutputParser } from "@langchain/core/output_parsers";
 import { z } from "zod";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "@openpick/shared/i18n";
-import { catalogCategories, PRESET_TAGS, resolveCatalogCategory } from "@openpick/shared/software";
+import { catalogCategories, resolveCatalogCategory } from "@openpick/shared/software";
+import { CANONICAL_TAGS, normalizeSoftwareTags, normalizeTagName } from "@openpick/shared/taxonomy-i18n";
 import { traceLlmCall } from "./phoenix-trace.ts";
 
 let cachedModelId = "";
@@ -491,7 +492,7 @@ export function extractTagsFromLlmResponse(
   const body = lines.slice(bodyStartIdx).join("\n").trim();
   if (picked.length === 0) {
     const combined = `${body}\n${fallbackContext}`;
-    for (const preset of PRESET_TAGS) {
+    for (const preset of CANONICAL_TAGS) {
       if (combined.includes(preset) && !picked.includes(preset)) {
         picked.push(preset);
       }
@@ -499,7 +500,7 @@ export function extractTagsFromLlmResponse(
   }
 
   return {
-    tags: picked.slice(0, 4),
+    tags: picked.map((t) => normalizeTagName(t) ?? t).filter((t, i, arr) => arr.indexOf(t) === i).slice(0, 4),
     oneLineSummary,
     body: body || rawText.trim(),
   };
@@ -638,7 +639,7 @@ const SUMMARIZE_PROMPTS: Record<SupportedLocale, ReturnType<typeof ChatPromptTem
         "    }}",
         "  </schema>",
         "  <category_rule>category 只选一个已有一级分类，以用户用它完成的主要任务为准。不要复制第一个标签或按技术栈、界面形态选分类。例：AI 辅助的 SQL 客户端归「数据库与分析」，AI 编程代理归「AI 工具」，Tauri 代理客户端归「网络工具」，下载视频的软件归「下载管理」。确实无法归类的系统实用程序才选「系统工具」。</category_rule>",
-        "  <tags_rule>tags 为 1～3 个有助于搜索的细分用途（每个 2～12 字）。优先复用含义准确的 tag_pool 词条，避免重复一级分类和「开源软件」「桌面应用」「跨平台」等泛词。确有不同细分用途时，可以新增一个简明标签。</tags_rule>",
+        "  <tags_rule>tags 为 1～3 个最贴切软件细分用途的标签（必须从上方 tag_pool 中原样选择，禁止自造新词，禁止输出「开源软件」「桌面应用」「跨平台」等泛词）。</tags_rule>",
         "</output_format>",
         "",
         "<writing_rules>",
@@ -746,7 +747,12 @@ export async function summarizeReadmeWithLocalModel(input: {
   const modelName = await resolveModelId(v1Base);
   const target = isLoopbackUrl(v1Base) ? "mac-local" : v1Base;
 
-  const tagPool = Array.from(new Set([...PRESET_TAGS, ...(input.existingTags ?? [])])).join("、");
+  const tagPool = Array.from(
+    new Set([
+      ...CANONICAL_TAGS,
+      ...(input.existingTags ?? []).map((t) => normalizeTagName(t)).filter((t): t is NonNullable<typeof t> => t !== null),
+    ]),
+  ).join("、");
   const sanitizedReadme = cleanReadmeForPrompt(input.readme, 6_000);
   const prompt = SUMMARIZE_PROMPTS[locale] ?? SUMMARIZE_PROMPTS.en;
 
@@ -795,13 +801,20 @@ export async function summarizeReadmeWithLocalModel(input: {
 
           try {
             const { oneLineSummary, shortRole, category, tags, aiSummary } = parseLlmSummaryJson(content, locale);
+            const resolvedCategory = resolveCatalogCategory(category ?? "", tags);
+            const resolvedTags =
+              locale === "zh"
+                ? normalizeSoftwareTags(tags, resolvedCategory, 3)
+                : tags.length > 0
+                  ? normalizeSoftwareTags(tags, resolvedCategory, 3)
+                  : [];
             return llmSummaryResultSchema.parse({
               locale,
               aiSummary: aiSummary.slice(0, 19_000),
               oneLineSummary: oneLineSummary || input.summary,
               ...(shortRole ? { shortRole } : {}),
-              category: resolveCatalogCategory(category ?? "", tags),
-              tags,
+              category: resolvedCategory,
+              tags: resolvedTags,
               model: modelName,
             });
           } catch (error) {

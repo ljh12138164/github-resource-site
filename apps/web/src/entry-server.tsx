@@ -25,6 +25,7 @@ import {
   type SupportedLocale,
 } from "@openpick/shared/i18n";
 import { findCategoryBySlug, getCategorySlug } from "@openpick/shared/software";
+import { resolveTagFilter } from "@openpick/shared/taxonomy-i18n";
 import {
   queryCatalogStats,
   queryCategoryCounts,
@@ -325,7 +326,7 @@ export default {
       const rawCategory = isCategoryRoute
         ? mappedCategory ?? "__invalid__"
         : (url.searchParams.get("category") ?? "");
-      const tag = url.searchParams.get("tag") ?? "";
+      const tag = resolveTagFilter(url.searchParams.get("tag") ?? "");
       const platform = url.searchParams.get("platform") ?? "";
       const rawMirror = isZh ? url.searchParams.get("mirror") : null;
       const mirror: CatalogMirror =

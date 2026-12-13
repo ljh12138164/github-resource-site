@@ -4,6 +4,7 @@ import { SUPPORTED_LOCALES, type SupportedLocale } from "./i18n.ts";
 export {
   catalogCategories,
   CATALOG_CATEGORY_META,
+  findCatalogCategoriesByQuery,
   findCatalogCategory,
   findCategoryBySlug,
   getCategoryIntro,

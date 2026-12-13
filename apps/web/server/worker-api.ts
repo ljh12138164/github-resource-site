@@ -8,6 +8,7 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { isSupportedLocale, type SupportedLocale } from "@openpick/shared/i18n";
 import { idParam, resolveCatalogCategory, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
+import { normalizeSoftwareTags } from "@openpick/shared/taxonomy-i18n";
 import {
   PACKAGE_SYNC_BATCH_SIZE,
   mirrorCleanupClaimInput,
@@ -501,7 +502,9 @@ export const workerApi = new Hono()
       }
 
       if (payload.action === "discover") {
-        await ensureTagsInDictionary(payload.tags);
+        const resolvedCategory = resolveCatalogCategory(payload.category, payload.tags);
+        const normalizedTags = normalizeSoftwareTags(payload.tags, resolvedCategory, 4);
+        await ensureTagsInDictionary(normalizedTags);
         const snapshotUrl =
           payload.previewImageUrl || extractReadmeSnapshotUrl(payload.readme, payload.repositoryUrl);
         const nowIso = new Date().toISOString();
@@ -524,8 +527,8 @@ export const workerApi = new Hono()
             ...(payload.displayName ? { displayName: payload.displayName } : {}),
             summary: payload.summary,
             description: payload.description,
-            category: resolveCatalogCategory(payload.category, payload.tags),
-            tags: payload.tags,
+            category: resolvedCategory,
+            tags: normalizedTags,
             repositoryUrl: payload.repositoryUrl,
             license: payload.license,
             platform: payload.platform,
@@ -656,7 +659,8 @@ export const workerApi = new Hono()
           true
         )`;
 
-        const nextTags = payload.tags.length > 0 ? payload.tags : existing.tags;
+        const nextTags =
+          payload.tags.length > 0 ? normalizeSoftwareTags(payload.tags, existing.category, 4) : existing.tags;
         if (locale === "zh" && nextTags.length > 0) {
           await ensureTagsInDictionary(nextTags);
         }
@@ -927,7 +931,11 @@ export const workerApi = new Hono()
     }),
     async (c) => {
       const payload = c.req.valid("json");
-      const tags = payload.tags.length > 0 ? payload.tags : [payload.category];
+      const tags = normalizeSoftwareTags(
+        payload.tags.length > 0 ? payload.tags : [payload.category],
+        payload.category,
+        4,
+      );
       await ensureTagsInDictionary(tags);
       const snapshotUrl =
         payload.previewImageUrl ||
@@ -975,8 +983,12 @@ export const workerApi = new Hono()
       const [existing] = await db().select().from(software).where(eq(software.id, id)).limit(1);
       if (!existing) return c.json({ error: "软件记录不存在" }, 404);
 
-      if (patch.tags && patch.tags.length > 0) {
-        await ensureTagsInDictionary(patch.tags);
+      const normalizedPatchTags =
+        patch.tags && patch.tags.length > 0
+          ? normalizeSoftwareTags(patch.tags, patch.category ?? existing.category, 4)
+          : undefined;
+      if (normalizedPatchTags && normalizedPatchTags.length > 0) {
+        await ensureTagsInDictionary(normalizedPatchTags);
       }
 
       const nextBaiduUrl = patch.baiduBlocked ? "" : patch.baiduUrl;
@@ -999,6 +1011,7 @@ export const workerApi = new Hono()
       }
       const updateValues: Record<string, unknown> = {
         ...patch,
+        ...(normalizedPatchTags ? { tags: normalizedPatchTags } : {}),
         mirrorVersions: versions,
         mirrorFolders: folders,
         ...((patch.baiduBlocked === false && existing.baiduBlocked) || changedLinks.baiduUrl !== undefined

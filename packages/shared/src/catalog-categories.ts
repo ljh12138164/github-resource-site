@@ -556,3 +556,20 @@ export function getCategoryIntro(name: string, locale: SupportedLocale): string 
   const meta = (CATALOG_CATEGORY_META as Record<string, CatalogCategoryMeta | undefined>)[canonical];
   return meta?.intros?.[locale] ?? (locale === "zh" ? meta?.intros?.zh : meta?.intros?.en);
 }
+
+/** 按任意语种分类名称（含历史别名）匹配规范中文一级分类 */
+export function findCatalogCategoriesByQuery(query: string): CatalogCategory[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const matched = new Set<CatalogCategory>();
+  for (const [category, aliases] of groups) {
+    const meta = CATALOG_CATEGORY_META[category];
+    if (
+      Object.values(meta.labels).some((label) => label.toLowerCase().includes(q)) ||
+      aliases.some((alias) => alias.toLowerCase().includes(q))
+    ) {
+      matched.add(category);
+    }
+  }
+  return Array.from(matched);
+}

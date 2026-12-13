@@ -690,3 +690,38 @@ test("PostgreSQL enhancements: daily clicks trending, fuzzy/repo search, collect
   const colDetail = (await colDetailRes.json()).collection;
   assert.deepEqual(colDetail.items.map((i) => i.slug), [slugA, slugB]);
 });
+
+test("canonical tag normalization & multilingual tag/category search in PostgreSQL", async (t) => {
+  const { ensureTagsInDictionary } = await import("@openpick/server-core/catalog-store");
+  const { queryPublishedSoftwarePage } = await import("../apps/web/server/catalog-queries.ts");
+  const slug = `tag-i18n-${Date.now()}`;
+  t.after(async () => {
+    await db().delete(software).where(eq(software.slug, slug));
+    await closeDb();
+  });
+
+  await ensureTagsInDictionary(["开源软件", "应用启动器", "Docker 部署"]);
+  await db().insert(software).values({
+    slug,
+    name: "BoxProbe",
+    summary: "轻量工具",
+    description: "BoxProbe tool",
+    category: "后端与运维",
+    tags: ["容器管理", "快捷启动"],
+    repositoryUrl: "https://github.com/example/boxprobe",
+    license: "MIT",
+    platform: "Linux",
+    version: "v1.0.0",
+    officialUrl: "https://github.com/example/boxprobe/releases",
+    published: true,
+  });
+
+  const byLocalizedTag = await queryPublishedSoftwarePage({ tag: "Containers", locale: "en", limit: 20 });
+  assert.ok(byLocalizedTag.items.some((item) => item.slug === slug));
+
+  const byEnglishSearch = await queryPublishedSoftwarePage({ q: "Containers", locale: "en", limit: 20 });
+  assert.ok(byEnglishSearch.items.some((item) => item.slug === slug));
+
+  const byGermanCategorySearch = await queryPublishedSoftwarePage({ q: "Backend", locale: "en", limit: 20 });
+  assert.ok(byGermanCategorySearch.items.some((item) => item.slug === slug));
+});

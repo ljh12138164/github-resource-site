@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
-import { PRESET_TAGS, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
+import { type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
+import { CANONICAL_TAGS, isCanonicalTag, normalizeTagName } from "@openpick/shared/taxonomy-i18n";
 import { selectMirrorPackages } from "@openpick/shared/mirror-packages";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
@@ -25,15 +26,18 @@ export async function getDictionaryTagNames(): Promise<string[]> {
     .select({ name: tagsTable.name })
     .from(tagsTable)
     .orderBy(asc(tagsTable.sortOrder), asc(tagsTable.id));
-  return Array.from(new Set([...rows.map((r) => r.name), ...PRESET_TAGS]));
+  const canonicalFromDb = rows.map((r) => r.name).filter((name) => isCanonicalTag(name));
+  return Array.from(new Set([...canonicalFromDb, ...CANONICAL_TAGS]));
 }
 
 export async function ensureTagsInDictionary(tagNames: string[]) {
-  const cleaned = Array.from(new Set(tagNames.map((t) => t.trim()).filter(Boolean)));
+  const cleaned = Array.from(
+    new Set(tagNames.map((t) => normalizeTagName(t)).filter((t): t is NonNullable<typeof t> => t !== null)),
+  );
   if (!cleaned.length) return;
   for (const name of cleaned) {
-    const presetIdx = (PRESET_TAGS as readonly string[]).indexOf(name);
-    const sortOrder = presetIdx >= 0 ? (presetIdx + 1) * 10 : 200;
+    const idx = CANONICAL_TAGS.indexOf(name);
+    const sortOrder = idx >= 0 ? (idx + 1) * 10 : 900;
     await db()
       .insert(tagsTable)
       .values({ name, sortOrder })

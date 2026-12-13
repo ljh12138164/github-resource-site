@@ -2838,3 +2838,47 @@ test("public Markdown resolves GitHub links and strips embedded markup without t
   assert.match(result, /```js\nconsole.log\(42\)/);
   assert.notEqual(publicMarkdown(source, "https://github.com/test/other", "en"), result);
 });
+
+test("canonical tag consolidation eliminates noise/unmapped tags and covers all 6 locales", async () => {
+  const { SUPPORTED_LOCALES } = await import("@openpick/shared/i18n");
+  const { findCatalogCategoriesByQuery } = await import("@openpick/shared/software");
+  const {
+    CANONICAL_TAG_META,
+    CANONICAL_TAGS,
+    NOISE_TAGS,
+    TAG_ALIAS_MAP,
+    findCanonicalTagsByQuery,
+    getTagLabel,
+    normalizeSoftwareTags,
+    resolveTagFilter,
+  } = await import("@openpick/shared/taxonomy-i18n");
+
+  for (const noise of NOISE_TAGS) {
+    assert.equal(CANONICAL_TAGS.includes(noise as never), false, `noise tag overlaps canonical: ${noise}`);
+    assert.equal(noise in TAG_ALIAS_MAP, false, `noise tag overlaps alias: ${noise}`);
+  }
+  for (const tag of CANONICAL_TAGS) {
+    for (const loc of SUPPORTED_LOCALES) {
+      const label = getTagLabel(tag, loc);
+      assert.ok(label.trim().length > 0, `missing label for ${tag} in ${loc}`);
+      if (loc === "en" || loc === "ko" || loc === "es" || loc === "de") {
+        assert.equal(/[\u4e00-\u9fff]/.test(label), false, `CJK leakage in ${loc} tag label: ${tag} -> ${label}`);
+      }
+      if (loc === "ja" && /[\u4e00-\u9fff]/.test(tag)) {
+        assert.notEqual(label, tag, `untranslated Japanese tag: ${tag}`);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    normalizeSoftwareTags(["应用启动器", "开源软件", "桌面应用", "文件搜索", "文件搜索"], "办公效率"),
+    ["快捷启动", "文件搜索"],
+  );
+  assert.deepEqual(normalizeSoftwareTags(["开源软件", "Rust 应用"], "文件管理"), ["文件管理"]);
+  assert.equal(resolveTagFilter("File Transfer"), "文件传输");
+  assert.equal(resolveTagFilter("ランチャー"), "快捷启动");
+  assert.equal(resolveTagFilter("应用启动器"), "快捷启动");
+  assert.ok(findCanonicalTagsByQuery("Containers").includes("容器管理"));
+  assert.ok(findCanonicalTagsByQuery("パスワー").length === 0 || findCanonicalTagsByQuery("セキュリティ").includes("安全与密码"));
+  assert.ok(findCatalogCategoriesByQuery("Entwicklertools").includes("开发工具"));
+});

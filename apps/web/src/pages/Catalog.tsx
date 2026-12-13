@@ -27,7 +27,7 @@ import {
   type CatalogStats,
   type SoftwareListItem,
 } from "@openpick/shared/software";
-import { formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
+import { formatPlatformText, getTagLabel, resolveTagFilter } from "@openpick/shared/taxonomy-i18n";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
@@ -92,7 +92,7 @@ export default function Catalog() {
   const routeCategory = categorySlug ? findCategoryBySlug(categorySlug) ?? "" : "";
   const activeQuery = searchParams.get("q") ?? "";
   const category = routeCategory || (searchParams.get("category") ?? "");
-  const activeTag = searchParams.get("tag") ?? "";
+  const activeTag = resolveTagFilter(searchParams.get("tag") ?? "");
   const platform = searchParams.get("platform") ?? "";
   const rawMirror = isZh ? searchParams.get("mirror") : null;
   const mirror: CatalogMirror =

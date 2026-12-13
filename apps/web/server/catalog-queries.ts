@@ -1,10 +1,10 @@
 import { and, arrayOverlaps, asc, desc, eq, getTableColumns, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { isChineseLocale, type SupportedLocale } from "@openpick/shared/i18n";
 import {
+  findCatalogCategoriesByQuery,
   findCatalogCategory,
   getCategoryRoleLabel,
   legacyTagCategories,
-  PRESET_TAGS,
   type CatalogStats,
   type CollectionDetail,
   type CollectionKind,
@@ -16,7 +16,12 @@ import {
   type SoftwarePackage,
   type SoftwareTranslations,
 } from "@openpick/shared/software";
-import { formatPlatformText } from "@openpick/shared/taxonomy-i18n";
+import {
+  CANONICAL_TAGS,
+  findCanonicalTagsByQuery,
+  formatPlatformText,
+  resolveTagFilter,
+} from "@openpick/shared/taxonomy-i18n";
 import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
 import {
   collections,
@@ -141,7 +146,7 @@ export const queryTagCounts: () => Promise<Array<{ name: string; count: number }
 
   const counts = new Map<string, number>();
   for (const d of dictRows) counts.set(d.name, 0);
-  for (const p of PRESET_TAGS) if (!counts.has(p)) counts.set(p, 0);
+  for (const p of CANONICAL_TAGS) if (!counts.has(p)) counts.set(p, 0);
   for (const row of pubRows) {
     for (const t of row.tags ?? []) {
       counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -336,10 +341,13 @@ const softwareListFields = {
 
 function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: boolean) {
   const { q = "", category = "", tag = "", platform = "", mirror = "", locale = "zh" } = filters;
+  const resolvedTag = resolveTagFilter(tag);
   const conditions = [eq(software.published, true)];
   const trimmedQ = q.trim();
   if (trimmedQ) {
     const pattern = `%${escapeLike(trimmedQ)}%`;
+    const matchedTags = findCanonicalTagsByQuery(trimmedQ);
+    const matchedCategories = findCatalogCategoriesByQuery(trimmedQ);
     const ilikeClauses = [
       ilike(software.name, pattern),
       ilike(software.displayName, pattern),
@@ -353,6 +361,14 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
       ilike(software.repositoryUrl, pattern),
       sql`array_to_string(${software.tags}, ' ') ILIKE ${pattern}`,
     ];
+    if (matchedTags.length > 0) {
+      ilikeClauses.push(
+        sql`${software.tags} && ARRAY[${sql.join(matchedTags.map((t) => sql`${t}`), sql`, `)}]::text[]`,
+      );
+    }
+    if (matchedCategories.length > 0) {
+      ilikeClauses.push(inArray(software.category, matchedCategories));
+    }
     if (useTrgm && trimmedQ.length >= 2) {
       ilikeClauses.push(
         sql`word_similarity(${trimmedQ}, ${software.name}) >= 0.35`,
@@ -363,7 +379,7 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
     conditions.push(or(...ilikeClauses)!);
   }
   if (category) conditions.push(eq(software.category, category));
-  if (tag) conditions.push(sql`${software.tags} @> ARRAY[${tag}]::text[]`);
+  if (resolvedTag) conditions.push(sql`${software.tags} @> ARRAY[${resolvedTag}]::text[]`);
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
   if (isChineseLocale(locale)) {
     if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
@@ -398,11 +414,21 @@ function buildCatalogOrder(
     const exactLower = trimmedQ.toLowerCase();
     const prefixPattern = `${escapeLike(trimmedQ)}%`;
     const containsPattern = `%${escapeLike(trimmedQ)}%`;
+    const matchedTags = findCanonicalTagsByQuery(trimmedQ);
+    const matchedCategories = findCatalogCategoriesByQuery(trimmedQ);
+    const taxonomyTierClause =
+      matchedTags.length > 0 && matchedCategories.length > 0
+        ? sql`OR ${software.tags} && ARRAY[${sql.join(matchedTags.map((t) => sql`${t}`), sql`, `)}]::text[] OR ${inArray(software.category, matchedCategories)}`
+        : matchedTags.length > 0
+          ? sql`OR ${software.tags} && ARRAY[${sql.join(matchedTags.map((t) => sql`${t}`), sql`, `)}]::text[]`
+          : matchedCategories.length > 0
+            ? sql`OR ${inArray(software.category, matchedCategories)}`
+            : sql``;
     const matchTier = sql<number>`CASE
       WHEN lower(${software.name}) = ${exactLower} OR lower(${software.displayName}) = ${exactLower} OR lower(${software.slug}) = ${exactLower} THEN 4
       WHEN ${software.name} ILIKE ${prefixPattern} OR ${software.displayName} ILIKE ${prefixPattern} OR ${software.slug} ILIKE ${prefixPattern} THEN 3
       WHEN ${software.name} ILIKE ${containsPattern} OR ${software.displayName} ILIKE ${containsPattern} OR ${software.slug} ILIKE ${containsPattern} OR ${software.repositoryUrl} ILIKE ${containsPattern} THEN 2
-      WHEN ${software.summary} ILIKE ${containsPattern} OR ${software.description} ILIKE ${containsPattern} OR array_to_string(${software.tags}, ' ') ILIKE ${containsPattern} THEN 1
+      WHEN ${software.summary} ILIKE ${containsPattern} OR ${software.description} ILIKE ${containsPattern} OR array_to_string(${software.tags}, ' ') ILIKE ${containsPattern} ${taxonomyTierClause} THEN 1
       ELSE 0
     END`;
     if (useTrgm && trimmedQ.length >= 2) {
