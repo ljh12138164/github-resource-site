@@ -141,10 +141,6 @@ export const softwareChat = new Hono()
     if (!local && !gatewayModels.length) return c.json({ error: unavailable }, 503);
     if (chatRunning) return c.json({ error: "模型正在回答另一条问题，请稍后再试。" }, 429);
     chatRunning = true;
-    if (gatewayModels.length === gemmaIds.length) {
-      if (nextGemma === 1) gatewayModels.reverse();
-      nextGemma = 1 - nextGemma;
-    }
 
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
@@ -262,6 +258,10 @@ export const softwareChat = new Hono()
           }
         }
 
+        if (gatewayModels.length === gemmaIds.length) {
+          if (nextGemma === 1) gatewayModels.reverse();
+          nextGemma = 1 - nextGemma;
+        }
         for (const config of gatewayModels) {
           try {
             const model = new ChatOpenAI({
