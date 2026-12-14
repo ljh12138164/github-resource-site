@@ -932,8 +932,14 @@ async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL, retrySta
   return (await res.json().catch(handleReadFailure)) as T;
 }
 
-async function fetchRemoteState(config: WorkerConfig): Promise<RemoteWorkerState> {
+type WorkerStateScope = "all" | "ai" | "mirror" | "maintenance";
+
+async function fetchRemoteState(
+  config: WorkerConfig,
+  scope: WorkerStateScope = "all",
+): Promise<RemoteWorkerState> {
   const url = new URL(`${config.siteUrl}/api/worker/state`);
+  if (scope !== "all") url.searchParams.set("scope", scope);
   url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
   url.searchParams.set("baiduLimit", String(config.baiduLimit));
   url.searchParams.set("summaryLocales", config.summaryLocales.join(","));
@@ -1970,7 +1976,7 @@ export async function runAiPipelineSweep(
   hooks?: { onNewMirrorTargets?: () => void },
 ): Promise<{ discovered: number; readmesSynced: number; summarized: number; llmFailed: number }> {
   if (config.siteUrl) {
-    const state = await fetchRemoteState(config);
+    const state = await fetchRemoteState(config, "ai");
     const res = await runRemoteAiStages(config, state, isStopping, hooks);
     return {
       discovered: res.discovered,
@@ -1996,7 +2002,7 @@ export async function runMirrorPipelineOnce(
 ): Promise<{ baiduSynced: number; fatalStopReason?: string }> {
   if (!config.baidu) return { baiduSynced: 0 };
   if (config.siteUrl) {
-    const state = await fetchRemoteState(config);
+    const state = await fetchRemoteState(config, "mirror");
     const queuedBaidu = (state.baiduTargets ?? [])
       .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
       .filter((item) => item.packages.length > 0);
@@ -2020,7 +2026,7 @@ export async function runBackgroundMaintenanceOnce(
   isStopping: () => boolean,
 ): Promise<{ packagesSynced: number; metaSynced: number }> {
   if (config.siteUrl) {
-    const state = await fetchRemoteState(config);
+    const state = await fetchRemoteState(config, "maintenance");
     const result = await runRemotePackagesAndMetaStages(config, state, isStopping, {
       forceVersionCheck: true,
       updatePhase: false,

@@ -55,6 +55,7 @@ const workerAuth = bearerAuth({
 
 const stateQuery = z.object({
   slug: z.string().trim().max(80).optional(),
+  scope: z.enum(["all", "ai", "mirror", "maintenance"]).optional().default("all"),
   summarizeLimit: z.coerce.number().int().min(1).max(20).optional(),
   baiduLimit: z.coerce.number().int().min(1).max(10).optional(),
   excludeBaiduSlugs: z.string().trim().max(4000).optional(),
@@ -131,8 +132,22 @@ function queryPackageTargets(after: number, slug?: string) {
 
 let mediaInventoryRunning = false;
 
+const WORKER_STATE_CACHE_TTL_MS = 15_000;
+const WORKER_STATE_CACHE_MAX_ENTRIES = 8;
+const workerStateCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+
+export function invalidateWorkerStateCache() {
+  workerStateCache.clear();
+}
+
 export const workerApi = new Hono()
   .use("*", workerAuth)
+  .use("*", async (c, next) => {
+    await next();
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      workerStateCache.clear();
+    }
+  })
   .post(
     "/media",
     zValidator("query", mediaUploadQuery, (result, c) => {
@@ -189,6 +204,7 @@ export const workerApi = new Hono()
   .get("/state", zValidator("query", stateQuery), async (c) => {
     const {
       slug,
+      scope,
       summarizeLimit = 5,
       baiduLimit = 2,
       excludeBaiduSlugs,
@@ -198,19 +214,37 @@ export const workerApi = new Hono()
     const nonZhLocales = requestedSummaryLocales.filter((loc) => loc !== "zh");
     const excludedBaidu = slug ? [] : parseExcludedSlugs(excludeBaiduSlugs);
 
+    const canUseStateCache = !slug && process.env.NODE_ENV !== "test";
+    const cacheKey = `${scope}|${summarizeLimit}|${baiduLimit}|${requestedSummaryLocales.join(",")}|${excludedBaidu.join(",")}`;
+    if (canUseStateCache) {
+      const hit = workerStateCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return c.json(hit.payload, 200);
+      }
+      if (hit) workerStateCache.delete(cacheKey);
+    }
+
+    const includeAi = scope === "all" || scope === "ai";
+    const includeMirror = scope === "all" || scope === "mirror";
+    const includeMaintenance = scope === "all" || scope === "maintenance";
+
     const [allRows, tagPool, syncPackageTargets] = await Promise.all([
-      db().select({ slug: software.slug, repositoryUrl: software.repositoryUrl }).from(software),
-      getDictionaryTagNames(),
-      queryPackageTargets(0, slug),
+      includeAi
+        ? db().select({ slug: software.slug, repositoryUrl: software.repositoryUrl }).from(software)
+        : Promise.resolve([]),
+      includeAi ? getDictionaryTagNames() : Promise.resolve([]),
+      includeMaintenance ? queryPackageTargets(0, slug) : Promise.resolve([]),
     ]);
 
     const missingReadmeCond = eq(software.readme, "");
-    const missingReadmeTargets = await db()
-      .select({ id: software.id, slug: software.slug, repositoryUrl: software.repositoryUrl })
-      .from(software)
-      .where(slug ? and(missingReadmeCond, eq(software.slug, slug)) : missingReadmeCond)
-      .orderBy(asc(software.id))
-      .limit(20);
+    const missingReadmeTargets = includeAi
+      ? await db()
+          .select({ id: software.id, slug: software.slug, repositoryUrl: software.repositoryUrl })
+          .from(software)
+          .where(slug ? and(missingReadmeCond, eq(software.slug, slug)) : missingReadmeCond)
+          .orderBy(asc(software.id))
+          .limit(20)
+      : [];
 
     const needsZhSummaryCond = or(
       eq(software.aiSummary, ""),
@@ -232,25 +266,27 @@ export const workerApi = new Hono()
       ...(requestedSummaryLocales.includes("zh") ? [needsZhSummaryCond] : []),
       ...nonZhSummaryConds,
     )!;
-    const rawSummarizeTargets = await db()
-      .select({
-        id: software.id,
-        slug: software.slug,
-        name: software.name,
-        displayName: software.displayName,
-        summary: software.summary,
-        platform: software.platform,
-        readme: software.readme,
-        readmeUpdatedAt: software.readmeUpdatedAt,
-        aiSummary: software.aiSummary,
-        aiSummaryUpdatedAt: software.aiSummaryUpdatedAt,
-        translations: software.translations,
-        tags: software.tags,
-      })
-      .from(software)
-      .where(slug ? and(needsSummaryCond, eq(software.slug, slug)) : needsSummaryCond)
-      .orderBy(sql`(${software.aiSummary} = '') DESC`, desc(software.stars), asc(software.id))
-      .limit(summarizeLimit);
+    const rawSummarizeTargets = includeAi
+      ? await db()
+          .select({
+            id: software.id,
+            slug: software.slug,
+            name: software.name,
+            displayName: software.displayName,
+            summary: software.summary,
+            platform: software.platform,
+            readme: software.readme,
+            readmeUpdatedAt: software.readmeUpdatedAt,
+            aiSummary: software.aiSummary,
+            aiSummaryUpdatedAt: software.aiSummaryUpdatedAt,
+            translations: software.translations,
+            tags: software.tags,
+          })
+          .from(software)
+          .where(slug ? and(needsSummaryCond, eq(software.slug, slug)) : needsSummaryCond)
+          .orderBy(sql`(${software.aiSummary} = '') DESC`, desc(software.stars), asc(software.id))
+          .limit(summarizeLimit)
+      : [];
 
     const summarizeTargets = rawSummarizeTargets.map((row) => {
       const readmeMs = row.readmeUpdatedAt ? Date.parse(row.readmeUpdatedAt) : NaN;
@@ -353,7 +389,7 @@ export const workerApi = new Hono()
         .filter((item) => item.packages.length > 0);
     };
 
-    const baiduTargets = await queryMirrorTargets("baidu", baiduLimit, excludedBaidu);
+    const baiduTargets = includeMirror ? await queryMirrorTargets("baidu", baiduLimit, excludedBaidu) : [];
 
     const r2PublicUrl = getR2PublicOrigin() ?? "";
     const needsMetaCond = or(
@@ -374,21 +410,26 @@ export const workerApi = new Hono()
           ]
         : []),
     );
-    const metaTargets = await db()
-      .select({
-        id: software.id,
-        slug: software.slug,
-        repositoryUrl: software.repositoryUrl,
-        stars: software.stars,
-        pushedAt: software.pushedAt,
-        previewImageUrl: software.previewImageUrl,
-        avatarUrl: software.avatarUrl,
-        readme: software.readme,
-      })
-      .from(software)
-      .where(slug ? and(needsMetaCond, eq(software.slug, slug)) : needsMetaCond)
-      .orderBy(asc(software.updatedAt), asc(software.id))
-      .limit(20);
+    const metaReadmeExpr = r2PublicUrl
+      ? sql<string>`CASE WHEN ${software.previewImageUrl} = '' OR ${software.previewImageUrl} NOT LIKE ${`${r2PublicUrl}/%`} THEN ${software.readme} ELSE '' END`
+      : sql<string>`CASE WHEN ${software.previewImageUrl} = '' THEN ${software.readme} ELSE '' END`;
+    const metaTargets = includeMaintenance
+      ? await db()
+          .select({
+            id: software.id,
+            slug: software.slug,
+            repositoryUrl: software.repositoryUrl,
+            stars: software.stars,
+            pushedAt: software.pushedAt,
+            previewImageUrl: software.previewImageUrl,
+            avatarUrl: software.avatarUrl,
+            readme: metaReadmeExpr,
+          })
+          .from(software)
+          .where(slug ? and(needsMetaCond, eq(software.slug, slug)) : needsMetaCond)
+          .orderBy(asc(software.updatedAt), asc(software.id))
+          .limit(20)
+      : [];
 
     const needsZhReleaseNotesCond = and(
       or(
@@ -419,23 +460,25 @@ export const workerApi = new Hono()
         ...nonZhReleaseNotesConds,
       )!,
     );
-    const rawReleaseNotesTargets = await db()
-      .select({
-        id: software.id,
-        slug: software.slug,
-        name: software.name,
-        displayName: software.displayName,
-        repositoryUrl: software.repositoryUrl,
-        version: software.version,
-        releaseNotes: software.releaseNotes,
-        releaseNotesSummary: software.releaseNotesSummary,
-        releaseNotesVersion: software.releaseNotesVersion,
-        translations: software.translations,
-      })
-      .from(software)
-      .where(slug ? and(needsReleaseNotesCond, eq(software.slug, slug)) : needsReleaseNotesCond)
-      .orderBy(desc(software.stars), asc(software.id))
-      .limit(summarizeLimit);
+    const rawReleaseNotesTargets = includeAi
+      ? await db()
+          .select({
+            id: software.id,
+            slug: software.slug,
+            name: software.name,
+            displayName: software.displayName,
+            repositoryUrl: software.repositoryUrl,
+            version: software.version,
+            releaseNotes: software.releaseNotes,
+            releaseNotesSummary: software.releaseNotesSummary,
+            releaseNotesVersion: software.releaseNotesVersion,
+            translations: software.translations,
+          })
+          .from(software)
+          .where(slug ? and(needsReleaseNotesCond, eq(software.slug, slug)) : needsReleaseNotesCond)
+          .orderBy(desc(software.stars), asc(software.id))
+          .limit(summarizeLimit)
+      : [];
 
     const releaseNotesTargets = rawReleaseNotesTargets.map((row) => {
       const missingLocales: SupportedLocale[] = [];
@@ -463,23 +506,34 @@ export const workerApi = new Hono()
       };
     });
 
-    return c.json(
-      {
-        r2PublicUrl,
-        existingSlugs: allRows.map((r) => r.slug.toLowerCase()),
-        existingRepos: allRows.map((r) => r.repositoryUrl.toLowerCase()),
-        tagPool,
-        syncPackageTargets,
-        missingReadmeTargets,
-        summarizeTargets,
-        wikiEmbeddingTargets: await pendingEmbeddings(summarizeLimit, slug),
-        wikiTargets: await pendingWiki(summarizeLimit, slug),
-        releaseNotesTargets,
-        baiduTargets,
-        metaTargets,
-      },
-      200,
-    );
+    const [wikiEmbeddingTargets, wikiTargets] = includeAi
+      ? await Promise.all([pendingEmbeddings(summarizeLimit, slug), pendingWiki(summarizeLimit, slug)])
+      : [[], []];
+
+    const payload = {
+      r2PublicUrl,
+      existingSlugs: allRows.map((r) => r.slug.toLowerCase()),
+      existingRepos: allRows.map((r) => r.repositoryUrl.toLowerCase()),
+      tagPool,
+      syncPackageTargets,
+      missingReadmeTargets,
+      summarizeTargets,
+      wikiEmbeddingTargets,
+      wikiTargets,
+      releaseNotesTargets,
+      baiduTargets,
+      metaTargets,
+    };
+
+    if (canUseStateCache) {
+      if (workerStateCache.size >= WORKER_STATE_CACHE_MAX_ENTRIES) {
+        const oldestKey = workerStateCache.keys().next().value;
+        if (oldestKey !== undefined) workerStateCache.delete(oldestKey);
+      }
+      workerStateCache.set(cacheKey, { expiresAt: Date.now() + WORKER_STATE_CACHE_TTL_MS, payload });
+    }
+
+    return c.json(payload, 200);
   })
   .post(
     "/ingest",

@@ -2882,3 +2882,56 @@ test("canonical tag consolidation eliminates noise/unmapped tags and covers all 
   assert.ok(findCanonicalTagsByQuery("パスワー").length === 0 || findCanonicalTagsByQuery("セキュリティ").includes("安全与密码"));
   assert.ok(findCatalogCategoriesByQuery("Entwicklertools").includes("开发工具"));
 });
+
+test("worker remote pipelines request scoped /api/worker/state and server rejects invalid scope", async () => {
+  const { loadWorkerConfig } = await import("@openpick/worker-core/config");
+  const { runAiPipelineSweep, runBackgroundMaintenanceOnce, runMirrorPipelineOnce } = await import(
+    "@openpick/worker-core/tasks"
+  );
+
+  const prevFetch = globalThis.fetch;
+  const requestedScopes: Array<string | null> = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/worker/state") {
+      requestedScopes.push(url.searchParams.get("scope"));
+      return Response.json({
+        r2PublicUrl: "",
+        existingSlugs: [],
+        existingRepos: [],
+        tagPool: [],
+        syncPackageTargets: [],
+        missingReadmeTargets: [],
+        summarizeTargets: [],
+        wikiEmbeddingTargets: [],
+        wikiTargets: [],
+        releaseNotesTargets: [],
+        baiduTargets: [],
+        metaTargets: [],
+      });
+    }
+    return Response.json({ ok: true, items: [], job: null });
+  };
+
+  try {
+    const config = loadWorkerConfig(["--site-url=https://worker.invalid", "--token=test-token", "--no-discover"]);
+    await runMirrorPipelineOnce(config, () => false);
+    await runAiPipelineSweep(config, () => false);
+    await runBackgroundMaintenanceOnce(config, () => false);
+    assert.deepEqual(requestedScopes, ["mirror", "ai", "maintenance"]);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  const prevWorkerToken = process.env.WORKER_TOKEN;
+  process.env.WORKER_TOKEN = "test-worker-scope-token";
+  try {
+    const badScope = await app.request("/api/worker/state?scope=invalid", {
+      headers: { Authorization: "Bearer test-worker-scope-token" },
+    });
+    assert.equal(badScope.status, 400);
+  } finally {
+    if (prevWorkerToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = prevWorkerToken;
+  }
+});

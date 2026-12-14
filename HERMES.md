@@ -1,5 +1,9 @@
 # HERMES
 
+## 2026-12-14 Worker `/state` 按需查询与缓存减负
+
+- [feat/worker-state-and-cache-opt](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Fworker-state-and-cache-opt) → main。为 `/api/worker/state` 增加 `scope` 分段查询、条件省略 `metaTargets.readme` 及 15s 写失效短缓存，并将空闲镜像轮询放宽至 120s；Cloudflare 侧已补齐五语种边缘缓存并关闭 Rocket Loader。见[开发记录](docs/development/worker-state-and-cache-opt.md)。
+
 ## 2026-12-13 软件详情 Markdown
 
 - [feat/detail-markdown](https://github.com/ljh12138164/github-resource-site/pulls?q=head%3Afeat%2Fdetail-markdown) → main。两种 Markdown 访问方式已完成本地验证，待审阅发布。发布前核对 Cloudflare 绕过规则，发布后复核公网响应，见[开发记录](docs/development/detail-markdown.md)。
