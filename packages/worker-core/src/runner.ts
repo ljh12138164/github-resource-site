@@ -205,8 +205,8 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
             );
           }
           if (isLoopStopping()) break;
-          // 有待同步积压时短休 5 秒立即续传，空闲时等待主循环新入库唤醒或定时轮询
-          const waitMs = res.baiduSynced > 0 ? 5_000 : config.intervalMs;
+          // 有待同步积压时短休 5 秒立即续传，空闲时由主循环/维护任务主动唤醒，定时兜底拉宽至至少 120 秒以降低服务端 /state 轮询负载
+          const waitMs = res.baiduSynced > 0 ? 5_000 : Math.max(120_000, config.intervalMs);
           await mirrorGate.wait(waitMs);
         } catch (error) {
           if (isLoopStopping()) break;
