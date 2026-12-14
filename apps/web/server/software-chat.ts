@@ -1,11 +1,9 @@
 import { ChatOpenAI } from "@langchain/openai";
 import { offersPreferredChatModel, preferredChatModelId } from "@openpick/server-core/summarize";
 import { traceLlmCall } from "@openpick/server-core/phoenix-trace";
-import { createDeepAgent } from "deepagents";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
-import { createMiddleware } from "langchain";
 import { z } from "zod";
 import { localizePathname, SUPPORTED_LOCALES, type SupportedLocale } from "@openpick/shared/i18n";
 import { retrieveSoftware } from "./chat-retrieval.ts";
@@ -92,7 +90,7 @@ function availableModel(config: NonNullable<ReturnType<typeof modelConfig>>) {
   if (cached && cached.expires > Date.now()) return cached.probe;
   const probe = fetch(`${config.base}/models`, {
     headers: { Authorization: `Bearer ${config.key}` },
-    signal: AbortSignal.timeout(5_000),
+    signal: AbortSignal.timeout(3_000),
   }).then(async (response) => {
     if (!response.ok) return;
     const payload = z.object({
@@ -126,11 +124,6 @@ async function chatAvailable() {
   return gemmaModels().length > 0 || Boolean(await selectLocalChatModel());
 }
 
-const disableTools = createMiddleware({
-  name: "CatalogContextOnly",
-  wrapModelCall: (request, handler) => handler({ ...request, tools: [] }),
-});
-
 export const softwareChat = new Hono()
   .get("/", async (c) => {
     c.header("Cache-Control", "no-store");
@@ -143,9 +136,9 @@ export const softwareChat = new Hono()
     const parsed = input.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "请输入有效问题。" }, 400);
 
+    const local = await selectLocalChatModel();
     const gatewayModels = gemmaModels();
-    const local = gatewayModels.length ? undefined : await selectLocalChatModel();
-    if (!gatewayModels.length && !local) return c.json({ error: unavailable }, 503);
+    if (!local && !gatewayModels.length) return c.json({ error: unavailable }, 503);
     if (chatRunning) return c.json({ error: "模型正在回答另一条问题，请稍后再试。" }, 429);
     chatRunning = true;
     if (gatewayModels.length === gemmaIds.length) {
@@ -157,7 +150,8 @@ export const softwareChat = new Hono()
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
       stream.onAbort(() => abort.abort());
-      const signal = AbortSignal.any([abort.signal, c.req.raw.signal, AbortSignal.timeout(150_000)]);
+      // Keep worst-case execution below Cloudflare's 100s origin read timeout.
+      const signal = AbortSignal.any([abort.signal, c.req.raw.signal, AbortSignal.timeout(75_000)]);
       const send = (event: string, data: object) => stream.writeSSE({ event, data: JSON.stringify(data) });
       // Bun closes an idle HTTP connection after 10 seconds by default.
       const heartbeat = setInterval(() => { void stream.write(": keep-alive\n\n"); }, 4_000);
@@ -199,53 +193,68 @@ export const softwareChat = new Hono()
           sentText = true;
           await send("delta", { text });
         };
-        for (const config of gatewayModels) {
+
+        const streamCompletion = async (
+          model: ChatOpenAI,
+          traceOptions: Parameters<typeof traceLlmCall>[0],
+          firstTokenMs: number,
+        ) => {
           const attempt = new AbortController();
-          const firstTextTimeout = setTimeout(() => attempt.abort(), 45_000);
+          const firstTextTimeout = setTimeout(() => attempt.abort(), firstTokenMs);
           try {
             signal.throwIfAborted();
-            await traceLlmCall(
+            await traceLlmCall(traceOptions, async (ctx) => {
+              const chunks = await model.stream([{ role: "system", content: systemPrompt }, ...chat], {
+                signal: AbortSignal.any([signal, attempt.signal]),
+              });
+              let outputText = "";
+              for await (const chunk of chunks) {
+                if (typeof chunk.content === "string" && chunk.content) {
+                  clearTimeout(firstTextTimeout);
+                  ctx.markFirstToken();
+                  outputText += chunk.content;
+                  await delta(chunk.content);
+                }
+              }
+              ctx.setOutput(outputText);
+            });
+          } finally {
+            clearTimeout(firstTextTimeout);
+          }
+        };
+
+        if (local) {
+          try {
+            const model = new ChatOpenAI({
+              model: local.id,
+              apiKey: local.key,
+              configuration: { baseURL: local.base },
+              temperature: 0.2,
+              maxTokens: 300,
+              maxRetries: 0,
+              streamUsage: false,
+              modelKwargs: { chat_template_kwargs: { enable_thinking: false } },
+            });
+            await streamCompletion(
+              model,
               {
-                name: "chat.gemma",
+                name: "chat.local",
                 kind: "LLM",
-                model: config.id,
-                provider: "google",
+                model: local.id,
+                provider: "openai",
                 feature: "software-chat",
-                target: "gemini-gateway",
+                target: "mac-local",
                 input: question,
                 metadata: { candidateCount: sources.length },
               },
-              async (ctx) => {
-                const model = new ChatOpenAI({
-                  model: config.id,
-                  apiKey: config.key,
-                  configuration: { baseURL: config.base },
-                  temperature: 0.2,
-                  maxTokens: 300,
-                  maxRetries: 0,
-                  streamUsage: false,
-                  modelKwargs: { reasoning_effort: "minimal" },
-                });
-                const chunks = await model.stream([{ role: "system", content: systemPrompt }, ...chat], {
-                  signal: AbortSignal.any([signal, attempt.signal]),
-                });
-                let outputText = "";
-                for await (const chunk of chunks) {
-                  if (typeof chunk.content === "string" && chunk.content) {
-                    clearTimeout(firstTextTimeout);
-                    ctx.markFirstToken();
-                    outputText += chunk.content;
-                    await delta(chunk.content);
-                  }
-                }
-                ctx.setOutput(outputText);
-              },
+              25_000,
             );
           } catch (error) {
             if (sentText || signal.aborted) throw error;
-            coolDownGemma(config, error);
-          } finally {
-            clearTimeout(firstTextTimeout);
+            if (isModelUnavailable(error)) {
+              health.set(local.base, { expires: Date.now() + 15_000, probe: Promise.resolve(undefined) });
+            }
+            if (!gatewayModels.length) throw error;
           }
           if (sentText) {
             await send("done", {});
@@ -253,52 +262,46 @@ export const softwareChat = new Hono()
           }
         }
 
-        signal.throwIfAborted();
-        const config = local ?? await selectLocalChatModel();
-        if (!config) throw new Error("No software chat model responded");
-        const model = new ChatOpenAI({
-          model: config.id,
-          apiKey: config.key,
-          configuration: { baseURL: config.base },
-          temperature: 0.2,
-          maxTokens: 300,
-          maxRetries: 0,
-          modelKwargs: { chat_template_kwargs: { enable_thinking: false } },
-        });
-        const agent = await createDeepAgent({ model, systemPrompt, middleware: [disableTools], checkpointer: false });
-        try {
-          await traceLlmCall(
-            {
-              name: "chat.local-fallback",
-              kind: "LLM",
+        for (const config of gatewayModels) {
+          try {
+            const model = new ChatOpenAI({
               model: config.id,
-              provider: "openai",
-              feature: "software-chat-fallback",
-              target: "mac-local",
-              input: question,
-              metadata: { candidateCount: sources.length, fallbackFrom: "gemini-gateway" },
-            },
-            async (ctx) => {
-              const tokens = await agent.stream({ messages: chat }, { streamMode: "messages", recursionLimit: 12, signal });
-              let outputText = "";
-              for await (const [message] of tokens) {
-                if (message.type === "ai" && typeof message.content === "string" && message.content) {
-                  ctx.markFirstToken();
-                  outputText += message.content;
-                  await delta(message.content);
-                }
-              }
-              ctx.setOutput(outputText);
-            },
-          );
-        } catch (error) {
-          if (!sentText && !signal.aborted && isModelUnavailable(error)) {
-            health.set(config.base, { expires: Date.now() + 15_000, probe: Promise.resolve(undefined) });
+              apiKey: config.key,
+              configuration: { baseURL: config.base },
+              temperature: 0.2,
+              maxTokens: 300,
+              maxRetries: 0,
+              streamUsage: false,
+              modelKwargs: { reasoning_effort: "minimal" },
+            });
+            await streamCompletion(
+              model,
+              {
+                name: "chat.gemma",
+                kind: "LLM",
+                model: config.id,
+                provider: "google",
+                feature: local ? "software-chat-fallback" : "software-chat",
+                target: "gemini-gateway",
+                input: question,
+                metadata: {
+                  candidateCount: sources.length,
+                  ...(local ? { fallbackFrom: "mac-local" } : {}),
+                },
+              },
+              20_000,
+            );
+          } catch (error) {
+            if (sentText || signal.aborted) throw error;
+            coolDownGemma(config, error);
           }
-          throw error;
+          if (sentText) {
+            await send("done", {});
+            return;
+          }
         }
-        if (!sentText) throw new Error("Software chat model returned no text");
-        await send("done", {});
+
+        throw new Error("No software chat model responded");
       } catch (error) {
         if (!stream.aborted && !c.req.raw.signal.aborted) {
           console.warn("Software chat was interrupted:", error instanceof Error ? error.name : "Error");

@@ -493,11 +493,13 @@ export const workerApi = new Hono()
       if (payload.action === "wiki-embedding") {
         if (payload.model !== embeddingVersion) return c.json({ error: "Embedding model mismatch" }, 409);
         const saved = await saveEmbedding(payload.slug, payload.revision, payload.vector);
+        if (saved) invalidateCatalogMetaCache();
         return saved ? c.json({ ok: true }, 200) : c.json({ error: "Stale embedding target" }, 409);
       }
 
       if (payload.action === "wiki") {
         const saved = await saveWiki(payload.slug, payload.revision, payload.scenario);
+        if (saved) invalidateCatalogMetaCache();
         return saved ? c.json({ ok: true }, 200) : c.json({ error: "软件已修改，请重新生成 Wiki" }, 409);
       }
 

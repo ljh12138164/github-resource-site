@@ -9,10 +9,11 @@ import {
   resolveLocale,
   type SupportedLocale,
 } from "@openpick/shared/i18n";
-import { getCategoryLabel, type SoftwareTranslations } from "@openpick/shared/software";
+import { getCategoryLabel } from "@openpick/shared/software";
 import { formatLicenseText, formatPlatformText } from "@openpick/shared/taxonomy-i18n";
 import { db, software } from "@openpick/server-core/db";
 import {
+  localizedSummaryProjection,
   queryCatalogStats,
   queryCategoryCounts,
   queryCollections,
@@ -231,7 +232,8 @@ export default defineHandler(async (event) => {
     version: string;
     license: string;
     stars: number;
-    translations: SoftwareTranslations | null;
+    localizedSummary: string | null;
+    enSummary: string | null;
   }> = [];
   let categories: Array<{ name: string; count: number }> = [];
   let collectionItems: Array<{ slug: string; title: string; subtitle: string; itemCount: number }> = [];
@@ -252,7 +254,7 @@ export default defineHandler(async (event) => {
           version: software.version,
           license: software.license,
           stars: software.stars,
-          translations: software.translations,
+          ...localizedSummaryProjection(locale),
         })
         .from(software)
         .where(eq(software.published, true))
@@ -262,10 +264,7 @@ export default defineHandler(async (event) => {
       queryCatalogStats(),
       queryCollections({ locale }),
     ]);
-    featured = topRows.map((row) => ({
-      ...row,
-      translations: (row.translations as SoftwareTranslations | null) ?? null,
-    }));
+    featured = topRows;
     categories = [...catRows].sort((a, b) => b.count - a.count);
     totalCount = stats.totalCount;
     mirrorCount = stats.mirrorCount;
@@ -341,7 +340,8 @@ export default defineHandler(async (event) => {
                 description: item.description,
                 category: item.category,
                 platform: item.platform,
-                translations: item.translations ?? undefined,
+                localizedSummary: item.localizedSummary,
+                enSummary: item.enSummary,
               },
               locale,
             );

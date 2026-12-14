@@ -7,10 +7,10 @@ import {
   resolveLocale,
   type SupportedLocale,
 } from "@openpick/shared/i18n";
-import { getCategoryLabel, type SoftwareTranslations } from "@openpick/shared/software";
+import { getCategoryLabel } from "@openpick/shared/software";
 import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { db, software } from "@openpick/server-core/db";
-import { resolveLocalizedSummary } from "../catalog-queries.ts";
+import { localizedSummaryProjection, resolveLocalizedSummary } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
 
 const LLMS_FULL_META: Record<
@@ -86,11 +86,12 @@ export default defineHandler(async (event) => {
     license: string;
     stars: number;
     repositoryUrl: string;
-    translations: SoftwareTranslations | null;
+    localizedSummary: string | null;
+    enSummary: string | null;
   }> = [];
 
   try {
-    const dbRows = await db()
+    rows = await db()
       .select({
         slug: software.slug,
         name: software.name,
@@ -104,15 +105,11 @@ export default defineHandler(async (event) => {
         license: software.license,
         stars: software.stars,
         repositoryUrl: software.repositoryUrl,
-        translations: software.translations,
+        ...localizedSummaryProjection(locale),
       })
       .from(software)
       .where(eq(software.published, true))
       .orderBy(desc(software.stars), asc(software.id));
-    rows = dbRows.map((row) => ({
-      ...row,
-      translations: (row.translations as SoftwareTranslations | null) ?? null,
-    }));
   } catch {
     // Fallback to header-only llms-full.txt if DB is unavailable.
   }
@@ -135,7 +132,8 @@ export default defineHandler(async (event) => {
           description: item.description,
           category: item.category,
           platform: item.platform,
-          translations: item.translations ?? undefined,
+          localizedSummary: item.localizedSummary,
+          enSummary: item.enSummary,
         },
         locale,
       );

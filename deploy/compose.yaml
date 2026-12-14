@@ -3,6 +3,8 @@ services:
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
+    mem_limit: 192m
+    memswap_limit: 256m
     environment:
       POSTGRES_USER: resource
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -24,6 +26,8 @@ services:
     image: github-resource-site:${IMAGE_TAG:?}
     pull_policy: never
     restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 640m
     environment:
       DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
       ADMIN_TOKEN: ${ADMIN_TOKEN:?}

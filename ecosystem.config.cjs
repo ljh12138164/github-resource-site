@@ -21,6 +21,7 @@ module.exports = {
       name: "openpick-web",
       script: webServerScript,
       interpreter: "bun",
+      interpreter_args: "--smol",
       exec_mode: "fork",
       instances: 1,
       autorestart: true,
