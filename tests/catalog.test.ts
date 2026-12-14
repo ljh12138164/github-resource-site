@@ -14,7 +14,7 @@ const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
 });
 
-test("software chat uses the Gemini gateway, disables when exhausted, and recovers with local chat", async (t) => {
+test("software chat prefers Mac local model, falls back to Gemini gateway, and recovers with Mac", async (t) => {
   const env = ["CHAT_GEMINI_GATEWAY_URL", "CHAT_GEMINI_GATEWAY_TOKEN", "CHAT_LLM_URL", "CHAT_LLM_FAST_URL", "CHAT_EMBED_URL"] as const;
   const saved = env.map((name) => process.env[name]);
   t.after(async () => {
@@ -31,9 +31,10 @@ test("software chat uses the Gemini gateway, disables when exhausted, and recove
   delete process.env.CHAT_LLM_FAST_URL;
   delete process.env.CHAT_EMBED_URL;
   t.mock.timers.enable({ apis: ["Date"] });
-  const calls: Array<[string, string | null]> = [];
+  const calls: Array<[string, string, string | null]> = [];
   let quotaExhausted = false;
-  let macOnline = false;
+  let macOnline = true;
+  let macChatFail = false;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -45,14 +46,17 @@ test("software chat uses the Gemini gateway, disables when exhausted, and recove
     }
     assert.ok(url.pathname.endsWith("/chat/completions"));
     const { model } = await request.json() as { model: string };
-    if (url.hostname === "gateway.invalid") {
-      calls.push([model, request.headers.get("authorization")]);
+    calls.push([url.hostname, model, request.headers.get("authorization")]);
+    if (url.hostname === "mac.invalid") {
+      assert.equal(model, "MiniCPM5-15B-A2.5B");
+      if (macChatFail) {
+        return Response.json({ error: { message: "Mac busy" } }, { status: 503 });
+      }
+    } else {
+      assert.equal(url.hostname, "gateway.invalid");
       if (quotaExhausted) {
         return Response.json({ error: { message: "Quota exhausted" } }, { status: 429 });
       }
-    } else {
-      assert.equal(url.hostname, "mac.invalid");
-      assert.equal(model, "MiniCPM5-15B-A2.5B");
     }
     const chunk = { id: "test", model, choices: [{ index: 0, delta: { role: "assistant", content: "推荐结果" }, finish_reason: "stop" }] };
     return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
@@ -62,24 +66,37 @@ test("software chat uses the Gemini gateway, disables when exhausted, and recove
     body: JSON.stringify({ messages: [{ role: "user", content: "LocalSend" }] }),
   });
   const available = async () => (await app.request("/api/software-chat")).json();
+
+  // 1. Mac online -> preferred first without touching Gemini gateway.
   assert.match(await (await post()).text(), /event: done/);
+  assert.deepEqual(calls, [["mac.invalid", "MiniCPM5-15B-A2.5B", "Bearer local-no-auth"]]);
+
+  // 2. Mac chat error -> seamlessly falls back to Gemini gateway and cools down Mac cache.
+  macChatFail = true;
   assert.match(await (await post()).text(), /event: done/);
+  assert.deepEqual(calls.slice(1), [
+    ["mac.invalid", "MiniCPM5-15B-A2.5B", "Bearer local-no-auth"],
+    ["gateway.invalid", "gemma-4-26b-a4b-it", "Bearer test-gateway-token"],
+  ]);
+
+  // 3. While Mac is offline/cooled down -> alternates Gemini gateway models.
+  macOnline = false;
+  assert.match(await (await post()).text(), /event: done/);
+  assert.deepEqual(calls.at(-1), ["gateway.invalid", "gemma-4-31b-it", "Bearer test-gateway-token"]);
+
+  // 4. Both Mac offline and Gemini exhausted -> unavailable + 503.
   quotaExhausted = true;
   assert.match(await (await post()).text(), /"available":false/);
-  assert.deepEqual(calls, [
-    ["gemma-4-26b-a4b-it", "Bearer test-gateway-token"],
-    ["gemma-4-31b-it", "Bearer test-gateway-token"],
-    ["gemma-4-26b-a4b-it", "Bearer test-gateway-token"],
-    ["gemma-4-31b-it", "Bearer test-gateway-token"],
-  ]);
   assert.deepEqual(await available(), { available: false });
   assert.equal((await post()).status, 503);
 
+  // 5. Mac recovers after cooldown -> becomes available and takes priority again.
   macOnline = true;
+  macChatFail = false;
   t.mock.timers.setTime(Date.now() + 16_000);
   assert.deepEqual(await available(), { available: true });
   assert.match(await (await post()).text(), /event: done/);
-  assert.equal(calls.length, 4);
+  assert.deepEqual(calls.at(-1), ["mac.invalid", "MiniCPM5-15B-A2.5B", "Bearer local-no-auth"]);
 });
 
 test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpublish", async (t) => {

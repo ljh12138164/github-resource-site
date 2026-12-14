@@ -6,6 +6,7 @@ import { z } from "zod";
 import { collectionInput, slugSchema, softwareInput, type MirrorProvider } from "@openpick/shared/software";
 import { mirrorUrlColumns } from "@openpick/server-core/catalog-store";
 import { collections, db, software } from "@openpick/server-core/db";
+import { invalidateCatalogMetaCache } from "./catalog-queries.ts";
 
 const bindBaiduInput = z.strictObject({
   slug: slugSchema,
@@ -120,6 +121,7 @@ export function createCatalogMcpServer() {
           created: sql<boolean>`(xmax = 0)`,
         });
       const { created, ...item } = row!;
+      invalidateCatalogMetaCache();
       return jsonResult({ action: created ? "created" : "updated", item });
     },
   );
@@ -150,6 +152,7 @@ export function createCatalogMcpServer() {
         .where(eq(software.slug, slug))
         .returning();
       if (!item) return toolError(`未找到 slug 为 "${slug}" 的软件记录，请先使用 upsert_software 创建。`);
+      invalidateCatalogMetaCache();
       return jsonResult({ item });
     },
   );
@@ -193,6 +196,7 @@ export function createCatalogMcpServer() {
           created: sql<boolean>`(xmax = 0)`,
         });
       const { created, ...item } = row!;
+      invalidateCatalogMetaCache();
       return jsonResult({ action: created ? "created" : "updated", item });
     },
   );

@@ -121,6 +121,10 @@ export function invalidateCatalogMetaCache(): void {
   metaCacheGen++;
 }
 
+export function getCatalogMetaGen(): number {
+  return metaCacheGen;
+}
+
 export function escapeLike(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
@@ -222,14 +226,32 @@ const NON_ZH_SUMMARY_FALLBACK: Record<Exclude<SupportedLocale, "zh">, (role: str
   de: (role, plat) => (plat ? `Open-Source-${role} für ${plat}.` : `Open-Source-${role}-Projekt auf GitHub.`),
 };
 
+export function localizedSummaryProjection(locale: SupportedLocale) {
+  return {
+    localizedSummary: sql<string | null>`${software.translations}->${locale}->>'summary'`,
+    enSummary:
+      locale === "zh"
+        ? sql<string | null>`NULL`
+        : sql<string | null>`${software.translations}->'en'->>'summary'`,
+  };
+}
+
 export function resolveLocalizedSummary(
-  row: { summary: string; description?: string; category: string; platform: string; translations?: SoftwareTranslations },
+  row: {
+    summary: string;
+    description?: string;
+    category: string;
+    platform: string;
+    translations?: SoftwareTranslations;
+    localizedSummary?: string | null;
+    enSummary?: string | null;
+  },
   locale: SupportedLocale,
 ): string {
-  const translated = row.translations?.[locale]?.summary?.trim();
+  const translated = row.localizedSummary?.trim() || row.translations?.[locale]?.summary?.trim();
   if (translated) return translated;
   if (locale === "zh") return row.summary;
-  const enFallback = row.translations?.en?.summary?.trim();
+  const enFallback = row.enSummary?.trim() || row.translations?.en?.summary?.trim();
   if (enFallback) return enFallback;
   const rawDesc = row.description?.trim() ?? "";
   if (rawDesc && !CJK_CHAR_RE.test(rawDesc)) {
@@ -248,15 +270,17 @@ function localizeListRow<
   T extends Omit<SoftwareListItem, "shortRole" | "displayName" | "hasMirror" | "hasBaidu" | "hasXunlei"> & {
     displayName?: string | null;
     description?: string | null;
-    translations?: SoftwareTranslations | null;
+    localizedSummary?: string | null;
+    enSummary?: string | null;
+    localizedShortRole?: string | null;
     hasMirror: boolean;
     hasBaidu: boolean;
     hasXunlei: boolean;
   },
 >(row: T, locale: SupportedLocale): SoftwareListItem {
   const showMirrors = isChineseLocale(locale);
-  const { description, translations, displayName, ...rest } = row;
-  const shortRole = translations?.[locale]?.shortRole?.trim();
+  const { description, localizedSummary, enSummary, localizedShortRole, displayName, ...rest } = row;
+  const shortRole = localizedShortRole?.trim();
   const displayNameTrimmed = displayName?.trim() || undefined;
   return attachImageProxyUrls({
     ...rest,
@@ -269,7 +293,8 @@ function localizeListRow<
         description: description ?? undefined,
         category: row.category,
         platform: row.platform,
-        translations: translations ?? undefined,
+        localizedSummary,
+        enSummary,
       },
       locale,
     ),
@@ -315,29 +340,32 @@ const weeklyClicksExpr = sql<number>`coalesce((
     AND ${softwareDailyClicks.clickDate} >= CURRENT_DATE - interval '6 days'
 ), 0)`;
 
-const softwareListFields = {
-  slug: software.slug,
-  name: software.name,
-  displayName: software.displayName,
-  summary: software.summary,
-  description: software.description,
-  translations: software.translations,
-  category: software.category,
-  tags: software.tags,
-  repositoryUrl: software.repositoryUrl,
-  platform: software.platform,
-  version: software.version,
-  license: software.license,
-  stars: software.stars,
-  pushedAt: software.pushedAt,
-  previewImageUrl: software.previewImageUrl,
-  avatarUrl: software.avatarUrl,
-  clickCount: software.clickCount,
-  weeklyClicks: weeklyClicksExpr,
-  hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
-  hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
-  hasMirror,
-};
+function softwareListFieldsFor(locale: SupportedLocale) {
+  return {
+    slug: software.slug,
+    name: software.name,
+    displayName: software.displayName,
+    summary: software.summary,
+    description: software.description,
+    ...localizedSummaryProjection(locale),
+    localizedShortRole: sql<string | null>`${software.translations}->${locale}->>'shortRole'`,
+    category: software.category,
+    tags: software.tags,
+    repositoryUrl: software.repositoryUrl,
+    platform: software.platform,
+    version: software.version,
+    license: software.license,
+    stars: software.stars,
+    pushedAt: software.pushedAt,
+    previewImageUrl: software.previewImageUrl,
+    avatarUrl: software.avatarUrl,
+    clickCount: software.clickCount,
+    weeklyClicks: weeklyClicksExpr,
+    hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
+    hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
+    hasMirror,
+  };
+}
 
 function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: boolean) {
   const { q = "", category = "", tag = "", platform = "", mirror = "", locale = "zh" } = filters;
@@ -500,7 +528,7 @@ export async function queryPublishedSoftwarePage(
   const offset = (page - 1) * pageSize;
 
   const rows = await db()
-    .select(softwareListFields)
+    .select(softwareListFieldsFor(locale))
     .from(software)
     .where(and(...conditions))
     .orderBy(...orderBy)
@@ -588,7 +616,7 @@ export async function queryRelatedSoftware(
   const tagSet = new Set(item.tags ?? []);
   const showMirrors = isChineseLocale(locale);
   const rows = await db()
-    .select(softwareListFields)
+    .select(softwareListFieldsFor(locale))
     .from(software)
     .where(and(
       eq(software.published, true),
@@ -784,7 +812,7 @@ export async function queryCollectionDetail(
 
   const candidateRows = memberConditions.length
     ? await db()
-        .select(softwareListFields)
+        .select(softwareListFieldsFor(locale))
         .from(software)
         .where(and(eq(software.published, true), or(...memberConditions)!))
         .orderBy(...collectionOrder)

@@ -308,9 +308,25 @@ export function buildOgCardSvg(payload: OgCardPayload): string {
 </svg>`;
 }
 
-const OG_CACHE_MAX = 64;
+const OG_CACHE_MAX = 32;
 const ogPngCache = new Map<string, { png: Uint8Array; createdAt: number }>();
 const OG_CACHE_TTL_MS = 10 * 60 * 1000;
+// ponytail: serialize WASM renders so concurrent requests don't multiply 16MB font copies inside non-shrinking WASM linear memory
+let ogRenderTail: Promise<void> = Promise.resolve();
+
+async function withOgRenderLock<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = ogRenderTail;
+  let release!: () => void;
+  ogRenderTail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
 
 export async function renderOgCardPng(cacheKey: string, payload: OgCardPayload): Promise<Uint8Array> {
   const cached = ogPngCache.get(cacheKey);
@@ -318,23 +334,38 @@ export async function renderOgCardPng(cacheKey: string, payload: OgCardPayload):
     return cached.png;
   }
 
-  await ensureResvgInitialized();
-  const fontBuffers = await loadOgFontBuffers();
-  const svg = buildOgCardSvg(payload);
-  const resvg = new Resvg(svg, {
-    fitTo: { mode: "width", value: 1200 },
-    font: {
-      fontBuffers,
-      defaultFontFamily: "WenQuanYi Zen Hei",
-      sansSerifFamily: "WenQuanYi Zen Hei",
-    },
-  });
-  const png = resvg.render().asPng();
+  return withOgRenderLock(async () => {
+    const again = ogPngCache.get(cacheKey);
+    if (again && Date.now() - again.createdAt < OG_CACHE_TTL_MS) {
+      return again.png;
+    }
 
-  if (ogPngCache.size >= OG_CACHE_MAX) {
-    const oldestKey = ogPngCache.keys().next().value;
-    if (oldestKey !== undefined) ogPngCache.delete(oldestKey);
-  }
-  ogPngCache.set(cacheKey, { png, createdAt: Date.now() });
-  return png;
+    await ensureResvgInitialized();
+    const fontBuffers = await loadOgFontBuffers();
+    const svg = buildOgCardSvg(payload);
+    const resvg = new Resvg(svg, {
+      fitTo: { mode: "width", value: 1200 },
+      font: {
+        fontBuffers,
+        defaultFontFamily: "WenQuanYi Zen Hei",
+        sansSerifFamily: "WenQuanYi Zen Hei",
+      },
+    });
+    let rendered: ReturnType<typeof resvg.render> | undefined;
+    let png: Uint8Array;
+    try {
+      rendered = resvg.render();
+      png = rendered.asPng();
+    } finally {
+      rendered?.free();
+      resvg.free();
+    }
+
+    if (ogPngCache.size >= OG_CACHE_MAX) {
+      const oldestKey = ogPngCache.keys().next().value;
+      if (oldestKey !== undefined) ogPngCache.delete(oldestKey);
+    }
+    ogPngCache.set(cacheKey, { png, createdAt: Date.now() });
+    return png;
+  });
 }

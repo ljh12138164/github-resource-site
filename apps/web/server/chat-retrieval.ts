@@ -1,9 +1,8 @@
 import MiniSearch from "minisearch";
 import type { SupportedLocale } from "@openpick/shared/i18n";
-import type { SoftwareTranslations } from "@openpick/shared/software";
 import { pgClient } from "@openpick/server-core/db";
-import { embedText, embeddingQuery, embeddingVersion } from "@openpick/server-core/embedding";
-import { resolveLocalizedSummary } from "./catalog-queries.ts";
+import { dimensions, embedText, embeddingQuery, embeddingVersion } from "@openpick/server-core/embedding";
+import { getCatalogMetaGen, resolveLocalizedSummary } from "./catalog-queries.ts";
 
 interface Source {
   slug: string;
@@ -14,8 +13,21 @@ interface Source {
   scenario: string;
   body: string;
   previewImageUrl: string;
-  translations?: SoftwareTranslations;
 }
+
+interface RetrievedSource {
+  slug: string;
+  name: string;
+  summary: string;
+  platform: string;
+  scenario: string;
+  body: string;
+  previewImageUrl: string;
+  revision: string;
+}
+
+const CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHED_LOCALES = 2;
 
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 const common = new Set([
@@ -29,7 +41,7 @@ function tokenize(text: string) {
     .map(({ segment }) => segment);
 }
 
-export function lexicalRanking(sources: Source[], question: string, previousQuestion = "") {
+function buildLexicalIndex(sources: Source[]) {
   const index = new MiniSearch<Source>({
     idField: "slug",
     fields: ["name", "slug", "scenario", "summary", "platform", "tags", "body"],
@@ -37,6 +49,10 @@ export function lexicalRanking(sources: Source[], question: string, previousQues
     searchOptions: { boost: { name: 6, slug: 5, scenario: 3, summary: 2, platform: 2, tags: 2 } },
   });
   index.addAll(sources);
+  return index;
+}
+
+function searchLexicalIndex(index: MiniSearch<Source>, question: string, previousQuestion = "") {
   const ranked = index.search(question);
   const scores = new Map(ranked.map(({ id, score }) => [id, score]));
   if (previousQuestion) {
@@ -46,6 +62,10 @@ export function lexicalRanking(sources: Source[], question: string, previousQues
   }
 
   return [...scores].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([slug]) => String(slug));
+}
+
+export function lexicalRanking(sources: Source[], question: string, previousQuestion = "") {
+  return searchLexicalIndex(buildLexicalIndex(sources), question, previousQuestion);
 }
 
 export function hybridRanking(lexical: string[], semantic: string[]) {
@@ -58,15 +78,135 @@ export function hybridRanking(lexical: string[], semantic: string[]) {
   return [...scores.keys()].sort((a, b) => scores.get(b)! - scores.get(a)!);
 }
 
-let vectorCache: { time: number; rows: Map<string, Float32Array> } | undefined;
+interface CachedLocaleCatalog {
+  gen: number;
+  expires: number;
+  index: MiniSearch<Source>;
+  bySlug: Map<string, RetrievedSource>;
+  exactLookup: Map<string, string>;
+}
+
+// ponytail: bounded 2-locale in-memory MiniSearch cache (single-instance ECS; move to Postgres FTS/pgvector past ~10k items)
+const localeCatalogCache = new Map<SupportedLocale, CachedLocaleCatalog>();
+const localeCatalogInflight = new Map<SupportedLocale, { gen: number; promise: Promise<CachedLocaleCatalog> }>();
+
+async function loadLocaleCatalog(locale: SupportedLocale): Promise<CachedLocaleCatalog> {
+  const now = Date.now();
+  const gen = getCatalogMetaGen();
+  const cached = localeCatalogCache.get(locale);
+  if (cached && cached.gen === gen && cached.expires > now) {
+    localeCatalogCache.delete(locale);
+    localeCatalogCache.set(locale, cached);
+    return cached;
+  }
+  const inflight = localeCatalogInflight.get(locale);
+  if (inflight && inflight.gen === gen) return inflight.promise;
+
+  const promise = (async () => {
+    const rawSources = await pgClient()<Array<{
+      slug: string;
+      name: string;
+      displayName: string;
+      category: string;
+      description: string;
+      summary: string;
+      platform: string;
+      tags: string[];
+      scenario: string;
+      body: string;
+      previewImageUrl: string;
+      revision: string;
+      localizedSummary: string | null;
+      enSummary: string | null;
+      localizedBody: string | null;
+    }>>`
+      SELECT slug, name, display_name AS "displayName", category, left(description, 300) AS description,
+        left(summary, 200) AS summary, platform, tags, "wikiScenario" AS scenario,
+        left("aiSummary", 900) AS body, "previewImageUrl", "wikiRevision" AS revision,
+        left(translations -> ${locale} ->> 'summary', 200) AS "localizedSummary",
+        left(translations -> 'en' ->> 'summary', 200) AS "enSummary",
+        left(translations -> ${locale} ->> 'aiSummary', 900) AS "localizedBody"
+      FROM software WHERE published ORDER BY id`;
+
+    const indexSources: Source[] = [];
+    const bySlug = new Map<string, RetrievedSource>();
+    const exactLookup = new Map<string, string>();
+    for (const row of rawSources) {
+      const name = row.displayName?.trim() || row.name;
+      const summary = resolveLocalizedSummary(row, locale);
+      const localizedBody = row.localizedBody?.trim() || row.body;
+      const body = locale === "zh"
+        ? localizedBody
+        : `${row.localizedSummary || ""} ${row.description} ${localizedBody}`.trim();
+      indexSources.push({
+        slug: row.slug,
+        name,
+        summary,
+        platform: row.platform,
+        tags: row.tags,
+        scenario: row.scenario,
+        body,
+        previewImageUrl: row.previewImageUrl,
+      });
+      bySlug.set(row.slug, {
+        slug: row.slug,
+        name,
+        summary,
+        platform: row.platform,
+        scenario: row.scenario,
+        body: body.slice(0, 160),
+        previewImageUrl: row.previewImageUrl,
+        revision: row.revision,
+      });
+      const slugKey = row.slug.toLowerCase();
+      if (!exactLookup.has(slugKey)) exactLookup.set(slugKey, row.slug);
+      const nameKey = name.toLowerCase();
+      if (!exactLookup.has(nameKey)) exactLookup.set(nameKey, row.slug);
+    }
+
+    const entry: CachedLocaleCatalog = {
+      gen,
+      expires: Date.now() + CACHE_TTL_MS,
+      index: buildLexicalIndex(indexSources),
+      bySlug,
+      exactLookup,
+    };
+    if (getCatalogMetaGen() === gen) {
+      localeCatalogCache.delete(locale);
+      localeCatalogCache.set(locale, entry);
+      while (localeCatalogCache.size > MAX_CACHED_LOCALES) {
+        const oldest = localeCatalogCache.keys().next().value;
+        if (oldest !== undefined) localeCatalogCache.delete(oldest);
+      }
+    }
+    return entry;
+  })().finally(() => {
+    if (localeCatalogInflight.get(locale)?.promise === promise) {
+      localeCatalogInflight.delete(locale);
+    }
+  });
+
+  localeCatalogInflight.set(locale, { gen, promise });
+  return promise;
+}
+
+let vectorCache: { gen: number; expires: number; rows: Map<string, Float32Array> } | undefined;
 async function catalogVectors() {
-  if (vectorCache && Date.now() - vectorCache.time < 30_000) return vectorCache.rows;
+  const gen = getCatalogMetaGen();
+  if (vectorCache && vectorCache.gen === gen && vectorCache.expires > Date.now()) return vectorCache.rows;
   const results = await pgClient()<Array<{ revision: string; bytes: Buffer }>>`
     SELECT "wikiRevision" AS revision, "wikiEmbedding" AS bytes FROM software
     WHERE published AND "wikiEmbeddingModel" = ${embeddingVersion} AND "wikiEmbedding" IS NOT NULL`;
-  const rows = new Map(results.map(({ revision, bytes }) =>
-    [revision, new Float32Array(Uint8Array.from(bytes).buffer)] as const));
-  vectorCache = { time: Date.now(), rows };
+  const rows = new Map<string, Float32Array>();
+  for (const { revision, bytes } of results) {
+    if (bytes.byteLength !== dimensions * 4) continue;
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    rows.set(revision, new Float32Array(copy.buffer));
+  }
+  if (getCatalogMetaGen() === gen) {
+    vectorCache = { gen, expires: Date.now() + CACHE_TTL_MS, rows };
+  }
   return rows;
 }
 
@@ -88,42 +228,22 @@ export async function retrieveSoftware(
     embedText(base, embeddingQuery(question, previousQuestion), 1500),
     catalogVectors(),
   ]).catch(() => undefined) : undefined;
-  const rawSources = await pgClient()<Array<Source & {
-    revision: string;
-    displayName: string;
-    category: string;
-    description: string;
-  }>>`
-    SELECT slug, name, display_name AS "displayName", category, left(description, 300) AS description,
-      left(summary, 200) AS summary, platform, tags, "wikiScenario" AS scenario,
-      left("aiSummary", 900) AS body, "previewImageUrl", "wikiRevision" AS revision, translations
-    FROM software WHERE published ORDER BY id`;
-  const sources = rawSources.map((row) => {
-    const localizedSummary = resolveLocalizedSummary(row, locale);
-    const localizedBody = row.translations?.[locale]?.aiSummary?.slice(0, 900) || row.body;
-    return {
-      ...row,
-      name: row.displayName?.trim() || row.name,
-      summary: localizedSummary,
-      body: locale === "zh" ? localizedBody : `${row.translations?.[locale]?.summary || ""} ${row.description} ${localizedBody}`.trim(),
-    };
-  });
-  // Let the embedding response settle before synchronous catalog tokenization.
+  const catalog = await loadLocaleCatalog(locale);
   const match = await semantic;
-  const lexical = lexicalRanking(sources, question, previousQuestion);
+  const lexical = searchLexicalIndex(catalog.index, question, previousQuestion);
   let ranked = lexical;
   if (match) {
     const [query, vectors] = match;
-    const candidates = sources.flatMap(({ slug, revision }) => {
+    const candidates: Array<{ slug: string; vector: Float32Array }> = [];
+    for (const { slug, revision } of catalog.bySlug.values()) {
       const vector = vectors.get(revision);
-      return vector ? [{ slug, vector }] : [];
-    });
+      if (vector) candidates.push({ slug, vector });
+    }
     ranked = hybridRanking(lexical, semanticRanking(candidates, query));
     console.info("Software retrieval: hybrid", { vectors: candidates.length });
-    const exact = sources.find((s) => [s.slug, s.name].some((v) => v.toLowerCase() === question.trim().toLowerCase()));
-    if (exact) ranked = [exact.slug, ...ranked.filter((slug) => slug !== exact.slug)];
+    const exactSlug = catalog.exactLookup.get(question.trim().toLowerCase());
+    if (exactSlug) ranked = [exactSlug, ...ranked.filter((slug) => slug !== exactSlug)];
   }
   if (base && !match) console.warn("Software retrieval: lexical fallback");
-  const bySlug = new Map(sources.map((source) => [source.slug, source]));
-  return ranked.slice(0, 4).map((slug) => bySlug.get(slug)!);
+  return ranked.slice(0, 4).map((slug) => catalog.bySlug.get(slug)!).filter(Boolean);
 }
