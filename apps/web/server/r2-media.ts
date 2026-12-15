@@ -31,6 +31,37 @@ export interface TranscodedImage {
 }
 
 export const MAX_UPLOAD_IMAGE_BYTES = 12 * 1024 * 1024;
+
+/** Read at most one image; null means the stream exceeds the image size limit. */
+export async function readWorkerMediaBody(body: ReadableStream<Uint8Array> | null): Promise<Buffer | null> {
+  if (!body) return Buffer.alloc(0);
+  const reader = body.getReader();
+  let buffer = Buffer.alloc(0);
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return buffer.subarray(0, size);
+      const nextSize = size + value.byteLength;
+      if (nextSize > MAX_UPLOAD_IMAGE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      if (nextSize > buffer.length) {
+        const next = Buffer.allocUnsafe(
+          Math.min(MAX_UPLOAD_IMAGE_BYTES, Math.max(nextSize, buffer.length * 2)),
+        );
+        buffer.copy(next, 0, 0, size);
+        buffer = next;
+      }
+      buffer.set(value, size);
+      size = nextSize;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export const R2_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 /** Cloudflare R2 免费额度按十进制 10 GB-month 计费，默认在 9.5 GB 硬熔断留出 500 MB 余量 */
 export const DEFAULT_R2_MAX_STORAGE_BYTES = 9_500_000_000;

@@ -2257,6 +2257,63 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
   const readmeBody = (await readmeUpload.json()) as { url: string };
   assert.match(readmeBody.url, /^https:\/\/media\.ljhboard\.cn\/openpick\/readme\/localsend-[0-9a-f]{16}\.webp$/);
 
+  // Hold two real upload requests at the (mocked) R2 write. A third request should
+  // be refused before consuming its body, and a new upload should work after release.
+  const postUpload = async (body: BodyInit) => app.request(
+    new Request("http://localhost/api/worker/media?kind=snapshot", {
+      method: "POST",
+      headers: { Authorization: "Bearer worker-media-test-token", "Content-Type": "image/webp" },
+      body,
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    }),
+  );
+
+  let markWritesStarted!: () => void;
+  const writesStarted = new Promise<void>((resolve) => { markWritesStarted = resolve; });
+  let allowWrites!: () => void;
+  const finishWrites = new Promise<void>((resolve) => { allowWrites = resolve; });
+  let activeWrites = 0;
+  globalThis.fetch = (async () => {
+    if (++activeWrites === 2) markWritesStarted();
+    await finishWrites;
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  const first = postUpload(fakeWebp);
+  const second = postUpload(fakeWebp);
+  try {
+    await Promise.race([
+      writesStarted,
+      first.then((response) => assert.fail(`First upload returned ${response.status} before both writes were active`)),
+      second.then((response) => assert.fail(`Second upload returned ${response.status} before both writes were active`)),
+    ]);
+    let bodyPulled = false;
+    const busyResponse = await postUpload(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        bodyPulled = true;
+        controller.enqueue(fakeWebp);
+        controller.close();
+      },
+    }, { highWaterMark: 0 }));
+    assert.equal(busyResponse.status, 503);
+    assert.equal(busyResponse.headers.get("Retry-After"), "2");
+    assert.equal(bodyPulled, false);
+  } finally {
+    allowWrites();
+    assert.equal((await first).status, 200);
+    assert.equal((await second).status, 200);
+  }
+
+  const streamed = await postUpload(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(fakeWebp.subarray(0, 7));
+      controller.enqueue(fakeWebp.subarray(7));
+      controller.close();
+    },
+  }));
+  assert.equal(streamed.status, 200);
+  assert.equal((await streamed.json()).bytes, fakeWebp.byteLength);
+
   const { renderSafeMarkdownHtml } = await import("../apps/web/server/markdown.ts");
   const mdHtml = renderSafeMarkdownHtml(
     "![r2](https://media.ljhboard.cn/openpick/readme/demo-1234.webp)\n![gh](https://raw.githubusercontent.com/a/b/HEAD/x.png)",
