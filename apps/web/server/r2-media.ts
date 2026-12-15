@@ -4,11 +4,28 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  buildR2MediaKey,
+  detectRasterImageType,
+  MAX_UPLOAD_IMAGE_BYTES,
+  sanitizeMediaKeyHint,
+  type DetectedImageType,
+  WORKER_MEDIA_EXT_BY_CONTENT_TYPE,
+  type R2MediaKind,
+  type WorkerMediaSignInput,
+  type WorkerMediaSignResponse,
+} from "@openpick/shared/media";
 import { asFetchBody } from "@openpick/shared/worker";
 
-const execFileAsync = promisify(execFile);
+export {
+  detectRasterImageType,
+  MAX_UPLOAD_IMAGE_BYTES,
+  sanitizeMediaKeyHint,
+  type DetectedImageType,
+  type R2MediaKind,
+};
 
-export type R2MediaKind = "snapshot" | "avatar" | "readme";
+const execFileAsync = promisify(execFile);
 
 export interface R2MediaConfig {
   accountId: string;
@@ -20,18 +37,11 @@ export interface R2MediaConfig {
   maxStorageBytes?: number;
 }
 
-export interface DetectedImageType {
-  contentType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif";
-  ext: "png" | "jpg" | "webp" | "gif" | "avif";
-}
-
 export interface TranscodedImage {
   body: Buffer;
   contentType: string;
   ext: string;
 }
-
-export const MAX_UPLOAD_IMAGE_BYTES = 12 * 1024 * 1024;
 
 /** Read at most one image; null means the stream exceeds the image size limit. */
 export async function readWorkerMediaBody(body: ReadableStream<Uint8Array> | null): Promise<Buffer | null> {
@@ -366,75 +376,6 @@ export function isManagedR2MediaUrl(
   return rawUrl.trim().startsWith(`${publicOrigin}/`);
 }
 
-export function detectRasterImageType(data: Uint8Array): DetectedImageType | null {
-  if (data.byteLength < 12) return null;
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    data[0] === 0x89 &&
-    data[1] === 0x50 &&
-    data[2] === 0x4e &&
-    data[3] === 0x47 &&
-    data[4] === 0x0d &&
-    data[5] === 0x0a &&
-    data[6] === 0x1a &&
-    data[7] === 0x0a
-  ) {
-    return { contentType: "image/png", ext: "png" };
-  }
-  // JPEG: FF D8 FF
-  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
-    return { contentType: "image/jpeg", ext: "jpg" };
-  }
-  // WebP: RIFF....WEBP
-  if (
-    data[0] === 0x52 &&
-    data[1] === 0x49 &&
-    data[2] === 0x46 &&
-    data[3] === 0x46 &&
-    data[8] === 0x57 &&
-    data[9] === 0x45 &&
-    data[10] === 0x42 &&
-    data[11] === 0x50
-  ) {
-    return { contentType: "image/webp", ext: "webp" };
-  }
-  // GIF: GIF87a / GIF89a
-  if (
-    data[0] === 0x47 &&
-    data[1] === 0x49 &&
-    data[2] === 0x46 &&
-    data[3] === 0x38 &&
-    (data[4] === 0x37 || data[4] === 0x39) &&
-    data[5] === 0x61
-  ) {
-    return { contentType: "image/gif", ext: "gif" };
-  }
-  // AVIF: ....ftypavif / ....ftypavis
-  if (
-    data[4] === 0x66 &&
-    data[5] === 0x74 &&
-    data[6] === 0x79 &&
-    data[7] === 0x70 &&
-    data[8] === 0x61 &&
-    data[9] === 0x76 &&
-    data[10] === 0x69 &&
-    (data[11] === 0x66 || data[11] === 0x73)
-  ) {
-    return { contentType: "image/avif", ext: "avif" };
-  }
-  return null;
-}
-
-export function sanitizeMediaKeyHint(raw: string | undefined): string {
-  const cleaned = (raw ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return cleaned || "asset";
-}
-
 export function buildVipsThumbnailArgs(inPath: string, outPath: string, kind: R2MediaKind): string[] {
   if (kind === "avatar") {
     return [inPath, "-s", "128x128", "--smartcrop", "attention", "-o", `${outPath}[Q=82,strip]`];
@@ -548,6 +489,29 @@ function signR2PutRequest(
   };
 }
 
+/**
+ * Worker-side transcoding path: the worker already produced the final WebP/GIF, so the server
+ * only checks quota and signs a PUT for that exact payload hash; R2 itself rejects mismatched bytes.
+ */
+export async function signWorkerMediaUpload(options: {
+  config: R2MediaConfig;
+  input: WorkerMediaSignInput;
+  fetchImpl?: typeof fetch;
+}): Promise<WorkerMediaSignResponse> {
+  const { config, input } = options;
+  await assertR2StorageQuota(config, input.bytes, { fetchImpl: options.fetchImpl });
+  const key = buildR2MediaKey(
+    input.kind,
+    input.keyHint,
+    input.sha256,
+    WORKER_MEDIA_EXT_BY_CONTENT_TYPE[input.contentType],
+  );
+  const signed = signR2PutRequest({ config, key, contentType: input.contentType }, input.sha256);
+  // Counted at sign time so concurrent signs see each other; a failed PUT self-corrects on the next usage refresh.
+  recordR2UploadedBytes(config.accountId, input.bytes);
+  return { uploadUrl: signed.url, headers: signed.headers, url: `${config.publicUrl}/${key}`, key };
+}
+
 export async function rehostImageBufferToR2(options: {
   buffer: Buffer;
   kind: R2MediaKind;
@@ -576,10 +540,7 @@ export async function rehostImageBufferToR2(options: {
   await assertR2StorageQuota(config, processed.body.byteLength, { fetchImpl });
 
   const payloadHash = sha256Hex(processed.body);
-  const hash = payloadHash.slice(0, 16);
-  const folder = options.kind === "avatar" ? "avatars" : options.kind === "readme" ? "readme" : "snapshots";
-  const hint = sanitizeMediaKeyHint(options.keyHint);
-  const key = `openpick/${folder}/${hint}-${hash}.${processed.ext}`;
+  const key = buildR2MediaKey(options.kind, options.keyHint, payloadHash, processed.ext);
 
   const signed = signR2PutRequest({
     config,

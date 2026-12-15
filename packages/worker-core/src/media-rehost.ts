@@ -1,5 +1,6 @@
 import { asFetchBody, MAX_CONCURRENT_MEDIA_UPLOADS } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
+import { transcodeImageForUpload } from "./media-transcode.ts";
 import { fetchSiteWithRetry } from "./remote-http.ts";
 
 export const MAX_REHOST_IMAGE_BYTES = 12 * 1024 * 1024;
@@ -78,7 +79,7 @@ export async function downloadRasterImageForRehost(
   }
 }
 
-export async function uploadImageToWorkerMedia(options: {
+type UploadOptions = {
   siteUrl: string;
   workerToken: string;
   kind: "snapshot" | "avatar" | "readme";
@@ -86,7 +87,97 @@ export async function uploadImageToWorkerMedia(options: {
   buffer: Buffer;
   contentType: string;
   fetchImpl?: typeof fetch;
-}): Promise<string | null> {
+};
+
+class MediaQuotaExceeded extends Error {}
+
+/**
+ * Transcode here, ask the server only for a signed R2 PUT, then upload straight to R2.
+ * Returns null when this path is unavailable (no sharp, undecodable image, older server, R2 PUT
+ * failure) so the caller can fall back to the legacy server-side path. Throws on quota exhaustion.
+ */
+async function uploadViaSignedR2(options: UploadOptions, base: string): Promise<string | null> {
+  const transcoded = await transcodeImageForUpload(options.buffer, options.kind);
+  if (!transcoded) return null;
+
+  const signInit: RequestInit = {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${options.workerToken.trim()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      kind: options.kind,
+      keyHint: options.keyHint.trim().slice(0, 80) || undefined,
+      sha256: transcoded.sha256,
+      bytes: transcoded.body.byteLength,
+      contentType: transcoded.contentType,
+    }),
+  };
+  const signUrl = `${base}/api/worker/media/sign`;
+  const signRes = options.fetchImpl
+    ? await options.fetchImpl(signUrl, { ...signInit, signal: AbortSignal.timeout(20_000) })
+    : await fetchSiteWithRetry(signUrl, signInit, {
+        label: `/api/worker/media/sign (${options.kind}:${options.keyHint})`,
+        timeoutMs: 20_000,
+        maxAttempts: 3,
+        baseDelayMs: 1_500,
+      });
+  if (signRes.status === 507) throw new MediaQuotaExceeded(await signRes.text().catch(() => ""));
+  if (!signRes.ok) {
+    void signRes.body?.cancel().catch(() => {});
+    return null;
+  }
+  const signed = (await signRes.json()) as {
+    uploadUrl?: string;
+    headers?: Record<string, string>;
+    url?: string;
+  };
+  if (
+    !signed.uploadUrl?.startsWith("https://") ||
+    !signed.headers ||
+    typeof signed.url !== "string" ||
+    !signed.url.startsWith("https://")
+  ) {
+    return null;
+  }
+
+  const putRes = await (options.fetchImpl ?? fetch)(signed.uploadUrl, {
+    method: "PUT",
+    headers: signed.headers,
+    body: asFetchBody(transcoded.body),
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!putRes.ok) {
+    void putRes.body?.cancel().catch(() => {});
+    return null;
+  }
+  return signed.url;
+}
+
+export async function uploadImageToWorkerMedia(options: UploadOptions): Promise<string | null> {
+  const base = options.siteUrl.trim().replace(/\/+$/, "");
+  if (!base || !options.workerToken.trim()) return null;
+
+  try {
+    const direct = await uploadViaSignedR2(options, base);
+    if (direct) return direct;
+  } catch (error) {
+    if (error instanceof MediaQuotaExceeded) {
+      workerLogger.warn("media", `R2 存储配额已达上限，跳过图片转存 (${options.kind}:${options.keyHint})`, {
+        detail: error.message.slice(0, 200),
+      });
+      return null;
+    }
+    workerLogger.warn("media", `direct R2 upload failed, falling back to server (${options.kind}:${options.keyHint})`, {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return uploadImageViaServer(options);
+}
+
+/** Legacy path: send the original image to the server, which transcodes and uploads it. */
+async function uploadImageViaServer(options: UploadOptions): Promise<string | null> {
   const base = options.siteUrl.trim().replace(/\/+$/, "");
   if (!base || !options.workerToken.trim()) return null;
 

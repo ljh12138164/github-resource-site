@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./i18n": "./src/i18n.ts",
+    "./media": "./src/media.ts",
     "./mirror-packages": "./src/mirror-packages.ts",
     "./repository": "./src/repository.ts",
     "./software": "./src/software.ts",
