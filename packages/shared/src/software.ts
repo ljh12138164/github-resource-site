@@ -61,16 +61,6 @@ const httpsUrl = z.url().max(2000).refine((value) => {
   return url.protocol === "https:" && !url.username && !url.password;
 }, "请输入不含账号密码的 HTTPS 地址");
 
-export const baiduShareUrlSchema = z.union([
-  z.literal(""),
-  httpsUrl.refine((value) => new URL(value).hostname === "pan.baidu.com", "请输入百度网盘地址"),
-]);
-
-export const xunleiShareUrlSchema = httpsUrl.refine((value) => {
-  const url = new URL(value);
-  return url.origin === "https://pan.xunlei.com" && /^\/s\/[\w-]+\/?$/.test(url.pathname);
-}, "请输入迅雷网盘官方分享地址");
-
 export const tagItemSchema = z.string().trim().min(1).max(24);
 
 export const softwareInput = z.strictObject({
@@ -85,9 +75,6 @@ export const softwareInput = z.strictObject({
   platform: z.string().trim().min(1).max(80),
   version: z.string().trim().min(1).max(80),
   officialUrl: httpsUrl,
-  baiduUrl: baiduShareUrlSchema.default(""),
-  baiduBlocked: z.boolean().default(false),
-  xunleiUrl: z.union([z.literal(""), xunleiShareUrlSchema]).default(""),
   sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).default(""),
   readme: z.string().max(200000).default(""),
   aiSummary: z.string().max(20000).default(""),
@@ -113,8 +100,6 @@ export const softwareInput = z.strictObject({
 });
 
 export type SoftwareInput = z.infer<typeof softwareInput>;
-export type MirrorProvider = "baidu" | "xunlei";
-export type MirrorVersions = Partial<Record<MirrorProvider, string>>;
 
 export type Software = SoftwareInput & {
   id: number;
@@ -130,7 +115,6 @@ export type Software = SoftwareInput & {
   releaseNotesUpdatedAt?: string | null;
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
-  mirrorVersions?: MirrorVersions;
   shortRole?: string;
   translations?: SoftwareTranslations;
   hasLocalizedSummary?: boolean;
@@ -146,8 +130,6 @@ export interface SoftwarePackage {
   fileName: string;
   sizeLabel: string;
   officialUrl: string;
-  baiduUrl: string;
-  xunleiUrl: string;
   sha256: string;
   clickCount: number;
   updatedAt: string;
@@ -170,9 +152,6 @@ export type SoftwareListItem = Pick<
   | "avatarUrl"
   | "clickCount"
 > & {
-  hasMirror: boolean;
-  hasBaidu: boolean;
-  hasXunlei: boolean;
   weeklyClicks?: number;
   previewProxyUrl?: string;
   avatarProxyUrl?: string;
@@ -226,7 +205,6 @@ export interface CompareSoftwareEntry {
 export interface CatalogStats {
   totalCount: number;
   totalStars: number;
-  mirrorCount: number;
   platforms: Array<{ name: string; count: number }>;
 }
 
@@ -235,7 +213,6 @@ export const catalogQuery = z.object({
   category: z.string().trim().max(40).optional(),
   tag: z.string().trim().max(24).optional(),
   platform: z.string().trim().max(40).optional(),
-  mirror: z.enum(["baidu", "xunlei", "any", ""]).optional(),
   sort: z.enum(["default", "stars", "updated", "clicks", "trending"]).optional(),
   page: z.coerce.number().int().min(1).max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
@@ -267,7 +244,6 @@ export const langQuery = z.object({
 });
 
 export const slugParam = z.object({ slug: slugSchema });
-export const downloadParam = slugParam.extend({ kind: z.enum(["official", "baidu", "xunlei"]) });
 export const downloadQuery = z.object({
   packageId: z
     .string()
@@ -277,9 +253,4 @@ export const downloadQuery = z.object({
 });
 export const idParam = z.object({
   id: z.string().max(10).regex(/^[1-9]\d*$/).refine((id) => Number(id) <= 2147483647),
-});
-
-export const baiduBackfillInput = z.strictObject({
-  text: z.string().trim().min(1).max(20000),
-  packageId: z.number().int().positive().optional(),
 });

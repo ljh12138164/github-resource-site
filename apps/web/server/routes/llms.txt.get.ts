@@ -53,7 +53,7 @@ const LLMS_COPY: Record<SupportedLocale, LlmsCopy> = {
   zh: {
     title: "# 软架 SoftRack · 开源软件精选",
     intro:
-      "> 软架（SoftRack）精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值与迅雷/百度网盘国内高速镜像。",
+      "> 软架（SoftRack）精选 GitHub 上持续维护的高质量开源桌面与跨平台软件，提供中文 AI 概要、原版 README、多平台架构安装包直链、官方 SHA-256 校验值。",
     keyEntriesHeading: "## 核心入口",
     homeLabel: "首页精选",
     homeDesc: "热门高星开源软件推荐与系统平台导航",
@@ -238,7 +238,6 @@ export default defineHandler(async (event) => {
   let categories: Array<{ name: string; count: number }> = [];
   let collectionItems: Array<{ slug: string; title: string; subtitle: string; itemCount: number }> = [];
   let totalCount = 0;
-  let mirrorCount = 0;
 
   try {
     const [topRows, catRows, stats, cols] = await Promise.all([
@@ -267,7 +266,6 @@ export default defineHandler(async (event) => {
     featured = topRows;
     categories = [...catRows].sort((a, b) => b.count - a.count);
     totalCount = stats.totalCount;
-    mirrorCount = stats.mirrorCount;
     collectionItems = cols.map((c) => ({
       slug: c.slug,
       title: c.title,
@@ -288,7 +286,7 @@ export default defineHandler(async (event) => {
     ...(totalCount > 0
       ? [
           isZh
-            ? `当前已收录 **${totalCount}** 款开源软件（其中 **${mirrorCount}** 款支持国内高速网盘镜像）。`
+            ? `当前已收录 **${totalCount}** 款开源软件。`
             : `Currently indexing **${totalCount}** actively maintained open-source projects (${LOCALE_CONFIGS[locale].nativeLabel}).`,
           "",
         ]
@@ -300,7 +298,7 @@ export default defineHandler(async (event) => {
     `- [${copy.collectionsLabel}](${origin}${localizePathname("/collections", locale)}): ${copy.collectionsDesc}`,
     `- [${copy.compareLabel}](${origin}${localizePathname("/compare", locale)}): ${copy.compareDesc}`,
     ...(!isZh
-      ? [`- [Chinese Edition (简体中文)](${origin}/zh): Full Chinese directory with regional mirror acceleration`]
+      ? [`- [Chinese Edition (简体中文)](${origin}/zh): Full Chinese directory with official release links`]
       : []),
     `- [${copy.llmsFullLabel}](${origin}${getFeedHref("llms-full", locale)}): ${copy.llmsFullDesc}`,
     `- [${copy.rssLabel}](${origin}${getFeedHref("rss", locale)}): ${copy.rssDesc}`,

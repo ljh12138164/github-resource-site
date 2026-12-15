@@ -6,7 +6,7 @@ import { resolvePublicOrigin } from "../public-origin.ts";
 export default defineHandler(async (event) => {
   const origin = resolvePublicOrigin(event.req, event.url);
   const locale = resolveLocale(event.url.searchParams.get("lang"));
-  const entries = await queryRecentFeedEntries(50, locale);
+  const entries = await queryRecentFeedEntries(50);
   const xml = buildRssXml(origin, entries, locale);
   return new Response(xml, {
     status: 200,

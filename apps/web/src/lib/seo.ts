@@ -23,7 +23,6 @@ import {
   type SupportedLocale,
 } from "@openpick/shared/i18n";
 import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
-import { getAvailableMirrors, getCurrentMirrors } from "./download.ts";
 
 export const SITE_BRAND_ZH = "软架";
 export const SITE_BRAND_EN = "SoftRack";
@@ -39,7 +38,7 @@ export const SITE_DEFAULT_TITLE_ZH = `${SITE_BRAND_NAME} - GitHub免费开源软
 export const SITE_DEFAULT_DESC =
   "SoftRack curates actively maintained open-source desktop and cross-platform software from GitHub, with structured AI capability briefs and direct official releases.";
 export const SITE_DEFAULT_DESC_ZH =
-  "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与迅雷/百度网盘国内高速下载。";
+  "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与 GitHub 官方下载入口。";
 
 const SITE_SEO_META: Record<
   SupportedLocale,
@@ -258,7 +257,6 @@ export interface CatalogSeoOptions {
   pathname?: string;
   query?: string;
   platform?: string;
-  mirror?: string;
   page?: number;
   totalPages?: number;
   locale?: SupportedLocale;
@@ -360,7 +358,6 @@ export function buildCatalogSeo(
 
   const query = options.query?.trim() ?? "";
   const platform = options.platform?.trim() ?? "";
-  const mirror = options.mirror?.trim() ?? "";
   const page = Math.max(1, options.page ?? 1);
   const totalPages = Math.max(1, options.totalPages ?? 1);
 
@@ -369,8 +366,8 @@ export function buildCatalogSeo(
   const platformLabel = platform ? formatPlatformText(platform, locale) : "";
   const filterParts = [categoryLabel, tagLabel, platformLabel].filter(Boolean);
   const rawFilterCount = [activeCategory, activeTag, platform].filter(Boolean).length;
-  const isMultiFacetOrMirror = rawFilterCount > 1 || Boolean(mirror);
-  const isSingleCategory = Boolean(activeCategory && !activeTag && !platform && !query && !mirror);
+  const isMultiFacet = rawFilterCount > 1;
+  const isSingleCategory = Boolean(activeCategory && !activeTag && !platform && !query);
   const isThinCategory =
     isSingleCategory &&
     options.categoryCount !== undefined &&
@@ -478,22 +475,22 @@ export function buildCatalogSeo(
       : truncateHalfWidth(nonZhCatalog!.searchTitle(query), 60);
     description = isZh
       ? truncateMetaDescription(
-          `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件及国内网盘下载地址。`,
+          `在 ${SITE_BRAND_NAME} 中搜索与「${query}」相关的 GitHub 开源桌面与跨平台软件及其官方下载地址。`,
         )
       : truncateMetaDescription(nonZhCatalog!.searchDesc(query));
     canonicalUrl = catalogIndexUrl;
     robots = "noindex, follow";
-  } else if (isMultiFacetOrMirror) {
+  } else if (isMultiFacet) {
     title = isZh
       ? truncateHalfWidth(
           filterLabel
             ? `${filterLabel}开源软件筛选${pageSuffix} - ${SITE_BRAND_NAME}`
-            : `国内网盘加速开源软件筛选${pageSuffix} - ${SITE_BRAND_NAME}`,
+            : `开源软件筛选${pageSuffix} - ${SITE_BRAND_NAME}`,
           60,
         )
       : truncateHalfWidth(nonZhCatalog!.filteredTitle(filterLabel), 60);
     description = isZh
-      ? `按组合条件筛选 ${SITE_BRAND_NAME} 开源软件目录，快速定位支持对应系统与国内高速网盘镜像的 GitHub 开源项目。`
+      ? `按组合条件筛选 ${SITE_BRAND_NAME} 开源软件目录，快速定位支持对应系统的 GitHub 开源项目。`
       : nonZhCatalog!.filteredDesc;
     canonicalUrl = activeCategory
       ? buildCatalogUrl(origin, { category: activeCategory }, locale)
@@ -513,8 +510,8 @@ export function buildCatalogSeo(
     description = isZh
       ? truncateMetaDescription(
           sampleNames
-            ? `精选 ${sampleNames} 等「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度网盘国内高速下载，附中文功能介绍与多平台安装包。`
-            : `精选「${filterLabel}」GitHub 开源免费软件，支持迅雷/百度网盘国内高速下载，附中文功能介绍与多平台安装包。`,
+            ? `精选 ${sampleNames} 等「${filterLabel}」GitHub 开源免费软件，支持 GitHub 官方下载，附中文功能介绍与多平台安装包。`
+            : `精选「${filterLabel}」GitHub 开源免费软件，支持 GitHub 官方下载，附中文功能介绍与多平台安装包。`,
         )
       : truncateMetaDescription(
           sampleNames
@@ -539,12 +536,12 @@ export function buildCatalogSeo(
       ? truncateHalfWidth(`开源软件目录与下载${pageSuffix} - ${SITE_BRAND_NAME}`, 60)
       : truncateHalfWidth(nonZhCatalog!.catalogTitle, 60);
     description = isZh
-      ? `按分类、标签、适用系统（Windows / macOS / Linux / Android / iOS）浏览 ${SITE_BRAND_NAME} 全部 GitHub 开源软件，支持国内网盘高速下载与中文功能导读。`
+      ? `按分类、标签、适用系统（Windows / macOS / Linux / Android / iOS）浏览 ${SITE_BRAND_NAME} 全部 GitHub 开源软件，支持GitHub 官方下载入口与中文功能导读。`
       : nonZhCatalog!.catalogDesc;
     canonicalUrl = buildCatalogUrl(origin, { page }, locale);
   }
 
-  if (isCatalog && !query && !isMultiFacetOrMirror && totalPages > 1) {
+  if (isCatalog && !query && !isMultiFacet && totalPages > 1) {
     if (page > 1) {
       prevUrl = buildCatalogUrl(
         origin,
@@ -624,19 +621,7 @@ export function buildDetailFaqItems(
   packages: SoftwarePackage[],
   locale: SupportedLocale = DEFAULT_LOCALE,
 ): DetailFaqItem[] {
-  const isZh = isChineseLocale(locale);
   const appName = item.displayName?.trim() || item.name;
-  const mirrors = isZh
-    ? getAvailableMirrors(
-        item.xunleiUrl || item.baiduUrl
-          ? item
-          : {
-              xunleiUrl: packages.find((p) => p.xunleiUrl)?.xunleiUrl,
-              baiduUrl: packages.find((p) => p.baiduUrl)?.baiduUrl,
-            },
-        locale,
-      )
-    : [];
   const licenseLabel = formatLicenseText(item.license?.trim() ?? "", locale);
   const archLabels = Array.from(
     new Set(
@@ -832,9 +817,7 @@ export function buildDetailFaqItems(
   if (formats.some((format) => /^\.?dmg$/i.test(format))) steps.push("macOS 打开 DMG 后按窗口提示安装");
   if (formats.some((format) => /^\.?appimage$/i.test(format))) steps.push("Linux 的 AppImage 需要执行权限");
   const downloadAnswer = [
-    mirrors.length
-      ? "下载区提供" + mirrors.map((m) => m.label).join("、") + "镜像，可与官方发布页核对版本和文件名。"
-      : "请到项目官方发布页核对版本和文件名。",
+    "请到项目官方发布页核对版本和文件名。",
     hasSha256 ? "有 SHA-256 的文件可在下载后比对摘要，若不一致请重新下载。" : "若官方提供签名或校验值，安装前请先核对。",
   ].join("");
 
@@ -950,11 +933,10 @@ function buildDetailTitle(
   displayName: string,
   role: string,
   shortOs: string,
-  mirrorBadge: string,
   locale: SupportedLocale,
 ): string {
   if (locale === "zh") {
-    const badge = mirrorBadge || "开源最新版";
+    const badge = "开源最新版";
     const candidates = [
       `${displayName} ${role}下载（${shortOs} · ${badge}） - ${SITE_BRAND_ZH}`,
       `${displayName} ${role}下载（${badge}） - ${SITE_BRAND_ZH}`,
@@ -1001,32 +983,11 @@ export function buildDetailSeo(
   origin = "",
   locale: SupportedLocale = DEFAULT_LOCALE,
 ): SeoMetadata {
-  const isZh = isChineseLocale(locale);
   const appName = item.displayName?.trim() || item.name;
   const canonicalUrl = `${origin}${localizePathname(`/software/${encodeURIComponent(item.slug)}`, locale)}`;
-  const mirrors = isZh
-    ? (() => {
-        const current = getCurrentMirrors(item, locale);
-        if (current.length) return current;
-        const latestPackages = packages.filter((pkg) => pkg.version === item.version);
-        return getAvailableMirrors(
-          {
-            xunleiUrl: latestPackages.find((p) => p.xunleiUrl)?.xunleiUrl,
-            baiduUrl: latestPackages.find((p) => p.baiduUrl)?.baiduUrl,
-          },
-          locale,
-        );
-      })()
-    : [];
-
   const shortOs = formatShortPlatforms(item.platform, locale);
-  const mirrorBadge = isZh && mirrors.length > 0
-    ? `${mirrors.slice(0, 2).map((m) => m.shortLabel).join("/")}网盘`
-    : isZh
-      ? "开源最新版"
-      : "";
   const role = inferDetailRole(item, locale);
-  const title = buildDetailTitle(appName, role, shortOs, mirrorBadge, locale);
+  const title = buildDetailTitle(appName, role, shortOs, locale);
 
   const screenshotImage = isRasterOgImage(item.previewImageUrl) ? item.previewImageUrl : undefined;
   const ogCardImage = origin
@@ -1047,12 +1008,8 @@ export function buildDetailSeo(
   };
   const description = locale === "zh"
     ? (() => {
-        const mirrorDesc =
-          mirrors.length > 0
-            ? `提供${mirrors.map((m) => m.label).join("、")}国内高速下载与官方源，`
-            : "提供 GitHub 官方安装包直链，";
         return truncateMetaDescription(
-          `${appName}（${item.version}）是支持 ${item.platform} 的${role}，${item.license} 开源免费。${mirrorDesc}原版纯净无捆绑：${item.summary}`,
+          `${appName}（${item.version}）是支持 ${item.platform} 的${role}，${item.license} 开源免费。提供 GitHub 官方安装包直链，原版纯净无捆绑：${item.summary}`,
           160,
         );
       })()
@@ -1251,7 +1208,7 @@ export function buildCollectionDetailSeo(
     { fallbackDesc: string; featuredPrefix: (names: string) => string; titleWithCount: string }
   > = {
     zh: {
-      fallbackDesc: `${collection.title}：精选 ${collection.itemCount} 款 GitHub 开源免费软件，提供中文导读与国内网盘高速下载。`,
+      fallbackDesc: `${collection.title}：精选 ${collection.itemCount} 款 GitHub 开源免费软件，提供中文导读与GitHub 官方下载入口。`,
       featuredPrefix: (n) => `代表方案：${n}。`,
       titleWithCount: `${collection.title}（${collection.itemCount} 款开源推荐） - ${SITE_BRAND_ZH}`,
     },

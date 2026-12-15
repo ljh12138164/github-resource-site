@@ -76,7 +76,7 @@ async function purgeCloudflareFiles(
 export async function purgeSoftwareDetailCache(origin: string, slug: string): Promise<void> {
   const result = await purgeCloudflareFiles(buildLocalizedPurgeUrls(origin, buildSoftwarePushUrls(origin, [slug])));
   if (result && !result.ok) {
-    console.warn("[mirror-cache-purge] Cloudflare purge failed", { slug, status: result.status });
+    console.warn("[software-cache-purge] Cloudflare purge failed", { slug, status: result.status });
   }
 }
 

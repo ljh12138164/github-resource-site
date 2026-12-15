@@ -37,7 +37,7 @@ import { api } from "../lib/api.ts";
 import { responseError } from "../lib/errors.ts";
 import { useLocale } from "../lib/locale.tsx";
 import { applyCatalogSeo } from "../lib/seo.ts";
-import { type CatalogMirror, type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
+import { type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
 
 const CATALOG_PAGE_SIZE = 48;
 const HOT_CATEGORY_LIMIT = 6;
@@ -49,7 +49,6 @@ function buildCatalogPageHref(params: {
   category: string;
   tag: string;
   platform: string;
-  mirror: CatalogMirror;
   sort: CatalogSort;
   page: number;
 }): string {
@@ -60,7 +59,6 @@ function buildCatalogPageHref(params: {
   if (!categorySlug && params.category) next.set("category", params.category);
   if (params.tag) next.set("tag", params.tag);
   if (params.platform) next.set("platform", params.platform);
-  if (isChineseLocale(params.locale) && params.mirror) next.set("mirror", params.mirror);
   if (params.sort !== "default") next.set("sort", params.sort);
   if (params.page > 1) next.set("page", String(params.page));
   const qs = next.toString();
@@ -87,16 +85,13 @@ export default function Catalog() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
-  const { locale, isZh } = useLocale();
+  const { locale } = useLocale();
 
   const routeCategory = categorySlug ? findCategoryBySlug(categorySlug) ?? "" : "";
   const activeQuery = searchParams.get("q") ?? "";
   const category = routeCategory || (searchParams.get("category") ?? "");
   const activeTag = resolveTagFilter(searchParams.get("tag") ?? "");
   const platform = searchParams.get("platform") ?? "";
-  const rawMirror = isZh ? searchParams.get("mirror") : null;
-  const mirror: CatalogMirror =
-    rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei" ? rawMirror : "";
   const rawSort = searchParams.get("sort");
   const sort: CatalogSort =
     rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
@@ -113,7 +108,6 @@ export default function Catalog() {
     initialData.query.category === category &&
     initialData.query.tag === activeTag &&
     initialData.query.platform === platform &&
-    initialData.query.mirror === mirror &&
     initialData.query.sort === sort &&
     initialData.query.page === page
       ? initialData
@@ -154,7 +148,7 @@ export default function Catalog() {
   const slashFocusAtRef = useRef<number>(0);
   const skipInitialMetaRef = useRef(Boolean(matchedInitial));
   const hydratedQueryKey = matchedInitial
-    ? `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${mirror}:${sort}:${page}`
+    ? `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${sort}:${page}`
     : "";
   const hydratedListKeyRef = useRef<string>(hydratedQueryKey);
 
@@ -179,7 +173,6 @@ export default function Catalog() {
       category?: string;
       tag?: string;
       platform?: string;
-      mirror?: CatalogMirror;
       sort?: CatalogSort;
       page?: number;
     }) => {
@@ -189,13 +182,12 @@ export default function Catalog() {
         category: patch.category !== undefined ? patch.category : category,
         tag: patch.tag !== undefined ? patch.tag : activeTag,
         platform: patch.platform !== undefined ? patch.platform : platform,
-        mirror: patch.mirror !== undefined ? patch.mirror : mirror,
         sort: patch.sort !== undefined ? patch.sort : sort,
         page: patch.page !== undefined ? patch.page : 1,
       });
       navigate(nextUrl, { replace: true });
     },
-    [locale, activeQuery, category, activeTag, platform, mirror, sort, navigate],
+    [locale, activeQuery, category, activeTag, platform, sort, navigate],
   );
 
   useEffect(() => {
@@ -249,7 +241,6 @@ export default function Catalog() {
       cat: string,
       tag: string,
       plat: string,
-      mir: CatalogMirror,
       srt: CatalogSort,
       pg: number,
       signal?: AbortSignal,
@@ -265,7 +256,6 @@ export default function Catalog() {
               ...(cat ? { category: cat } : {}),
               ...(tag ? { tag } : {}),
               ...(plat ? { platform: plat } : {}),
-              ...(isChineseLocale(loc) && mir ? { mirror: mir } : {}),
               ...(srt !== "default" ? { sort: srt } : {}),
               page: String(pg),
               limit: String(CATALOG_PAGE_SIZE),
@@ -298,16 +288,16 @@ export default function Catalog() {
   );
 
   useEffect(() => {
-    const key = `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${mirror}:${sort}:${page}`;
+    const key = `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${sort}:${page}`;
     if (hydratedListKeyRef.current === key) {
       hydratedListKeyRef.current = "";
       return;
     }
     hydratedListKeyRef.current = "";
     const controller = new AbortController();
-    void loadCatalog(locale, activeQuery, category, activeTag, platform, mirror, sort, page, controller.signal);
+    void loadCatalog(locale, activeQuery, category, activeTag, platform, sort, page, controller.signal);
     return () => controller.abort();
-  }, [locale, activeQuery, category, activeTag, platform, mirror, sort, page, loadCatalog]);
+  }, [locale, activeQuery, category, activeTag, platform, sort, page, loadCatalog]);
 
   useEffect(() => {
     const categoryCount = category ? categoryCounts?.[category] ?? matchedTotal : undefined;
@@ -316,12 +306,11 @@ export default function Catalog() {
       locale,
       query: activeQuery,
       platform,
-      mirror,
       page,
       totalPages,
       categoryCount,
     });
-  }, [items, activeTag, category, categoryCounts, matchedTotal, pathname, locale, activeQuery, platform, mirror, page, totalPages]);
+  }, [items, activeTag, category, categoryCounts, matchedTotal, pathname, locale, activeQuery, platform, page, totalPages]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -384,7 +373,6 @@ export default function Catalog() {
       category: "",
       tag: "",
       platform: "",
-      mirror: "",
       sort,
       page: 1,
     });
@@ -1134,7 +1122,7 @@ export default function Catalog() {
                 variant="outline"
                 size="sm"
                 onClick={() =>
-                  void loadCatalog(locale, activeQuery, category, activeTag, platform, mirror, sort, page)
+                  void loadCatalog(locale, activeQuery, category, activeTag, platform, sort, page)
                 }
               >
                 {t("common.retry")}
@@ -1214,7 +1202,6 @@ export default function Catalog() {
                           category,
                           tag: activeTag,
                           platform,
-                          mirror,
                           sort,
                           page: page - 1,
                         })}
@@ -1250,7 +1237,6 @@ export default function Catalog() {
                               category,
                               tag: activeTag,
                               platform,
-                              mirror,
                               sort,
                               page: num,
                             })}
@@ -1272,7 +1258,6 @@ export default function Catalog() {
                           category,
                           tag: activeTag,
                           platform,
-                          mirror,
                           sort,
                           page: page + 1,
                         })}

@@ -6,7 +6,7 @@ export const zh: TranslationDictionary = {
     shortBadge: "开源软件库",
     subtitle: "GitHub 开源软件下载站",
     tagline:
-      "专注收录 GitHub 高星开源桌面与跨平台软件，提供 AI 中文导读、官方原版安装包直链及国内网盘高速下载。",
+      "专注收录 GitHub 高星开源桌面与跨平台软件，提供 AI 中文导读、GitHub 官方原版安装包直链。",
   },
   common: {
     skip: "跳过动画",
@@ -119,7 +119,6 @@ export const zh: TranslationDictionary = {
     updated: "最近活跃",
     version: "最新版本",
     license: "开源协议",
-    mirrorBadge: "网盘",
   },
   compareBar: {
     aria: "软件对比栏",
@@ -168,7 +167,7 @@ export const zh: TranslationDictionary = {
     heroTitleBefore: "发现真正好用的",
     heroTitleAccent: "开源桌面与跨端软件",
     heroDesc:
-      "精选持续维护的 GitHub 开源应用，自动识别你的操作系统与芯片架构，提供中文功能导读、原版 README 与国内网盘高速下载。",
+      "精选持续维护的 GitHub 开源应用，自动识别你的操作系统与芯片架构，提供中文功能导读、原版 README 与GitHub 官方下载。",
     snapshotAlt: "{{name}} 软件界面快照",
     browseCatalog: "浏览软件目录",
     aiMatch: "AI 找软件",
@@ -185,9 +184,9 @@ export const zh: TranslationDictionary = {
     pillar2Title: "中文 AI 概要与原版 README",
     pillar2Desc:
       "既能快速看懂核心功能与适用场景，也完整保留 GitHub 原版 README 与界面快照，信息透明可溯源。",
-    pillar3Title: "国内网盘高速下载",
+    pillar3Title: "GitHub 官方下载",
     pillar3Desc:
-      "优先提供迅雷、百度网盘国内免代理高速下载，安装包均源自 GitHub 官方发布页，纯净无捆绑。",
+      "提供 GitHub 官方发布页及各平台原版安装包直链。",
     featuredAria: "精选高星软件",
     featuredTitle: "高星精选软件",
     featuredDesc: "来自 GitHub 社区、持续迭代更新的人气开源工具与桌面应用。",
@@ -221,15 +220,10 @@ export const zh: TranslationDictionary = {
     sortStars: "GitHub Stars",
     sortClicks: "下载次数",
     sortUpdated: "最近更新",
-    mirrorAll: "不限渠道",
-    mirrorAny: "支持国内网盘",
-    mirrorBaidu: "百度网盘",
-    mirrorXunlei: "迅雷云盘",
     chipQuery: "关键词: {{query}}",
     chipCategory: "分类: {{value}}",
     chipPlatform: "平台: {{value}}",
     chipTag: "标签: #{{value}}",
-    chipMirror: "下载源: {{value}}",
     pageTitlePlatform: "{{platform}} 开源软件",
     pageTitleTrending: "本周热门开源软件",
     pageTitleStars: "高星开源排行",
@@ -239,7 +233,7 @@ export const zh: TranslationDictionary = {
     categoriesCountBadge: "{{count}} 个分类",
     indexedAppsMatrixCount: "共收录 {{count}} 款开源项目",
     platformIntro:
-      "浏览已验证兼容 {{platform}} 的 GitHub 开源软件，支持中文导读、官方直链及国内网盘镜像。",
+      "浏览已验证兼容 {{platform}} 的 GitHub 开源软件，支持中文导读、GitHub 官方下载。",
     summaryCount: "共 {{count}}{{totalSuffix}} 款开源软件{{pageSuffix}}",
     pageSuffix: " · 第 {{page}}/{{totalPages}} 页",
     searchAria: "软件搜索",
@@ -353,7 +347,7 @@ export const zh: TranslationDictionary = {
     goToDownloads: "前往下载安装包",
     viewGithubRepo: "访问 GitHub 仓库",
     footerDisclaimer:
-      "软件版权与许可归属原开源项目作者。国内网盘镜像均同步自 GitHub 官方发布页，纯净原包无二次捆绑。",
+      "软件版权与许可归属原开源项目作者。安装包链接均指向 GitHub 官方发布。",
     similarAria: "同类开源软件推荐",
     similarTitle: "更多同类开源软件",
     browseAllCategory: "查看「{{category}}」全部 →",
@@ -505,16 +499,16 @@ export const zh: TranslationDictionary = {
   about: {
     title: "软架 SoftRack 收录原则与下载校验说明",
     intro:
-      "软架 SoftRack 专注于索引 GitHub 上活跃、纯净的优质开源项目，提供中文 AI 摘要、原版文档留档、官方直链以及国内免代理网盘加速分流。",
+      "软架 SoftRack 专注于索引 GitHub 上活跃、纯净的优质开源项目，提供中文 AI 摘要、原版文档留档、GitHub 官方直链。",
     curationTitle: "收录与编辑原则",
     curationBody:
       "全站按软件核心定位划分为文件传输、终端与 Shell、效率工具、开发者工具、安全与隐私等细分目录，支持按操作系统和标签组合筛选，方便快速选型对比。",
     sourcesTitle: "下载源与校验说明",
     sourcesBody:
-      "所有安装包均自动同步自原项目 GitHub Official Releases，提供各平台构建文件的 SHA-256 校验命令供本地核验；部分项目同步提供迅雷与百度网盘加速镜像。",
+      "所有安装包均自动同步自原项目 GitHub Official Releases，提供各平台构建文件的 SHA-256 校验命令供本地核验。",
     freshnessTitle: "资料更新与勘误说明",
     freshnessBody:
-      "软件版权与开源许可均归原作者所有。如项目作者希望更新简介信息、下架或调整镜像，可通过仓库随时与我们联系。",
+      "软件版权与开源许可均归原作者所有。如项目作者希望更新简介信息、更正来源或下架，可通过仓库随时与我们联系。",
     browseCatalog: "浏览软件目录",
   },
 };

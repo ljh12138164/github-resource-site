@@ -14,7 +14,6 @@ import {
   DEFAULT_LOCALE,
   extractLocaleFromPathname,
   getFeedHref,
-  isChineseLocale,
   isSearchOrAiBotUserAgent,
   LOCALE_CONFIGS,
   localizePathname,
@@ -62,7 +61,7 @@ import {
 } from "./lib/seo.ts";
 import { buildEarlyHintsLinkHeader, SECURITY_HEADERS } from "./lib/early-hints.ts";
 import { loadInitialPage, type LoadedPage } from "./lib/page-routes.ts";
-import { InitialDataProvider, type CatalogMirror, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
+import { InitialDataProvider, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
 import clientAssets from "./entry-client.tsx?assets=client";
 import serverAssets from "./entry-server.tsx?assets=ssr";
 import catalogAssets from "./pages/Catalog.tsx?assets=client";
@@ -287,7 +286,6 @@ export default {
       });
     }
 
-    const isZh = isChineseLocale(locale);
     const publicHref = `${origin}${url.pathname}${url.search}`;
     let status = 200;
     let initialData: InitialPageData = { route: "not-found", locale, pathname };
@@ -328,9 +326,6 @@ export default {
         : (url.searchParams.get("category") ?? "");
       const tag = resolveTagFilter(url.searchParams.get("tag") ?? "");
       const platform = url.searchParams.get("platform") ?? "";
-      const rawMirror = isZh ? url.searchParams.get("mirror") : null;
-      const mirror: CatalogMirror =
-        rawMirror === "any" || rawMirror === "baidu" || rawMirror === "xunlei" ? rawMirror : "";
       const rawSort = url.searchParams.get("sort");
       const sort: CatalogSort =
         rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
@@ -379,7 +374,6 @@ export default {
             category: rawCategory,
             tag,
             platform,
-            mirror,
             sort,
             page: Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1,
             locale,
@@ -413,14 +407,13 @@ export default {
             categories,
             tags,
             stats,
-            query: { q, category: rawCategory, tag, platform, mirror, sort, page: pageResult.page },
+            query: { q, category: rawCategory, tag, platform, sort, page: pageResult.page },
           };
           seo = buildCatalogSeo(pageResult.items, tag, rawCategory, origin, publicHref, {
             pathname,
             locale,
             query: q,
             platform,
-            mirror,
             page: pageResult.page,
             totalPages: pageResult.totalPages,
             categoryCount,
@@ -474,7 +467,7 @@ export default {
       const aboutSeoMeta: Record<SupportedLocale, { title: string; description: string }> = {
         zh: {
           title: `收录与下载说明 — ${SITE_BRAND_NAME}`,
-          description: "了解软架如何收录开源软件、整理官方安装包与网盘镜像，以及如何反馈资料错误。",
+          description: "了解软架如何收录开源软件、整理官方安装包，以及如何反馈资料错误。",
         },
         en: {
           title: `About & Open-Source Statement — ${SITE_BRAND_EN}`,

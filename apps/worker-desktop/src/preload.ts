@@ -22,17 +22,9 @@ const desktopApi: DesktopApi = {
   startWorker: () => ipcRenderer.invoke('worker:start'),
   stopWorker: () => ipcRenderer.invoke('worker:stop'),
   runWorkerOnce: () => ipcRenderer.invoke('worker:runOnce'),
-  startXunlei: () => ipcRenderer.invoke('xunlei:start'),
-  stopXunlei: () => ipcRenderer.invoke('xunlei:stop'),
-  runXunleiOnce: () => ipcRenderer.invoke('xunlei:runOnce'),
-  runXunleiSlug: (slug: string) => ipcRenderer.invoke('xunlei:runSlug', slug),
-  openXunleiWindow: () => ipcRenderer.invoke('xunlei:openWindow'),
-  triggerXunleiAutoLogin: () => ipcRenderer.invoke('xunlei:triggerAutoLogin'),
-  cancelXunleiAutoLogin: () => ipcRenderer.invoke('xunlei:cancelAutoLogin'),
   updateSettings: (patch: Partial<DesktopSettings>) =>
     ipcRenderer.invoke('settings:update', patch),
-  clearLogs: (target: 'all' | 'worker' | 'xunlei') =>
-    ipcRenderer.invoke('logs:clear', target),
+  clearLogs: () => ipcRenderer.invoke('logs:clear'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   openPath: (targetPath: string) =>
     ipcRenderer.invoke('shell:openPath', targetPath),

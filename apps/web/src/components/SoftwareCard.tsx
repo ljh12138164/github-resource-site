@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { AppWindow, Check, Scale, Star, Terminal, Zap } from "lucide-react";
+import { AppWindow, Check, Scale, Star, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { getCategoryLabel, type SoftwareListItem } from "@openpick/shared/software";
@@ -43,20 +43,6 @@ export function InterfaceBadge({
   );
 }
 
-export function MirrorBadge() {
-  const { isZh } = useLocale();
-  if (!isZh) return null;
-  return (
-    <span
-      title="支持国内网盘高速下载"
-      className="inline-flex shrink-0 items-center gap-0.5 rounded border border-verified/30 bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-verified-text"
-    >
-      <Zap aria-hidden="true" size={9} />
-      镜像
-    </span>
-  );
-}
-
 interface SoftwareCardProps {
   item: SoftwareListItem;
   fromSearch?: string;
@@ -66,7 +52,7 @@ interface SoftwareCardProps {
 
 export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }: SoftwareCardProps) {
   const { t } = useTranslation();
-  const { locale, isZh, localizePath } = useLocale();
+  const { locale, localizePath } = useLocale();
   const displayName = item.displayName?.trim() || item.name;
   const platforms = parsePlatforms(item.platform);
   const licenseLabel = cleanLicense(item.license, locale);
@@ -188,7 +174,6 @@ export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }
           <dt className="text-ink-muted shrink-0">{t("card.license")}</dt>
           <span className="leader-line" aria-hidden="true" />
           <dd className="m-0 inline-flex max-w-[65%] items-center gap-1.5 font-mono text-ink-muted">
-            {isZh && item.hasMirror && <MirrorBadge />}
             <span className="truncate">{licenseLabel}</span>
           </dd>
         </div>

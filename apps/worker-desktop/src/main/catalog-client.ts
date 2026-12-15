@@ -141,7 +141,6 @@ export async function listCatalogSoftware(
       query: {
         q: query?.q,
         published: query?.published,
-        mirror: query?.mirror,
         limit: query?.limit,
       },
     },

@@ -1364,11 +1364,10 @@ export interface IngestVerification {
   redistributable: boolean;
   verifiedChannels: string[];
   canIndex: boolean;
-  canMirrorPackages: boolean;
   reasons: string[];
 }
 
-/** 判断 SPDX 许可证是否位于允许站内/网盘再分发的标准开源协议白名单内 */
+/** 按 SPDX 许可证白名单判断再分发属性 */
 export function isRedistributableLicense(licenseSpdx: string | null | undefined): boolean {
   const spdx = (licenseSpdx ?? "").trim();
   if (!spdx || spdx.toUpperCase() === "NOASSERTION") return false;
@@ -1382,7 +1381,7 @@ export function isRedistributableLicense(licenseSpdx: string | null | undefined)
   });
 }
 
-/** 程序硬核验许可证与实际发行渠道：区分「仅索引并跳转官方渠道」与「允许站内下载/网盘再分发」 */
+/** 程序核验许可证与实际发行渠道 */
 export function verifyRepoIngestEligibility(input: {
   licenseSpdx: string;
   homepage: string;
@@ -1417,16 +1416,11 @@ export function verifyRepoIngestEligibility(input: {
   const reasons: string[] = [];
   if (!licenseValid) reasons.push("缺少明确 SPDX 开源许可证");
   if (verifiedChannels.length === 0) reasons.push("未核验到 Release/包管理器/容器/商店/官网发行渠道");
-  if (input.releasePackagesCount > 0 && !redistributable) {
-    reasons.push(`许可证 (${spdx || "无"}) 未在可再分发白名单内，不可做站内镜像分发`);
-  }
-
   return {
     licenseValid,
     redistributable,
     verifiedChannels,
     canIndex: licenseValid && verifiedChannels.length > 0,
-    canMirrorPackages: redistributable && input.releasePackagesCount > 0,
     reasons,
   };
 }

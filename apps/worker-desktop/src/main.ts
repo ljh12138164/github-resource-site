@@ -3,13 +3,11 @@ import path from 'node:path';
 import {
   app,
   BrowserWindow,
-  Notification,
   ipcMain,
   powerSaveBlocker,
   shell,
 } from 'electron';
 import started from 'electron-squirrel-startup';
-import { slugSchema } from '@openpick/shared/software';
 import {
   loadWorkerConfig,
   type WorkerConfig,
@@ -18,7 +16,6 @@ import { workerLogger } from '@openpick/worker-core/logger';
 import { WorkerController } from '@openpick/worker-core/runner';
 import { WorkerStateDb } from '@openpick/worker-core/state-db';
 import { workerStatus } from '@openpick/worker-core/status';
-import { XunleiSyncController } from '@openpick/worker-core/xunlei-runner';
 import {
   applyBundledEnv,
   applyLocalWorkerEnv,
@@ -36,11 +33,6 @@ import {
 } from './main/catalog-client.ts';
 import { DesktopSettingsStore } from './main/settings.ts';
 import { DesktopTrayManager } from './main/tray.ts';
-import {
-  createElectronXunleiBrowser,
-  resolveXunleiPartitionDir,
-} from './main/xunlei-browser.ts';
-import type { EmbeddedXunleiBrowserController } from './main/xunlei-cdp-bridge.ts';
 import type {
   DesktopPathsInfo,
   DesktopSettings,
@@ -72,7 +64,6 @@ if (!shouldBoot) {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let xunleiBrowser: EmbeddedXunleiBrowserController | null = null;
 let settingsStore: DesktopSettingsStore | null = null;
 let trayManager: DesktopTrayManager | null = null;
 let sharedStateDb: WorkerStateDb | null = null;
@@ -83,7 +74,6 @@ let isQuitting = false;
 let shutdownStarted = false;
 
 const workerController = new WorkerController();
-const xunleiController = new XunleiSyncController();
 
 function resolvePaths(): DesktopPathsInfo {
   const userDataDir = app.getPath('userData');
@@ -93,12 +83,10 @@ function resolvePaths(): DesktopPathsInfo {
       ? envDb
       : path.join(userDataDir, 'worker-state.sqlite');
   const reviewCacheDir = path.join(userDataDir, 'review-cache');
-  const xunleiProfileDir = resolveXunleiPartitionDir(userDataDir);
   return {
     userDataDir,
     stateDbPath,
     reviewCacheDir,
-    xunleiProfileDir,
     isPackaged: app.isPackaged,
   };
 }
@@ -114,11 +102,9 @@ function buildWorkerConfig(
     ...base,
     once: opts?.once ?? false,
     discover: settings.discover,
-    baidu: settings.baidu,
     dryRun: settings.dryRun,
     intervalMs: settings.intervalMs,
     versionCheckIntervalMs: settings.versionCheckIntervalMs,
-    baiduCheckIntervalMs: settings.baiduCheckIntervalMs,
     statusPort: 0, // 桌面应用内嵌控制台走 IPC，不开启 3810 端口
     stateDbPath: paths.stateDbPath,
     reviewOutDir: paths.reviewCacheDir,
@@ -133,7 +119,6 @@ function getSnapshot(): DesktopStateSnapshot {
     appVersion: app.getVersion(),
     platform: process.platform,
     worker: workerController.getState(),
-    xunlei: xunleiController.getState(),
     settings,
     env: getBundledEnvSummary(),
     paths: resolvePaths(),
@@ -141,8 +126,7 @@ function getSnapshot(): DesktopStateSnapshot {
 }
 
 function syncPowerBlocker() {
-  const active =
-    workerController.getState().running || xunleiController.getState().running;
+  const active = workerController.getState().running;
   if (active && powerBlockerId === null) {
     powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
   } else if (!active && powerBlockerId !== null) {
@@ -155,12 +139,9 @@ function syncPowerBlocker() {
 
 function syncTray() {
   const workerState = workerController.getState();
-  const xunleiState = xunleiController.getState();
   trayManager?.updateMenu({
     workerRunning: workerState.running,
     workerPhase: workerState.snapshot.phase,
-    xunleiRunning: xunleiState.running,
-    xunleiPhase: xunleiState.phase,
   });
 }
 
@@ -177,19 +158,6 @@ function scheduleBroadcast() {
     pushTimer = null;
     broadcastStateNow();
   }, 80);
-}
-
-function notifyUser(title: string, body: string) {
-  if (Notification.isSupported()) {
-    new Notification({ title, body }).show();
-  }
-}
-
-function notifyXunleiChallenge(reason: string) {
-  notifyUser(
-    '迅雷登录需要人工验证',
-    `检测到 ${reason}，已将内置迅雷窗口置顶，请尽快完成验证。`,
-  );
 }
 
 async function ensureSharedStateDb(): Promise<WorkerStateDb | null> {
@@ -209,25 +177,7 @@ async function startMainWorker(once = false) {
   const db = await ensureSharedStateDb();
   const config = buildWorkerConfig(settingsStore.get(), { once });
   await workerController.start(config, {
-    inProcessBaiduCheck: true,
     sharedStateDb: db,
-  });
-}
-
-async function startXunleiSync(opts?: { once?: boolean; slugs?: string[] }) {
-  if (!settingsStore) return;
-  const db = await ensureSharedStateDb();
-  const settings = settingsStore.get();
-  const paths = resolvePaths();
-  await xunleiController.start({
-    once: opts?.once ?? false,
-    slugs: opts?.slugs,
-    publish: !settings.dryRun,
-    intervalMs: settings.xunleiIntervalMs,
-    stateDbPath: paths.stateDbPath,
-    stateDb: db,
-    browserAdapter: xunleiBrowser?.adapter,
-    onChallenge: notifyXunleiChallenge,
   });
 }
 
@@ -291,23 +241,6 @@ function registerIpcHandlers() {
   ipcMain.handle('worker:start', () => startMainWorker(false));
   ipcMain.handle('worker:stop', () => workerController.stop());
   ipcMain.handle('worker:runOnce', () => startMainWorker(true));
-  ipcMain.handle('xunlei:start', () => startXunleiSync({ once: false }));
-  ipcMain.handle('xunlei:stop', () => xunleiController.stop());
-  ipcMain.handle('xunlei:runOnce', () => startXunleiSync({ once: true }));
-  ipcMain.handle('xunlei:runSlug', (_event, rawSlug: string) => {
-    const slug = slugSchema.parse(rawSlug.trim());
-    return startXunleiSync({ once: true, slugs: [slug] });
-  });
-  ipcMain.handle('xunlei:openWindow', async () => {
-    const res = await xunleiController.openLoginWindow();
-    return { alreadyRunning: res.alreadyRunning, label: res.cdpHttpBase };
-  });
-  ipcMain.handle('xunlei:triggerAutoLogin', () =>
-    xunleiController.triggerAutoLogin(notifyXunleiChallenge),
-  );
-  ipcMain.handle('xunlei:cancelAutoLogin', () =>
-    xunleiController.cancelAutoLogin(),
-  );
   ipcMain.handle(
     'settings:update',
     (_event, patch: Partial<DesktopSettings>) => {
@@ -316,14 +249,7 @@ function registerIpcHandlers() {
       return next;
     },
   );
-  ipcMain.handle(
-    'logs:clear',
-    (_event, target: 'all' | 'worker' | 'xunlei') => {
-      if (target === 'all' || target === 'worker') workerController.clearLogs();
-      if (target === 'all' || target === 'xunlei') xunleiController.clearLogs();
-      broadcastStateNow();
-    },
-  );
+  ipcMain.handle('logs:clear', () => { workerController.clearLogs(); broadcastStateNow(); });
   ipcMain.handle('shell:openExternal', async (_event, rawUrl: string) => {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
@@ -336,7 +262,6 @@ function registerIpcHandlers() {
     const resolved = path.resolve(targetPath);
     const allowedRoots = [
       path.resolve(paths.userDataDir),
-      path.resolve(paths.xunleiProfileDir),
       path.dirname(path.resolve(paths.stateDbPath)),
     ];
     const isAllowed = allowedRoots.some(
@@ -392,35 +317,16 @@ if (shouldBoot) {
     }
     const userDataDir = app.getPath('userData');
     settingsStore = new DesktopSettingsStore(userDataDir);
-    xunleiBrowser = createElectronXunleiBrowser(userDataDir);
-    xunleiController.setBrowserAdapter(xunleiBrowser.adapter);
     await ensureSharedStateDb();
     registerIpcHandlers();
 
     workerController.subscribe(() => scheduleBroadcast());
-    xunleiController.subscribe(() => scheduleBroadcast());
 
     trayManager = new DesktopTrayManager({
       onShowWindow: () => showMainWindow(),
       onToggleWorker: () => {
         if (workerController.getState().running) void workerController.stop();
         else void startMainWorker(false);
-      },
-      onToggleXunlei: () => {
-        if (xunleiController.getState().running) void xunleiController.stop();
-        else void startXunleiSync({ once: false });
-      },
-      onTriggerXunleiAutoLogin: () => {
-        void xunleiController
-          .triggerAutoLogin(notifyXunleiChallenge)
-          .catch(() => {
-            // 错误已记录到迅雷日志并同步至控制台状态
-          });
-      },
-      onOpenXunleiWindow: () => {
-        void xunleiController.openLoginWindow().catch(() => {
-          // 忽略打开异常
-        });
       },
       onQuit: () => {
         // 交由 before-quit 统一执行优雅停止，切勿提前短路 before-quit
@@ -445,13 +351,6 @@ if (shouldBoot) {
     ) {
       void startMainWorker(false);
     }
-    if (
-      settings.autoStartXunlei &&
-      envSummary.siteUrl &&
-      envSummary.flags.workerToken
-    ) {
-      void startXunleiSync({ once: false });
-    }
 
     app.on('activate', () => {
       showMainWindow();
@@ -459,15 +358,11 @@ if (shouldBoot) {
   });
 
   app.on('before-quit', (event) => {
+    const needsStop = workerController.getState().running;
     isQuitting = true;
     if (shutdownStarted) return;
     shutdownStarted = true;
 
-    const xunleiState = xunleiController.getState();
-    const needsStop =
-      workerController.getState().running ||
-      xunleiState.running ||
-      xunleiState.loggingIn;
 
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
@@ -480,10 +375,7 @@ if (shouldBoot) {
 
     const finalizeCleanup = () => {
       syncPowerBlocker();
-      xunleiBrowser?.dispose();
-      xunleiBrowser = null;
       workerController.dispose();
-      xunleiController.dispose();
       if (sharedStateDb) {
         workerStatus.closeStateDb();
         sharedStateDb = null;
@@ -498,7 +390,7 @@ if (shouldBoot) {
 
     event.preventDefault();
     Promise.race([
-      Promise.allSettled([workerController.stop(), xunleiController.stop()]),
+      workerController.stop(),
       new Promise((resolve) => setTimeout(resolve, 8_000)),
     ]).finally(() => {
       finalizeCleanup();

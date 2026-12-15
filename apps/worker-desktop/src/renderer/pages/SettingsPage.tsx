@@ -12,18 +12,13 @@ interface SettingsPageProps {
 
 const SETTING_TOGGLES: Array<[keyof DesktopSettings, string]> = [
   ['autoStartWorker', '启动应用时自动运行主 Worker'],
-  ['autoStartXunlei', '启动应用时自动运行迅雷同步'],
   ['discover', '启用 GitHub 全站宽搜自动发现'],
-  ['baidu', '启用百度网盘上传与定期失效巡检'],
   ['dryRun', '演练模式（Dry Run，不写入线上数据）'],
   ['minimizeToTray', '关闭窗口时隐藏到 macOS 菜单栏继续后台运行'],
 ];
 
 export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
   const [workerIntervalDraft, setWorkerIntervalDraft] = useState<string | null>(
-    null,
-  );
-  const [xunleiIntervalDraft, setXunleiIntervalDraft] = useState<string | null>(
     null,
   );
 
@@ -55,23 +50,6 @@ export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
       ok: state.env.flags.githubToken,
       value: state.env.flags.githubToken ? '已内置' : '未配置（匿名限流）',
     },
-    {
-      label: '迅雷自动登录凭据',
-      ok: state.env.flags.xunleiLogin,
-      value: state.env.flags.xunleiLogin
-        ? state.env.xunleiPhoneMasked
-        : '未配置',
-    },
-    {
-      label: '百度网盘 bypy / Cookie',
-      ok: state.env.flags.bypyAuth && state.env.flags.baiduCookie,
-      value: `bypy ${state.env.flags.bypyAuth ? '✓' : '✗'} · Cookie ${state.env.flags.baiduCookie ? '✓' : '✗'}`,
-    },
-    {
-      label: '迅雷内置浏览器',
-      ok: true,
-      value: `Electron 持久化窗口 (persist:xunlei-pan · 超时 ${Math.round(state.env.xunleiLoginTimeoutMs / 60_000)}m)`,
-    },
   ];
 
   const dataPaths = [
@@ -82,10 +60,6 @@ export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
     {
       label: 'SQLite 执行记录库',
       target: state.paths.stateDbPath,
-    },
-    {
-      label: '迅雷内置浏览器持久化会话目录 (persist:xunlei-pan)',
-      target: state.paths.xunleiProfileDir,
     },
   ];
 
@@ -176,36 +150,6 @@ export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
                   setWorkerIntervalDraft(null);
                   if (Number.isFinite(parsed) && parsed > 0) {
                     void onPatchSettings({ intervalMs: parsed * 1000 });
-                  }
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.currentTarget.blur();
-                }
-              }}
-              className="font-mono-code mt-1.5 w-full rounded border border-[#242e3d] bg-[#131922] px-2.5 py-1.5 text-slate-100"
-            />
-          </label>
-          <label className="rounded-lg border border-[#1d2532] bg-[#0e131b] p-3 text-xs">
-            <div className="text-slate-400">
-              迅雷同步巡检间隔（分钟，失焦或回车保存）
-            </div>
-            <input
-              type="number"
-              min={1}
-              max={1440}
-              value={
-                xunleiIntervalDraft ??
-                String(Math.round(state.settings.xunleiIntervalMs / 60_000))
-              }
-              onChange={(e) => setXunleiIntervalDraft(e.target.value)}
-              onBlur={() => {
-                if (xunleiIntervalDraft !== null) {
-                  const parsed = Number(xunleiIntervalDraft);
-                  setXunleiIntervalDraft(null);
-                  if (Number.isFinite(parsed) && parsed > 0) {
-                    void onPatchSettings({ xunleiIntervalMs: parsed * 60_000 });
                   }
                 }
               }}

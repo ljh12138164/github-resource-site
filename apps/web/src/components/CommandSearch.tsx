@@ -7,7 +7,7 @@ import { api } from "../lib/api.ts";
 import { detectSoftwareInterface, formatStarCount, parsePlatforms } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
 import { ProjectAvatar } from "./ProjectAvatar.tsx";
-import { InterfaceBadge, MirrorBadge } from "./SoftwareCard.tsx";
+import { InterfaceBadge } from "./SoftwareCard.tsx";
 
 interface CommandSearchProps {
   open: boolean;
@@ -17,7 +17,7 @@ interface CommandSearchProps {
 export function CommandSearch({ open, onClose }: CommandSearchProps) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { locale, isZh, localizePath } = useLocale();
+  const { locale, localizePath } = useLocale();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -253,7 +253,6 @@ export function CommandSearch({ open, onClose }: CommandSearchProps) {
                             : displayName}
                         </span>
                         {interfaceType && <InterfaceBadge type={interfaceType} />}
-                        {isZh && item.hasMirror && <MirrorBadge />}
                         <span className="hidden shrink-0 sm:inline-flex items-center gap-1 text-[11px] text-ink-muted font-mono">
                           {platforms.map((p) => p.short).join(" · ")}
                         </span>

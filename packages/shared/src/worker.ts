@@ -1,11 +1,9 @@
 import { z } from "zod";
 import { SUPPORTED_LOCALES } from "./i18n.ts";
 import {
-  baiduShareUrlSchema,
   slugSchema,
   softwareInput,
   tagItemSchema,
-  xunleiShareUrlSchema,
   type Software,
   type SoftwarePackage,
 } from "./software.ts";
@@ -23,27 +21,6 @@ export function asFetchBody(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 export const MAX_README_LENGTH = 180_000;
-
-export const mirrorCleanupProvider = z.enum(["baidu", "xunlei"]);
-export const mirrorCleanupScheduleInput = z.object({
-  providers: z.array(mirrorCleanupProvider).min(1).max(2),
-  slug: slugSchema.optional(),
-});
-export const mirrorCleanupClaimInput = z.object({ provider: mirrorCleanupProvider, slug: slugSchema.optional() });
-export const mirrorCleanupJobSchema = z.object({
-  lease: z.uuid(),
-  id: z.number().int().positive(),
-  slug: slugSchema,
-  provider: mirrorCleanupProvider,
-  version: z.string(),
-  folder: z.string(),
-  root: z.string(),
-  shareUrl: z.string().url(),
-  fileNames: z.array(z.string()).min(1),
-  protectedVersions: z.array(z.string()),
-  retiredVersions: z.array(z.string()),
-});
-export type MirrorCleanupJob = z.infer<typeof mirrorCleanupJobSchema>;
 
 /** 仅允许单段安全文件名，禁止路径分隔符、`..` 及隐藏文件前缀 */
 export const SAFE_PACKAGE_FILE_NAME_RE = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._+@() -]{0,199}$/;
@@ -90,12 +67,6 @@ export const workerPackageInput = z.object({
 });
 
 export type WorkerPackageInput = z.infer<typeof workerPackageInput>;
-
-const mirrorPackageHashes = z.array(z.object({
-  version: z.string().trim().min(1).max(80),
-  fileName: z.string().trim().min(1).max(200),
-  sha256: z.string().trim().max(128),
-})).max(200);
 
 export const workerIngestInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("wiki-embedding"), slug: slugSchema, revision: z.uuid(),
@@ -188,27 +159,6 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     model: z.string().trim().min(1).max(120),
     readmeUpdatedAt: z.string().trim().min(1).max(64).optional(),
   }),
-  z.object({
-    action: z.literal("baidu"),
-    slug: slugSchema,
-    baiduUrl: z.string().trim().url().max(500).or(z.literal("")),
-    managedFolder: z.string().max(400).optional(),
-    packageHashes: mirrorPackageHashes,
-  }),
-  z.object({
-    action: z.literal("baidu-block"),
-    slug: slugSchema,
-    failedVersion: z.string().trim().min(1).max(80).optional(),
-    checkedUrl: z.string().url().max(500).optional(),
-    reason: z.string().trim().max(300).optional(),
-  }),
-  z.object({
-    action: z.literal("xunlei"),
-    slug: slugSchema,
-    xunleiUrl: xunleiShareUrlSchema,
-    managedFolder: z.string().max(400).optional(),
-    packageHashes: mirrorPackageHashes.min(1),
-  }),
 ]);
 
 export type WorkerIngestInput = z.infer<typeof workerIngestInput>;
@@ -216,19 +166,12 @@ export type WorkerIngestInput = z.infer<typeof workerIngestInput>;
 export const workerSoftwareListQuery = z.object({
   q: z.string().trim().max(100).optional(),
   published: z.enum(["all", "true", "false"]).optional().default("all"),
-  mirror: z
-    .enum(["all", "missing_baidu", "missing_xunlei", "has_any"])
-    .optional()
-    .default("all"),
-  hasMirrorPackages: z.enum(["all", "true", "false"]).optional().default("all"),
   limit: z.coerce.number().int().min(1).max(500).optional().default(200),
 });
 
 export interface WorkerSoftwareListQuery {
   q?: string;
   published?: "all" | "true" | "false";
-  mirror?: "all" | "missing_baidu" | "missing_xunlei" | "has_any";
-  hasMirrorPackages?: "all" | "true" | "false";
   limit?: number;
 }
 
@@ -258,9 +201,6 @@ export const workerSoftwarePatchInput = z
     platform: z.string().trim().min(1).max(80).optional(),
     version: z.string().trim().min(1).max(80).optional(),
     officialUrl: optionalHttpsUrl.optional(),
-    baiduUrl: baiduShareUrlSchema.optional(),
-    baiduBlocked: z.boolean().optional(),
-    xunleiUrl: z.union([z.literal(""), xunleiShareUrlSchema]).optional(),
     sha256: z.union([z.literal(""), z.string().regex(/^[a-f0-9]{64}$/i)]).optional(),
     readme: z.string().max(200000).optional(),
     aiSummary: z.string().max(20000).optional(),
@@ -286,9 +226,6 @@ export interface WorkerSoftwareListItem {
   platform: string;
   version: string;
   officialUrl: string;
-  baiduUrl: string;
-  baiduBlocked: boolean;
-  xunleiUrl: string;
   stars: number;
   clickCount: number;
   published: boolean;
@@ -306,8 +243,6 @@ export interface WorkerSoftwareListResponse {
     total: number;
     published: number;
     draft: number;
-    missingBaidu: number;
-    missingXunlei: number;
   };
   tagPool: string[];
 }

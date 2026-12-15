@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Cloud,
   Copy,
   Download,
   ExternalLink,
@@ -15,7 +14,6 @@ import {
   ShieldCheck,
   Star,
   X,
-  Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -43,10 +41,7 @@ import {
 } from "../lib/device.ts";
 import {
   buildDownloadHref,
-  getAvailableMirrors,
-  getCurrentMirrors,
   umamiDownloadProps,
-  type DownloadChannelKind,
 } from "../lib/download.ts";
 import { responseError } from "../lib/errors.ts";
 import {
@@ -86,7 +81,6 @@ function relatedReason(
           platforms: sharedPlatforms.map(({ key }) => key).join(" / "),
         })
       : "",
-    isZh && entry.hasMirror ? "本站有网盘镜像" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -103,7 +97,7 @@ export default function Detail() {
   const { slug = "" } = useParams();
   const location = useLocation();
   const { t } = useTranslation();
-  const { locale, isZh, localizePath } = useLocale();
+  const { locale, localizePath } = useLocale();
   const fromSearch =
     location.state &&
     typeof location.state === "object" &&
@@ -135,8 +129,7 @@ export default function Detail() {
   );
   const [osTab, setOsTab] = useState<string>("all");
   const [packagesOpen, setPackagesOpen] = useState<boolean>(() => {
-    if (!matchedDetail) return !isZh;
-    return !isZh || getCurrentMirrors(matchedDetail.item, locale).length === 0;
+    return true;
   });
   const [related, setRelated] = useState<SoftwareListItem[]>(() => matchedDetail?.related ?? []);
   const [device, setDevice] = useState<DetectedDevice | null>(null);
@@ -215,7 +208,7 @@ export default function Detail() {
     setReleaseNotesHtml("");
     setRawReleaseNotesOpen(false);
     setOsTab("all");
-    setPackagesOpen(!isZh);
+    setPackagesOpen(true);
     setRelated([]);
     setCopiedKey("");
 
@@ -236,7 +229,7 @@ export default function Detail() {
           setReleaseNotesSummaryHtml(data.releaseNotesSummaryHtml ?? "");
           setReleaseNotesHtml(data.releaseNotesHtml ?? "");
           setContentTab(data.aiSummaryHtml ? "summary" : "readme");
-          setPackagesOpen(!isZh || getCurrentMirrors(data.item, locale).length === 0);
+          setPackagesOpen(true);
           setRelated(data.related ?? []);
           applyDetailSeo(data.item, loadedPkgs, locale);
         }
@@ -259,7 +252,7 @@ export default function Detail() {
       document.title = getSiteDefaultTitle(locale);
       window.clearTimeout(copyTimer.current);
     };
-  }, [slug, locale, isZh, matchedDetail, t]);
+  }, [slug, locale, matchedDetail, t]);
 
   async function copyText(text: string, key: string) {
     try {
@@ -318,47 +311,7 @@ export default function Detail() {
     });
   }, [latestVersionPackages, osTab, recommendedIdSet]);
 
-  const itemMirrors = useMemo(
-    () => (isZh ? getCurrentMirrors(item, locale) : []),
-    [isZh, item, locale],
-  );
-  const previousMirrors = useMemo(
-    () =>
-      isZh
-        ? getAvailableMirrors(item, locale).flatMap((mirror) => {
-            const version = item?.mirrorVersions?.[mirror.kind];
-            return version && version !== item?.version ? [{ ...mirror, version }] : [];
-          })
-        : [],
-    [isZh, item, locale],
-  );
 
-  /** Only Chinese visitors get China-region netdisk actions (Xunlei > Baidu). */
-  const primaryMirrorAction = useMemo(() => {
-    if (!item || !isZh) return null;
-    for (const pkg of recommendedPackages) {
-      const pkgMirrors = getAvailableMirrors(pkg, locale);
-      if (pkgMirrors[0]) {
-        return {
-          channel: pkgMirrors[0].kind as DownloadChannelKind,
-          label: `${pkgMirrors[0].label}高速下载`,
-          shortLabel: `${pkgMirrors[0].label}下载`,
-          href: buildDownloadHref(item.slug, pkgMirrors[0].kind, pkg.id),
-          isMirror: true,
-        };
-      }
-    }
-    if (itemMirrors[0]) {
-      return {
-        channel: itemMirrors[0].kind as DownloadChannelKind,
-        label: `${itemMirrors[0].label}高速下载`,
-        shortLabel: `${itemMirrors[0].label}下载`,
-        href: buildDownloadHref(item.slug, itemMirrors[0].kind),
-        isMirror: true,
-      };
-    }
-    return null;
-  }, [isZh, item, locale, recommendedPackages, itemMirrors]);
 
   const parsedPlatforms = useMemo(() => (item ? parsePlatforms(item.platform) : []), [item]);
   const interfaceType = useMemo(() => (item ? detectSoftwareInterface(item) : null), [item]);
@@ -406,29 +359,14 @@ export default function Detail() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {primaryMirrorAction ? (
-                <Button asChild size="xs">
-                  <a
-                    href={primaryMirrorAction.href}
-                    target="_blank"
-                    rel="nofollow noopener noreferrer"
-                    onClick={recordLocalClick}
-                    {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "sticky")}
-                  >
-                    <Cloud size={13} />
-                    <span>{primaryMirrorAction.shortLabel}</span>
-                  </a>
-                </Button>
-              ) : (
-                <Button type="button" size="xs" onClick={jumpToDownloads}>
-                  <Download size={13} />
-                  <span>
-                    {packages.length > 0
-                      ? t("detail.stickyDownloadsCount", { count: packages.length })
-                      : t("detail.stickyDownload")}
-                  </span>
-                </Button>
-              )}
+              <Button type="button" size="xs" onClick={jumpToDownloads}>
+                <Download size={13} />
+                <span>
+                  {packages.length > 0
+                    ? t("detail.stickyDownloadsCount", { count: packages.length })
+                    : t("detail.stickyDownload")}
+                </span>
+              </Button>
               <Button type="button" variant="secondary" size="xs" onClick={jumpToDownloads}>
                 <span>{t("detail.allBuilds")}</span>
               </Button>
@@ -594,59 +532,24 @@ export default function Detail() {
                       {/* Primary Action Bar */}
                       <div className="pt-4 border-t border-ink-faint flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2.5">
-                          {primaryMirrorAction ? (
-                            <>
-                              <Button asChild size="sm">
-                                <a
-                                  href={primaryMirrorAction.href}
-                                  target="_blank"
-                                  rel="nofollow noopener noreferrer"
-                                  onClick={recordLocalClick}
-                                  {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "hero")}
-                                >
-                                  <Cloud size={14} />
-                                  <span>{primaryMirrorAction.label}</span>
-                                  <ArrowUpRight size={13} />
-                                </a>
-                              </Button>
-                              <Button type="button" variant="secondary" size="sm" onClick={jumpToDownloads}>
-                                <Download size={13} />
-                                <span>
-                                  {itemMirrors.length > 1 ? "其他网盘与全部版本" : "查看全部版本"}
-                                </span>
-                              </Button>
+                          <>
+                            <Button type="button" size="sm" onClick={jumpToDownloads}>
+                              <Download size={14} />
+                              <span>{t("detail.downloadReleases")}</span>
+                            </Button>
+                            <Button asChild variant="secondary" size="sm">
                               <a
                                 href={buildDownloadHref(item.slug, "official")}
                                 target="_blank"
                                 rel="nofollow noopener noreferrer"
                                 onClick={recordLocalClick}
                                 {...umamiDownloadProps(item.slug, "official", "hero")}
-                                className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink transition-colors ml-0.5"
                               >
-                                <span>GitHub 官方源</span>
-                                <ExternalLink size={12} />
+                                <span>{t("common.githubRelease")}</span>
+                                <ExternalLink size={13} />
                               </a>
-                            </>
-                          ) : (
-                            <>
-                              <Button type="button" size="sm" onClick={jumpToDownloads}>
-                                <Download size={14} />
-                                <span>{t("detail.downloadReleases")}</span>
-                              </Button>
-                              <Button asChild variant="secondary" size="sm">
-                                <a
-                                  href={buildDownloadHref(item.slug, "official")}
-                                  target="_blank"
-                                  rel="nofollow noopener noreferrer"
-                                  onClick={recordLocalClick}
-                                  {...umamiDownloadProps(item.slug, "official", "hero")}
-                                >
-                                  <span>{t("common.githubRelease")}</span>
-                                  <ExternalLink size={13} />
-                                </a>
-                              </Button>
-                            </>
-                          )}
+                            </Button>
+                          </>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -912,93 +815,7 @@ export default function Detail() {
                         </a>
                       </div>
 
-                      {isZh && previousMirrors.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="text-ink-muted">旧版网盘下载</span>
-                          {previousMirrors.map((mirror) => (
-                            <a
-                              key={mirror.kind}
-                              href={buildDownloadHref(item.slug, mirror.kind)}
-                              target="_blank"
-                              rel="nofollow noopener noreferrer"
-                              onClick={recordLocalClick}
-                              {...umamiDownloadProps(item.slug, mirror.kind, "list")}
-                              className="keycap-secondary rounded-md px-2.5 py-1 text-ink hover:text-signal-hover"
-                            >
-                              {mirror.label} · {mirror.version}
-                            </a>
-                          ))}
-                        </div>
-                      )}
-
-                      {isZh && itemMirrors.length > 0 ? (
-                        <div className="flex flex-col gap-3.5">
-                          <div className="instrument-screen rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-ink-muted leading-relaxed">
-                            <Zap size={13} className="text-verified-text shrink-0" aria-hidden="true" />
-                            <p className="m-0">
-                              {device && device.os !== "Unknown" && primaryRecommendedPkg ? (
-                                <>
-                                  国内高速网盘 · 已包含适合{" "}
-                                  <span className="font-mono font-semibold text-ink">{device.label}</span>{" "}
-                                  的安装包，免代理直接下载
-                                </>
-                              ) : (
-                                <>国内高速网盘 · 免代理直接下载，同步自官方发布页无捆绑</>
-                              )}
-                            </p>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            {itemMirrors.map((mirror, idx) => {
-                              const mirrorPkgId =
-                                primaryRecommendedPkg &&
-                                getAvailableMirrors(primaryRecommendedPkg, locale).some((m) => m.kind === mirror.kind)
-                                  ? primaryRecommendedPkg.id
-                                  : undefined;
-                              return (
-                                <Button
-                                  key={mirror.kind}
-                                  asChild
-                                  variant={idx === 0 ? "default" : idx === 1 ? "verified" : "secondary"}
-                                  size="default"
-                                >
-                                  <a
-                                    href={buildDownloadHref(item.slug, mirror.kind, mirrorPkgId)}
-                                    target="_blank"
-                                    rel="nofollow noopener noreferrer"
-                                    onClick={recordLocalClick}
-                                    {...umamiDownloadProps(item.slug, mirror.kind, "recommend")}
-                                  >
-                                    <Cloud size={15} />
-                                    <span>{idx === 0 ? `${mirror.label}高速下载` : mirror.label}</span>
-                                    <ArrowUpRight size={14} />
-                                  </a>
-                                </Button>
-                              );
-                            })}
-                          </div>
-
-                          {primaryRecommendedPkg && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted pt-0.5">
-                              <span>推荐文件：</span>
-                              <span className="font-mono text-ink break-all">{primaryRecommendedPkg.fileName}</span>
-                              {primaryRecommendedPkg.sizeLabel && (
-                                <span className="font-mono">{primaryRecommendedPkg.sizeLabel}</span>
-                              )}
-                              <a
-                                href={buildDownloadHref(item.slug, "official", primaryRecommendedPkg.id)}
-                                target="_blank"
-                                rel="nofollow noopener noreferrer"
-                                onClick={recordLocalClick}
-                                {...umamiDownloadProps(item.slug, "official", "recommend")}
-                                className="hover:text-ink underline underline-offset-2"
-                              >
-                                GitHub 官方直链
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      ) : primaryRecommendedPkg ? (
+                      {primaryRecommendedPkg ? (
                         <div className="instrument-screen rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
                           <div className="min-w-0 flex flex-wrap items-center gap-2">
                             <span className="font-mono text-[13px] font-semibold text-ink break-all">
@@ -1260,15 +1077,6 @@ export default function Detail() {
                           {formatLicenseText(item.license, locale)}
                         </dd>
                       </div>
-                      {isZh && (
-                        <div className="flex items-center">
-                          <dt className="text-ink-muted shrink-0">国内镜像</dt>
-                          <span className="leader-line" aria-hidden="true" />
-                          <dd className="m-0 text-ink text-right">
-                            {itemMirrors.map((m) => m.label).join(" / ") || "暂无"}
-                          </dd>
-                        </div>
-                      )}
                       <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">{t("detail.metaClicks")}</dt>
                         <span className="leader-line" aria-hidden="true" />
@@ -1291,26 +1099,10 @@ export default function Detail() {
                     />
 
                     <div className="flex flex-col gap-2 pt-1">
-                      {primaryMirrorAction ? (
-                        <Button asChild size="default" className="w-full">
-                          <a
-                            href={primaryMirrorAction.href}
-                            target="_blank"
-                            rel="nofollow noopener noreferrer"
-                            onClick={recordLocalClick}
-                            {...umamiDownloadProps(item.slug, primaryMirrorAction.channel, "sidebar")}
-                          >
-                            <Cloud size={15} />
-                            <span>{primaryMirrorAction.label}</span>
-                            <ArrowUpRight size={15} />
-                          </a>
-                        </Button>
-                      ) : (
-                        <Button type="button" size="default" className="w-full" onClick={jumpToDownloads}>
-                          <Download size={15} />
-                          <span>{t("detail.goToDownloads")}</span>
-                        </Button>
-                      )}
+                      <Button type="button" size="default" className="w-full" onClick={jumpToDownloads}>
+                        <Download size={15} />
+                        <span>{t("detail.goToDownloads")}</span>
+                      </Button>
                       <Button asChild variant="secondary" size="sm" className="w-full">
                         <a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer">
                           <span>{t("detail.viewGithubRepo")}</span>

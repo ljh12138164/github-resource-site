@@ -1,5 +1,5 @@
 import { and, arrayOverlaps, asc, desc, eq, getTableColumns, ilike, inArray, ne, or, sql } from "drizzle-orm";
-import { isChineseLocale, type SupportedLocale } from "@openpick/shared/i18n";
+import type { SupportedLocale } from "@openpick/shared/i18n";
 import {
   findCatalogCategoriesByQuery,
   findCatalogCategory,
@@ -22,7 +22,7 @@ import {
   formatPlatformText,
   resolveTagFilter,
 } from "@openpick/shared/taxonomy-i18n";
-import { selectPreferredPackages } from "@openpick/shared/mirror-packages";
+import { selectPreferredPackages } from "@openpick/shared/release-packages";
 import {
   collections,
   db,
@@ -166,19 +166,15 @@ export const queryCatalogStats: () => Promise<CatalogStats> = createTtlCache(asy
     .select({
       stars: software.stars,
       platform: software.platform,
-      baiduUrl: software.baiduUrl,
-      xunleiUrl: software.xunleiUrl,
     })
     .from(software)
     .where(eq(software.published, true));
 
   let totalStars = 0;
-  let mirrorCount = 0;
   const platCounts = new Map<string, number>(KNOWN_PLATFORMS.map((p) => [p, 0]));
 
   for (const row of rows) {
     totalStars += row.stars ?? 0;
-    if (row.baiduUrl || row.xunleiUrl) mirrorCount++;
     const lower = (row.platform ?? "").toLowerCase();
     for (const p of KNOWN_PLATFORMS) {
       if (lower.includes(p.toLowerCase())) {
@@ -190,7 +186,6 @@ export const queryCatalogStats: () => Promise<CatalogStats> = createTtlCache(asy
   return {
     totalCount: rows.length,
     totalStars,
-    mirrorCount,
     platforms: KNOWN_PLATFORMS.map((name) => ({ name, count: platCounts.get(name) ?? 0 })).filter((p) => p.count > 0),
   };
 });
@@ -200,7 +195,6 @@ export interface PublishedSoftwareFilters {
   category?: string;
   tag?: string;
   platform?: string;
-  mirror?: string;
   sort?: "default" | "stars" | "updated" | "clicks" | "trending";
   page?: number;
   limit?: number;
@@ -267,18 +261,14 @@ export function resolveLocalizedSummary(
 }
 
 function localizeListRow<
-  T extends Omit<SoftwareListItem, "shortRole" | "displayName" | "hasMirror" | "hasBaidu" | "hasXunlei"> & {
+  T extends Omit<SoftwareListItem, "shortRole" | "displayName"> & {
     displayName?: string | null;
     description?: string | null;
     localizedSummary?: string | null;
     enSummary?: string | null;
     localizedShortRole?: string | null;
-    hasMirror: boolean;
-    hasBaidu: boolean;
-    hasXunlei: boolean;
   },
 >(row: T, locale: SupportedLocale): SoftwareListItem {
-  const showMirrors = isChineseLocale(locale);
   const { description, localizedSummary, enSummary, localizedShortRole, displayName, ...rest } = row;
   const shortRole = localizedShortRole?.trim();
   const displayNameTrimmed = displayName?.trim() || undefined;
@@ -298,15 +288,7 @@ function localizeListRow<
       },
       locale,
     ),
-    hasMirror: showMirrors ? row.hasMirror : false,
-    hasBaidu: showMirrors ? row.hasBaidu : false,
-    hasXunlei: showMirrors ? row.hasXunlei : false,
   }) as SoftwareListItem;
-}
-
-function stripPackageMirrors(pkg: SoftwarePackage, showMirrors: boolean): SoftwarePackage {
-  if (showMirrors) return pkg;
-  return { ...pkg, baiduUrl: "", xunleiUrl: "" };
 }
 
 function localizeCollectionRow(
@@ -331,7 +313,6 @@ export interface PublishedSoftwarePage {
   totalPages: number;
 }
 
-const hasMirror = sql<boolean>`(${software.xunleiUrl} <> '' OR ${software.baiduUrl} <> '')`;
 
 const weeklyClicksExpr = sql<number>`coalesce((
   SELECT sum(${softwareDailyClicks.clicks})::int
@@ -361,14 +342,11 @@ function softwareListFieldsFor(locale: SupportedLocale) {
     avatarUrl: software.avatarUrl,
     clickCount: software.clickCount,
     weeklyClicks: weeklyClicksExpr,
-    hasXunlei: sql<boolean>`(${software.xunleiUrl} <> '')`,
-    hasBaidu: sql<boolean>`(${software.baiduUrl} <> '')`,
-    hasMirror,
   };
 }
 
 function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: boolean) {
-  const { q = "", category = "", tag = "", platform = "", mirror = "", locale = "zh" } = filters;
+  const { q = "", category = "", tag = "", platform = "" } = filters;
   const resolvedTag = resolveTagFilter(tag);
   const conditions = [eq(software.published, true)];
   const trimmedQ = q.trim();
@@ -409,11 +387,6 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
   if (category) conditions.push(eq(software.category, category));
   if (resolvedTag) conditions.push(sql`${software.tags} @> ARRAY[${resolvedTag}]::text[]`);
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
-  if (isChineseLocale(locale)) {
-    if (mirror === "baidu") conditions.push(sql`${software.baiduUrl} <> ''`);
-    if (mirror === "xunlei") conditions.push(sql`${software.xunleiUrl} <> ''`);
-    if (mirror === "any") conditions.push(hasMirror);
-  }
   return conditions;
 }
 
@@ -421,10 +394,8 @@ function buildCatalogOrder(
   sort: PublishedSoftwareFilters["sort"] = "default",
   q = "",
   useTrgm = false,
-  locale: SupportedLocale = "zh",
 ) {
   const trimmedQ = q.trim();
-  const showMirrors = isChineseLocale(locale);
   if (sort === "trending") {
     return [desc(weeklyClicksExpr), desc(software.clickCount), desc(software.stars), asc(software.id)];
   }
@@ -461,19 +432,12 @@ function buildCatalogOrder(
     END`;
     if (useTrgm && trimmedQ.length >= 2) {
       const trgmScore = sql<number>`greatest(word_similarity(${trimmedQ}, ${software.name}), similarity(${software.slug}, ${exactLower}), word_similarity(${trimmedQ}, ${software.summary}))`;
-      return showMirrors
-        ? [desc(matchTier), desc(trgmScore), desc(hasMirror), desc(software.stars), asc(software.id)]
-        : [desc(matchTier), desc(trgmScore), desc(software.stars), asc(software.id)];
+      return [desc(matchTier), desc(trgmScore), desc(software.stars), asc(software.id)];
     }
-    return showMirrors
-      ? [desc(matchTier), desc(hasMirror), desc(software.stars), asc(software.id)]
-      : [desc(matchTier), desc(software.stars), asc(software.id)];
+    return [desc(matchTier), desc(software.stars), asc(software.id)];
   }
 
-  // 中文默认优先展示带国内网盘镜像的高星软件，非中文按 GitHub Star 与点击热度排序
-  return showMirrors
-    ? [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)]
-    : [desc(software.stars), desc(software.clickCount), asc(software.id)];
+  return [desc(software.stars), desc(software.clickCount), asc(software.id)];
 }
 
 const catalogSearchAliases = new Map([
@@ -513,8 +477,8 @@ export async function queryPublishedSoftwarePage(
     filters = { ...filters, ...legacy, tag: filters.tag || legacy.tag };
   }
   const useTrgm = filters.q?.trim() ? await hasPgTrgmExtension() : false;
-  const conditions = buildCatalogConditions({ ...filters, locale }, useTrgm);
-  const orderBy = buildCatalogOrder(filters.sort, filters.q, useTrgm, locale);
+  const conditions = buildCatalogConditions(filters, useTrgm);
+  const orderBy = buildCatalogOrder(filters.sort, filters.q, useTrgm);
   const pageSize = Math.min(500, Math.max(1, filters.limit ?? CATALOG_PAGE_SIZE));
   const requestedPage = Math.max(1, filters.page ?? 1);
 
@@ -553,8 +517,6 @@ export async function queryPublishedSoftwareItem(slug: string, locale: Supported
     .from(software)
     .where(and(eq(software.slug, slug), eq(software.published, true)));
   if (!item) return null;
-  const showMirrors = isChineseLocale(locale);
-  const { mirrorFolders: _managedFolders, baiduRejectedVersion: _baiduRejectedVersion, ...publicItem } = item;
   const localizedAiSummary =
     item.translations?.[locale]?.aiSummary?.trim() || (locale === "zh" ? item.aiSummary : "");
   const localizedReleaseNotesSummary =
@@ -564,15 +526,14 @@ export async function queryPublishedSoftwareItem(slug: string, locale: Supported
   const displayName = item.displayName?.trim();
 
   return attachImageProxyUrls({
-    ...publicItem,
-    name: displayName || publicItem.name,
+    ...item,
+    name: displayName || item.name,
     ...(displayName ? { displayName } : {}),
     ...(shortRole ? { shortRole } : {}),
-    summary: resolveLocalizedSummary(publicItem, locale),
+    summary: resolveLocalizedSummary(item, locale),
     aiSummary: localizedAiSummary,
     releaseNotesSummary: localizedReleaseNotesSummary,
     hasLocalizedSummary: Boolean(localizedAiSummary),
-    ...(showMirrors ? {} : { baiduUrl: "", xunleiUrl: "", mirrorVersions: {} }),
   });
 }
 
@@ -589,7 +550,6 @@ export async function querySoftwareDetail(
 } | null> {
   const item = await queryPublishedSoftwareItem(slug, locale);
   if (!item) return null;
-  const showMirrors = isChineseLocale(locale);
   const packages = await db()
     .select()
     .from(softwarePackages)
@@ -598,7 +558,7 @@ export async function querySoftwareDetail(
 
   return {
     item,
-    packages: selectPreferredPackages(packages).map((pkg) => stripPackageMirrors(pkg, showMirrors)),
+    packages: selectPreferredPackages(packages),
     aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
     readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),
     releaseNotesSummaryHtml: item.releaseNotesSummary
@@ -614,7 +574,6 @@ export async function queryRelatedSoftware(
   locale: SupportedLocale = "zh",
 ): Promise<SoftwareListItem[]> {
   const tagSet = new Set(item.tags ?? []);
-  const showMirrors = isChineseLocale(locale);
   const rows = await db()
     .select(softwareListFieldsFor(locale))
     .from(software)
@@ -623,14 +582,13 @@ export async function queryRelatedSoftware(
       ne(software.slug, item.slug),
       or(eq(software.category, item.category), tagSet.size ? arrayOverlaps(software.tags, [...tagSet]) : undefined),
     ))
-    .orderBy(...(showMirrors ? [desc(hasMirror), desc(software.stars), asc(software.id)] : [desc(software.stars), asc(software.id)]))
+    .orderBy(desc(software.stars), asc(software.id))
     .limit(200);
   return rows
     .map((entry) => {
       const sharedTags = (entry.tags ?? []).filter((t) => tagSet.has(t)).length;
       const sameCategory = entry.category === item.category ? 2 : 0;
-      const mirrorBoost = showMirrors && entry.hasMirror ? 1 : 0;
-      return { entry, score: sharedTags * 3 + sameCategory + mirrorBoost };
+      return { entry, score: sharedTags * 3 + sameCategory };
     })
     .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
     .slice(0, limit)
@@ -638,8 +596,6 @@ export async function queryRelatedSoftware(
 }
 
 const {
-  mirrorFolders: _mf,
-  baiduRejectedVersion: _brv,
   readme: _readme,
   releaseNotes: _rn,
   ...compareColumns
@@ -651,7 +607,6 @@ export async function queryCompareSoftware(
 ): Promise<CompareSoftwareEntry[]> {
   const uniqueSlugs = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))).slice(0, 4);
   if (!uniqueSlugs.length) return [];
-  const showMirrors = isChineseLocale(locale);
 
   const rows = await db()
     .select({
@@ -689,9 +644,8 @@ export async function queryCompareSoftware(
         summary: resolveLocalizedSummary(row, locale),
         readme: "",
         releaseNotes: "",
-        ...(showMirrors ? {} : { baiduUrl: "", xunleiUrl: "", mirrorVersions: {} }),
       }),
-      packages: selectPreferredPackages(pkgMap.get(row.id) ?? []).map((pkg) => stripPackageMirrors(pkg, showMirrors)),
+      packages: selectPreferredPackages(pkgMap.get(row.id) ?? []),
       weeklyClicks,
     });
   }
@@ -733,7 +687,7 @@ export function matchCollectionItems<T extends Pick<SoftwareListItem, "slug" | "
   return picked;
 }
 
-export const collectionOrder = [desc(hasMirror), desc(software.stars), desc(software.clickCount), asc(software.id)];
+export const collectionOrder = [desc(software.stars), desc(software.clickCount), asc(software.id)];
 
 export async function queryCollections(
   options: { includeEmpty?: boolean; locale?: SupportedLocale } = {},

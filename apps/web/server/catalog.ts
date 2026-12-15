@@ -6,16 +6,13 @@ import { zValidator } from "@hono/zod-validator";
 import {
   catalogQuery,
   compareQuery,
-  downloadParam,
   downloadQuery,
   langQuery,
   slugParam,
 } from "@openpick/shared/software";
 import {
-  clearBaiduMirror,
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  recordPackageMirror,
   syncPackagesForSoftware,
   upsertPackagesList,
   verifyBearerToken,
@@ -37,10 +34,8 @@ import { isLocalDirectRequest } from "./local-only.ts";
 import { handleMcpRequest } from "./mcp.ts";
 
 export {
-  clearBaiduMirror,
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  recordPackageMirror,
   syncPackagesForSoftware,
   upsertPackagesList,
   verifyBearerToken,
@@ -108,11 +103,11 @@ export const catalog = new Hono()
     return c.json({ ...detail, related }, 200);
   })
   .get(
-    "/software/:slug/download/:kind",
-    zValidator("param", downloadParam),
+    "/software/:slug/download/official",
+    zValidator("param", slugParam),
     zValidator("query", downloadQuery),
     async (c) => {
-      const { slug, kind } = c.req.valid("param");
+      const { slug } = c.req.valid("param");
       const { packageId } = c.req.valid("query");
       const [item] = await db()
         .select()
@@ -120,13 +115,7 @@ export const catalog = new Hono()
         .where(and(eq(software.slug, slug), eq(software.published, true)));
       if (!item) return c.json({ error: "该下载入口暂不可用" }, 404);
 
-      const urlFields = {
-        official: "officialUrl",
-        baidu: "baiduUrl",
-        xunlei: "xunleiUrl",
-      } as const;
-      const urlField = urlFields[kind];
-      let target = item[urlField];
+      let target = item.officialUrl;
       let pkgIdNum: number | null = null;
 
       if (packageId) {
@@ -136,7 +125,7 @@ export const catalog = new Hono()
           .from(softwarePackages)
           .where(and(eq(softwarePackages.id, pkgIdNum), eq(softwarePackages.softwareId, item.id)));
         if (!pkg) return c.json({ error: "指定的安装包不存在" }, 404);
-        target = pkg[urlField];
+        target = pkg.officialUrl;
       }
 
       if (!target) return c.json({ error: "该下载入口暂不可用" }, 404);

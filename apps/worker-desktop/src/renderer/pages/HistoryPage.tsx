@@ -16,7 +16,7 @@ export function HistoryPage({ state }: HistoryPageProps) {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
             <Database className="h-4 w-4 text-sky-400" />
-            SQLite 持久化执行记录（含主 Worker 全部阶段与迅雷同步）
+            SQLite 持久化执行记录（Worker 执行阶段）
           </div>
           <button
             type="button"
@@ -36,13 +36,11 @@ export function HistoryPage({ state }: HistoryPageProps) {
               <thead>
                 <tr className="border-b border-[#242e3d] text-[11px] text-slate-400">
                   <th className="py-1.5 pr-3">轮次</th>
-                  <th className="py-1.5 pr-3">引擎</th>
                   <th className="py-1.5 pr-3">开始时间</th>
                   <th className="py-1.5 pr-3">状态</th>
                   <th className="py-1.5 pr-3">发现</th>
                   <th className="py-1.5 pr-3">包</th>
                   <th className="py-1.5 pr-3">AI</th>
-                  <th className="py-1.5 pr-3">百度</th>
                   <th className="py-1.5">耗时</th>
                 </tr>
               </thead>
@@ -53,17 +51,6 @@ export function HistoryPage({ state }: HistoryPageProps) {
                     className="border-b border-[#1a2230] text-[11px]"
                   >
                     <td className="py-1.5 pr-3 text-slate-300">#{s.id}</td>
-                    <td className="py-1.5 pr-3">
-                      <span
-                        className={
-                          s.mode === 'xunlei'
-                            ? 'rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300'
-                            : 'rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300'
-                        }
-                      >
-                        {s.mode === 'xunlei' ? 'xunlei' : s.mode || 'worker'}
-                      </span>
-                    </td>
                     <td className="py-1.5 pr-3 text-slate-400">
                       {s.startedAt.replace('T', ' ').slice(0, 19)}
                     </td>
@@ -83,7 +70,6 @@ export function HistoryPage({ state }: HistoryPageProps) {
                     <td className="py-1.5 pr-3">{s.discovered}</td>
                     <td className="py-1.5 pr-3">{s.packagesSynced}</td>
                     <td className="py-1.5 pr-3">{s.summarized}</td>
-                    <td className="py-1.5 pr-3">{s.baiduSynced}</td>
                     <td className="py-1.5 text-slate-400">
                       {(s.durationMs / 1000).toFixed(1)}s
                     </td>
@@ -121,15 +107,7 @@ export function HistoryPage({ state }: HistoryPageProps) {
                       #{row.sweepId}
                     </td>
                     <td className="py-1.5 pr-3 text-[11px]">
-                      <span
-                        className={
-                          row.stage === 'xunlei'
-                            ? 'font-semibold text-cyan-300'
-                            : 'text-slate-300'
-                        }
-                      >
-                        {row.stage}
-                      </span>
+                      <span className="text-slate-300">{row.stage}</span>
                     </td>
                     <td className="font-mono-code py-1.5 pr-3 text-xs font-semibold text-white">
                       {row.slug}

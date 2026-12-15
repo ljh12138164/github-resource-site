@@ -39,9 +39,6 @@ interface FormState {
   platform: string;
   version: string;
   officialUrl: string;
-  baiduUrl: string;
-  baiduBlocked: boolean;
-  xunleiUrl: string;
   sha256: string;
   previewImageUrl: string;
   stars: string;
@@ -62,9 +59,6 @@ const EMPTY_FORM: FormState = {
   platform: 'Windows / macOS',
   version: 'latest',
   officialUrl: '',
-  baiduUrl: '',
-  baiduBlocked: false,
-  xunleiUrl: '',
   sha256: '',
   previewImageUrl: '',
   stars: '0',
@@ -86,9 +80,6 @@ function toFormState(item: Software): FormState {
     platform: item.platform,
     version: item.version,
     officialUrl: item.officialUrl,
-    baiduUrl: item.baiduUrl,
-    baiduBlocked: item.baiduBlocked,
-    xunleiUrl: item.xunleiUrl,
     sha256: item.sha256,
     previewImageUrl: item.previewImageUrl,
     stars: String(item.stars ?? 0),
@@ -221,9 +212,6 @@ export function SoftwareEditorModal({
           platform: form.platform.trim(),
           version: form.version.trim(),
           officialUrl: form.officialUrl.trim(),
-          baiduUrl: form.baiduBlocked ? '' : form.baiduUrl.trim(),
-          baiduBlocked: form.baiduBlocked,
-          xunleiUrl: form.xunleiUrl.trim(),
           sha256: form.sha256.trim(),
           previewImageUrl: form.previewImageUrl.trim(),
           stars: starsNum,
@@ -247,9 +235,6 @@ export function SoftwareEditorModal({
           platform: form.platform.trim(),
           version: form.version.trim(),
           officialUrl: form.officialUrl.trim(),
-          baiduUrl: form.baiduBlocked ? '' : form.baiduUrl.trim(),
-          baiduBlocked: form.baiduBlocked,
-          xunleiUrl: form.xunleiUrl.trim(),
           sha256: form.sha256.trim(),
           previewImageUrl: form.previewImageUrl.trim(),
           stars: starsNum,
@@ -519,52 +504,6 @@ export function SoftwareEditorModal({
                     }
                     placeholder="https://raw.githubusercontent.com/..."
                     className="font-mono-code w-full rounded-lg border border-[#242e3d] bg-[#131922] px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              <div className="rounded-xl border border-[#242e3d] bg-[#131922] p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-200">
-                    网盘镜像链接（编辑后自动同步当前版本所有安装包）
-                  </span>
-                  <label className="inline-flex items-center gap-1.5 text-xs text-amber-300">
-                    <input
-                      type="checkbox"
-                      checked={form.baiduBlocked}
-                      onChange={(e) =>
-                        setForm((p) => ({
-                          ...p,
-                          baiduBlocked: e.target.checked,
-                          ...(e.target.checked ? { baiduUrl: '' } : {}),
-                        }))
-                      }
-                      className="rounded border-slate-600"
-                    />
-                    禁止百度网盘同步
-                  </label>
-                </div>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-slate-400">迅雷网盘链接</span>
-                  <input
-                    value={form.xunleiUrl}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, xunleiUrl: e.target.value }))
-                    }
-                    placeholder="https://pan.xunlei.com/s/...?pwd=xxxx"
-                    className="font-mono-code w-full rounded-lg border border-[#242e3d] bg-[#0e131b] px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
-                  />
-                </label>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-slate-400">百度网盘链接</span>
-                  <input
-                    disabled={form.baiduBlocked}
-                    value={form.baiduUrl}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, baiduUrl: e.target.value }))
-                    }
-                    placeholder="https://pan.baidu.com/s/...?pwd=xxxx"
-                    className="font-mono-code w-full rounded-lg border border-[#242e3d] bg-[#0e131b] px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none disabled:opacity-50"
                   />
                 </label>
               </div>

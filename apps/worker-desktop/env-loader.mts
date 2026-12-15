@@ -11,16 +11,13 @@ const BUNDLED_ENV_KEY_PATTERNS = [
   /^WORKER_SUMMARY_LOCALES$/,
   /^DATABASE_URL$/,
   /^GITHUB_TOKEN$/,
-  /^GITHUB_DOWNLOAD_PROXY$/,
-  /^CHROME_PATH$/,
-  /^BAIDU_/,
-  /^XUNLEI_/,
   /^AI_/,
   /^PHOENIX_COLLECTOR_ENDPOINT$/,
   /^PHOENIX_API_KEY$/,
 ];
 
 export function isAllowedBundledEnvKey(key: string): boolean {
+  if (/^(?:AI_)?(?:BAIDU|XUNLEI|PAN123|BYPY)_/.test(key)) return false;
   return BUNDLED_ENV_KEY_PATTERNS.some((re) => re.test(key));
 }
 

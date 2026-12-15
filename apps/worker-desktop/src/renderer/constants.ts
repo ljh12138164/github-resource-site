@@ -1,5 +1,4 @@
 import {
-  CloudUpload,
   Compass,
   FileText,
   Package,
@@ -10,15 +9,11 @@ import type {
   QueueName,
   WorkerPhase,
 } from '@openpick/worker-core/status';
-import type {
-  XunleiAuthState,
-  XunleiPhase,
-} from '@openpick/worker-core/xunlei-runner';
 
-export const WORKER_PHASE_META: Record<
+export const WORKER_PHASE_META: Partial<Record<
   WorkerPhase,
   { label: string; badge: string }
-> = {
+>> = {
   starting: {
     label: '启动中',
     badge: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
@@ -39,10 +34,6 @@ export const WORKER_PHASE_META: Record<
     label: 'AI 总结打标',
     badge: 'bg-violet-500/15 text-violet-300 border-violet-500/40',
   },
-  baidu: {
-    label: '百度网盘上传',
-    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
-  },
   sleeping: {
     label: '休眠待命',
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
@@ -57,47 +48,6 @@ export const WORKER_PHASE_META: Record<
   },
 };
 
-export const XUNLEI_PHASE_META: Record<
-  XunleiPhase,
-  { label: string; badge: string }
-> = {
-  idle: {
-    label: '待命',
-    badge: 'bg-slate-500/15 text-slate-300 border-slate-500/35',
-  },
-  running: {
-    label: '上传/同步中',
-    badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40',
-  },
-  sleeping: {
-    label: '休眠等待',
-    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
-  },
-  stopping: {
-    label: '停止中',
-    badge: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
-  },
-  stopped: {
-    label: '已停止',
-    badge: 'bg-slate-500/15 text-slate-300 border-slate-500/35',
-  },
-  failed: {
-    label: '异常已停止',
-    badge: 'bg-rose-500/15 text-rose-300 border-rose-500/45',
-  },
-};
-
-export const XUNLEI_AUTH_META: Record<
-  XunleiAuthState,
-  { label: string; cls: string }
-> = {
-  idle: { label: '未检查', cls: 'text-slate-400' },
-  checking: { label: '检查中', cls: 'text-sky-300' },
-  logged_in: { label: '已登录', cls: 'text-emerald-400' },
-  recovering: { label: '自动登录恢复中', cls: 'text-amber-300' },
-  challenge: { label: '等待人工验证', cls: 'text-rose-300' },
-  error: { label: '鉴权异常', cls: 'text-rose-400' },
-};
 
 export const QUEUE_META: Array<{
   key: QueueName;
@@ -108,7 +58,6 @@ export const QUEUE_META: Array<{
   { key: 'packages', title: '安装包同步', icon: Package },
   { key: 'readmes', title: 'README 补拉', icon: FileText },
   { key: 'summarize', title: 'AI 总结打标', icon: Sparkles },
-  { key: 'baidu', title: '百度网盘上传', icon: CloudUpload },
 ];
 
 export const STATUS_LABEL: Record<QueueItemStatus, string> = {

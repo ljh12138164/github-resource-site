@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OpenPick Worker",
+  "version": "1.0.0",
+  "identifier": "cn.openpick.worker",
+  "build": {
+    "beforeDevCommand": "node scripts/build-tauri-sidecar.mjs && vite --config vite.renderer.config.mts --host 127.0.0.1 --port 1420 --strictPort",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "node scripts/build-tauri-sidecar.mjs && vite build --config vite.renderer.config.mts --outDir dist-tauri",
+    "frontendDist": "../dist-tauri"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OpenPick Worker 综合控制台",
+        "width": 1380,
+        "height": 900,
+        "minWidth": 1020,
+        "minHeight": 680
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; connect-src ipc: http://ipc.localhost; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'self'",
+      "capabilities": ["main-local"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "externalBin": ["binaries/openpick-worker-sidecar"],
+    "icon": ["../assets/icon.png", "../assets/icon.icns"]
+  }
+}
