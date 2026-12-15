@@ -1,0 +1,116 @@
+[
+  {
+    "slug": "localsend",
+    "name": "LocalSend",
+    "category": "文件传输",
+    "tags": ["文件传输", "网络工具"],
+    "summary": "在局域网里跨设备传文件与文本，不依赖外网文件服务器。",
+    "aiSummary": "### 核心定位\n\nLocalSend 是一款免费开源的跨平台局域网传输工具，支持在同一 Wi-Fi 或局域网设备间直接传输文件与文本。\n\n### 核心优势\n\n- **免外网与账号**：无需注册或借助云端中转。\n- **全平台互通**：兼容 Windows、macOS、Linux、Android 与 iOS。",
+    "description": "LocalSend 用于同一局域网内的设备之间分享文件与文本。\n\n常见用法\n1. 在发送和接收设备安装对应系统的官方版本。\n2. 确认两台设备连在同一个局域网内。\n3. 选好文件与接收设备，在接收端确认即可。\n\n下载前请核对系统和架构，并保留原始安装包里的许可证与第三方声明。",
+    "repositoryUrl": "https://github.com/localsend/localsend",
+    "license": "Apache-2.0",
+    "platform": "Windows / macOS / Linux / Android / iOS",
+    "version": "v1.18.2",
+    "officialUrl": "https://github.com/localsend/localsend/releases/tag/v1.18.2",
+    "translations": {
+      "en": {
+        "summary": "Share files and text across devices on your local network without internet servers.",
+        "shortRole": "LAN File Transfer",
+        "aiSummary": "### Overview\n\nLocalSend is a free, open-source cross-platform tool for sharing files and text securely over a local Wi-Fi network without internet access or external servers.\n\n### Key Capabilities\n\n- **Offline & Zero Accounts**: Transfers stay directly on your LAN.\n- **Cross-Platform**: Works seamlessly across Windows, macOS, Linux, Android, and iOS."
+      },
+      "ja": {
+        "summary": "インターネットや外部サーバーを使わず、同一LAN内の端末間でファイルやテキストを共有できます。",
+        "shortRole": "LANファイル共有",
+        "aiSummary": "### 概要\n\nLocalSend は、インターネット接続や外部サーバーを使わずに同一 Wi-Fi / LAN 内の端末間でファイルとテキストを安全にやり取りできる無料オープンソースアプリです。\n\n### 主な特徴\n\n- **オフライン完結・登録不要**：通信はローカルネットワーク内で直接完結します。\n- **マルチプラットフォーム**：Windows・macOS・Linux・Android・iOS に対応しています。"
+      },
+      "ko": {
+        "summary": "인터넷이나 외부 서버 없이 로컬 네트워크에서 기기 간 파일과 텍스트를 공유합니다.",
+        "shortRole": "LAN 파일 공유",
+        "aiSummary": "### 개요\n\nLocalSend는 인터넷이나 외부 중계 서버 없이 같은 Wi-Fi 및 로컬 네트워크 안에서 기기 간 파일과 텍스트를 직접 주고받는 무료 오픈소스 도구입니다.\n\n### 주요 특징\n\n- **계정 불필요·로컬 전송**: 모든 전송이 로컬 네트워크에서 직접 이루어집니다.\n- **크로스 플랫폼 지원**: Windows, macOS, Linux, Android, iOS를 지원합니다."
+      },
+      "es": {
+        "summary": "Comparte archivos y texto entre dispositivos de tu red local sin internet ni servidores externos.",
+        "shortRole": "Transferencia LAN",
+        "aiSummary": "### Descripción\n\nLocalSend es una herramienta gratuita y open source para enviar archivos y texto de forma segura en tu red local sin depender de internet ni servidores externos.\n\n### Ventajas clave\n\n- **Sin cuentas ni nube**: Transferencia directa dentro de tu red Wi-Fi.\n- **Multiplataforma**: Compatible con Windows, macOS, Linux, Android e iOS."
+      },
+      "de": {
+        "summary": "Dateien und Texte im lokalen Netzwerk direkt zwischen Geräten teilen – ohne Internet oder Cloud-Server.",
+        "shortRole": "LAN-Dateitransfer",
+        "aiSummary": "### Überblick\n\nLocalSend ist ein kostenloses Open-Source-Tool zum direkten Teilen von Dateien und Texten im lokalen WLAN ohne Internetverbindung oder Cloud-Server.\n\n### Kernfunktionen\n\n- **Ohne Konto & offline**: Direkte Übertragung innerhalb deines lokalen Netzwerks.\n- **Plattformübergreifend**: Läuft auf Windows, macOS, Linux, Android und iOS."
+      }
+    },
+    "published": true
+  },
+  {
+    "slug": "flow-launcher",
+    "name": "Flow Launcher",
+    "category": "办公效率",
+    "tags": ["快捷启动", "文件搜索", "系统工具"],
+    "summary": "用键盘快速搜应用、本地文件和扩展插件，支持 Windows。",
+    "description": "Flow Launcher 是 Windows 上的开源快捷启动器。\n\n常见用法\n1. 从官方发布页下载适合系统的安装包。\n2. 安装后在设置里确认呼出快捷键。\n3. 输入应用名或文件名就能直接检索。\n\n第三方插件各有独立来源与权限要求，安装前请留意说明。",
+    "repositoryUrl": "https://github.com/Flow-Launcher/Flow.Launcher",
+    "license": "MIT",
+    "platform": "Windows",
+    "version": "v2.1.4",
+    "officialUrl": "https://github.com/Flow-Launcher/Flow.Launcher/releases/tag/v2.1.4",
+    "translations": {
+      "en": {
+        "summary": "Keyboard-driven quick launcher to search apps, files, and community plugins on Windows.",
+        "shortRole": "Windows App Launcher"
+      },
+      "ja": {
+        "summary": "キーボード操作でアプリ、ローカルファイル、コミュニティプラグインを素早く検索できるWindows向けランチャー。",
+        "shortRole": "Windowsランチャー"
+      },
+      "ko": {
+        "summary": "키보드 단축키로 앱, 로컬 파일, 플러그인을 빠르게 검색하는 Windows용 오픈소스 런처입니다.",
+        "shortRole": "Windows 앱 런처"
+      },
+      "es": {
+        "summary": "Lanzador rápido por teclado para buscar aplicaciones, archivos y complementos en Windows.",
+        "shortRole": "Lanzador para Windows"
+      },
+      "de": {
+        "summary": "Tastaturgestützter Schnellstarter zum Durchsuchen von Apps, Dateien und Community-Plugins unter Windows.",
+        "shortRole": "Windows App-Launcher"
+      }
+    },
+    "published": true
+  },
+  {
+    "slug": "notepad4",
+    "name": "Notepad4",
+    "category": "开发工具",
+    "tags": ["文本编辑器", "开发工具"],
+    "summary": "轻量级 Windows 文本与代码编辑器，支持语法高亮、代码折叠与多种字符编码。",
+    "description": "Notepad4 基于 Scintilla，适合日常查看文本、配置文件与代码。\n\n常见用法\n1. 从官方发布页选好对应系统架构和语言的压缩包。\n2. 解压到独立文件夹后运行程序。\n3. 打开文件后按需要切换字符编码和高亮语言。\n\n较新版本可能不再支持部分过旧的 Windows 系统，兼容范围以该版本发布说明为准。原始发行里的组件许可需一并保留。",
+    "repositoryUrl": "https://github.com/zufuliu/notepad4",
+    "license": "BSD-3-Clause（含组件声明）",
+    "platform": "Windows",
+    "version": "v26.10r6392",
+    "officialUrl": "https://github.com/zufuliu/notepad4/releases/tag/v26.10r6392",
+    "translations": {
+      "en": {
+        "summary": "Lightweight native Windows text and source code editor with syntax highlighting and encoding tools.",
+        "shortRole": "Lightweight Code Editor"
+      },
+      "ja": {
+        "summary": "シンタックスハイライトや文字コード変換に対応した軽快なWindows向けテキスト・コードエディタ。",
+        "shortRole": "軽量コードエディタ"
+      },
+      "ko": {
+        "summary": "구문 강조와 인코딩 변환을 지원하는 가벼운 네이티브 Windows 텍스트 및 코드 편집기입니다.",
+        "shortRole": "경량 코드 편집기"
+      },
+      "es": {
+        "summary": "Editor nativo ligero de texto y código para Windows con resaltado de sintaxis y herramientas de codificación.",
+        "shortRole": "Editor de código ligero"
+      },
+      "de": {
+        "summary": "Leichtgewichtiger nativer Windows-Text- und Code-Editor mit Syntaxhervorhebung und Kodierungstools.",
+        "shortRole": "Schlanker Code-Editor"
+      }
+    },
+    "published": true
+  }
+]

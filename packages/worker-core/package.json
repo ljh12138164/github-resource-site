@@ -1,0 +1,41 @@
+{
+  "name": "@openpick/worker-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/worker-exports.ts",
+    "./config": "./src/config.ts",
+    "./discover": "./src/discover.ts",
+    "./index": "./src/index.ts",
+    "./logger": "./src/logger.ts",
+    "./media-rehost": "./src/media-rehost.ts",
+    "./remote-http": "./src/remote-http.ts",
+    "./review": "./src/review.ts",
+    "./runner": "./src/runner.ts",
+    "./state-db": "./src/state-db.ts",
+    "./status": "./src/status.ts",
+    "./status-ui": "./src/status-ui.ts",
+    "./tasks": "./src/tasks.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openpick/server-core": "workspace:*",
+    "@openpick/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.77.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "^0.35.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

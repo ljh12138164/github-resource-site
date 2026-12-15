@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="chassis" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b1d22"/>
+      <stop offset="100%" stop-color="#0e0f12"/>
+    </linearGradient>
+    <filter id="cardShadow" x="56" y="64" width="912" height="920" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#000000" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <!-- macOS 标准留白圆角主卡片（100..924 = 824x824） -->
+  <g filter="url(#cardShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#chassis)"/>
+  </g>
+  <rect x="108" y="108" width="808" height="808" rx="178" stroke="#f3efe6" stroke-opacity="0.1" stroke-width="10"/>
+
+  <!-- 软架 SoftRack 标志：与 apps/web/public/favicon.svg 同一 64 栅格，缩放 12.875 -->
+  <g transform="translate(100 100) scale(12.875)">
+    <rect x="12" y="14" width="32" height="9" rx="2.5" fill="#353942"/>
+    <circle cx="16.5" cy="18.5" r="1.6" fill="#4ade80"/>
+    <rect x="12" y="27.5" width="32" height="9" rx="2.5" fill="#0c0d10" stroke="#f3efe6" stroke-opacity="0.1" stroke-width="0.6"/>
+    <rect x="21" y="27.5" width="31" height="9" rx="2.5" fill="#ff5a1f"/>
+    <rect x="44.5" y="30.5" width="4.5" height="3" rx="1.5" fill="#121316" fill-opacity="0.55"/>
+    <rect x="12" y="41" width="32" height="9" rx="2.5" fill="#353942"/>
+    <circle cx="16.5" cy="45.5" r="1.6" fill="#4ade80"/>
+  </g>
+</svg>

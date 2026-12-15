@@ -1,0 +1,18 @@
+{
+  "name": "软架 SoftRack · 开源软件精选",
+  "short_name": "软架",
+  "description": "精选 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文介绍与GitHub 官方下载入口。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121316",
+  "theme_color": "#121316",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/favicon.svg?v=2",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

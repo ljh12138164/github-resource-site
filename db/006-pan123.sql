@@ -1,0 +1,5 @@
+ALTER TABLE software
+  ADD COLUMN IF NOT EXISTS "pan123Url" text NOT NULL DEFAULT '';
+
+ALTER TABLE software_packages
+  ADD COLUMN IF NOT EXISTS "pan123Url" text NOT NULL DEFAULT '';

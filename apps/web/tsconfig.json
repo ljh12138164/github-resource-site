@@ -1,0 +1,11 @@
+{
+  "extends": "nitro/tsconfig",
+  "compilerOptions": {
+    "strict": true,
+    "jsx": "react-jsx",
+    "types": ["vite/client", "node"],
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["src", "server", "vite.config.ts", "nitro.config.ts"]
+}

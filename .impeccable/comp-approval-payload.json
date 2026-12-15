@@ -1,0 +1,43 @@
+{
+  "title": "批准 Emigre 点阵字样刊的构图方案",
+  "question": "已基于你选定的「Emigre 点阵字样刊」视觉世界生成 3 套不同布局拓扑的首屏构图方案。请选出作为施工蓝图的一套（或在下方意见栏补充：希望保留哪些细节、哪些元素显得违和、是否需要微调或组合）。",
+  "options": [
+    {
+      "id": "comp-1-ledger",
+      "label": "方案 1 · 样刊总账目录（Ledger）",
+      "kicker": "COMP 01",
+      "lineage": "Emigre Bitmap Specimen · 单列结构化总表",
+      "thesis": "左上大号点阵英文字样 OPEN SOURCE + 网点版块建立品牌记忆，右侧紧接检索与分类条，下方全宽 1px 分割软件总账列表（注：如批准此方案，实际编码时将把「网盘整理中」改为柔和虚线描边，主按钮保留给官方发布页/详情）。",
+      "palette": ["#F2F0EB", "#0A0A0A", "#E5011A"],
+      "materials": ["新闻纸底 #F2F0EB", "1px 实线网格", "60LPI 网点肌理", "阶梯像素角按钮"],
+      "viewport": "52px 顶栏（OSS.INDEX + 点阵/平滑开关）-> 双区头图筛选带 -> 01/02/03 全宽单列软件目录总表。",
+      "risk": "若条目数量增多，首屏字样头图会略占高度；需严格控制头图压缩在 ~160px 以内。",
+      "hero": ".impeccable/mocks/comp-1-ledger.png"
+    },
+    {
+      "id": "comp-2-split",
+      "label": "方案 2 · 三栏样刊工作台（Split Workbench）",
+      "kicker": "COMP 02",
+      "lineage": "Emigre Bitmap Specimen · 左侧分类轨 + 中栏索引 + 右栏实时检验单",
+      "thesis": "桌面端最高效的三栏联动：左栏固定分类索引与 9×9 点阵图章，中栏紧凑列表带阶梯红框选中态，右栏即时显示官方下载、网盘状态、使用步骤与 SHA-256 入口。",
+      "palette": ["#F2F0EB", "#0A0A0A", "#E5011A"],
+      "materials": ["新闻纸底 #F2F0EB", "三栏 1px 隔断线", "9×9 点阵矩阵", "阶梯像素选中边框"],
+      "viewport": "52px 顶栏（内置 / 快捷键检索）-> 左 22% 分类索引 | 中 42% 工具列表 | 右 36% 实时规格检验区。",
+      "risk": "桌面端扫描效率最高，但需注意手机窄屏时自动降级为单栏列表 + 详情页跳转，避免三栏挤压。",
+      "hero": ".impeccable/mocks/comp-2-split.png"
+    },
+    {
+      "id": "comp-3-modular",
+      "label": "方案 3 · 三列模块栅格板（Modular Matrix）",
+      "kicker": "COMP 03",
+      "lineage": "Emigre Bitmap Specimen · 紧凑过滤条 + 等宽模块卡片矩阵",
+      "thesis": "继承参考图底部 01/02/03 模块卡片结构：顶部紧凑呈现检索框与分类切换条，下方 3 列等宽直角边框卡片同屏平铺，每张带独立编号、网点角标与完整元信息。",
+      "palette": ["#F2F0EB", "#0A0A0A", "#E5011A"],
+      "materials": ["新闻纸底 #F2F0EB", "等宽直角模块框", "60LPI 网点角标", "阶梯像素按钮"],
+      "viewport": "52px 顶栏 -> 紧凑 CURATED TOOLS 检索分类横条 -> 3 列等宽软件模块卡栅格。",
+      "risk": "卡片简介需严格限行（2-3 行）以保持同行卡片底部动作条齐平；长列表时纵向浏览不如单列紧凑。",
+      "hero": ".impeccable/mocks/comp-3-modular.png"
+    }
+  ],
+  "steer": true
+}

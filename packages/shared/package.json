@@ -1,0 +1,26 @@
+{
+  "name": "@openpick/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./i18n": "./src/i18n.ts",
+    "./media": "./src/media.ts",
+    "./release-packages": "./src/release-packages.ts",
+    "./repository": "./src/repository.ts",
+    "./software": "./src/software.ts",
+    "./taxonomy-i18n": "./src/taxonomy-i18n.ts",
+    "./worker": "./src/worker.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "typescript": "7.0.2"
+  }
+}

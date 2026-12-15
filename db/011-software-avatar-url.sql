@@ -1,0 +1,1 @@
+ALTER TABLE software ADD COLUMN IF NOT EXISTS "avatarUrl" text NOT NULL DEFAULT '';

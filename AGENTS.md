@@ -1,0 +1,8 @@
+This is a [Nitro](https://nitro.build) v3 server project (built on H3 v2). Nitro v3 differs a lot from v2 and your knowledge is likely outdated: read https://nitro.build/llms.txt (index of Markdown docs), especially `docs/utils.md` (imports) and `docs/migration.md` (v2 differences).
+
+- `apps/web/server/` is the server directory (`serverDir`); create subdirectories as needed: `api/` (routes under `/api`), `routes/`, `middleware/`, `plugins/` and `assets/` (server assets). File paths map to URLs: `apps/web/server/api/users/[id].get.ts` is `GET /api/users/:id`.
+- `apps/web/public/` holds static files; `apps/web/src/` holds the React 19 SSR/client app (`entry-server.tsx` + `entry-client.tsx`).
+- No auto-imports: import `defineHandler`, `HTTPError`, ... from `"nitro"`, H3 utilities (`getQuery`, `readBody`, ...) from `"nitro/h3"`, and your own helpers with relative imports or `@openpick/*` workspace packages.
+- Handlers receive an H3 v2 event (`event.req` is a web `Request`, `event.url` a `URL`) and return JSON, a string or a `Response`.
+- Local dev startup (IMPORTANT): SSR routes query PostgreSQL on `127.0.0.1:55432` and will 500 if Postgres is stopped. Always start local dev in one shot with `pnpm dev` (automatically runs `pnpm setup` → `pnpm db:up` → `pnpm db:init` → Vite at `http://localhost:3000`). Do NOT launch `vite` / `pnpm --filter @openpick/web dev` directly without ensuring Postgres is up first.
+- Testing: `pnpm typecheck`, `pnpm test`, `pnpm build:web`. `npx nitro fetch /api/hello` sends one request to the server sources (or to the running dev server) and prints the response.

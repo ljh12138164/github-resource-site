@@ -1,0 +1,48 @@
+{
+  "allowUncovered": true,
+  "regions": [
+    { "id": "brand-mark", "kind": "text", "grid": "A0:B0", "note": "OSS.INDEX display brand title" },
+    { "id": "brand-sub", "kind": "text", "grid": "C0:D0", "note": "开源软件精选 subtitle in top bar" },
+    { "id": "nav-catalog", "kind": "control", "grid": "F0:G0", "note": "软件目录 top navigation link" },
+    { "id": "nav-admin", "kind": "control", "grid": "H0:H0", "note": "资源管理 top navigation link" },
+    { "id": "mode-toggle", "kind": "control", "grid": "I0:J0", "note": "[ 点阵 / 平滑 ] typography mode switch button" },
+
+    { "id": "hero-headline", "kind": "text", "grid": "A1:C2", "note": "OPEN SOURCE two-line pixel display headline" },
+    { "id": "hero-subtitle", "kind": "text", "grid": "A3:C3", "note": "GitHub 开源软件精选目录 subtitle" },
+    { "id": "hero-halftone", "kind": "plate", "grid": "D1:E3", "box": { "x": 0.331, "y": 0.087, "w": 0.129, "h": 0.304 }, "note": "60LPI halftone dot-matrix density gradient graphic panel on newsprint ground" },
+
+    { "id": "search-input", "kind": "control", "grid": "E1:I1", "note": "搜索软件名称或用途... search input field" },
+    { "id": "search-submit", "kind": "control", "grid": "I1:J1", "note": "检索 stepped vermilion primary submit button" },
+    { "id": "filter-all", "kind": "control", "grid": "E2:F3", "note": "全部 3 active category filter tab" },
+    { "id": "filter-transfer", "kind": "control", "grid": "F2:G3", "note": "文件传输 1 category filter tab" },
+    { "id": "filter-office", "kind": "control", "grid": "H2:H3", "note": "办公效率 1 category filter tab" },
+    { "id": "filter-dev", "kind": "control", "grid": "I2:J3", "note": "开发工具 1 category filter tab" },
+
+    { "id": "row1-index", "kind": "text", "grid": "A4:A5", "box": { "x": 0.014, "y": 0.482, "w": 0.034, "h": 0.044 }, "note": "01 row index number" },
+    { "id": "row1-halftone", "kind": "plate", "grid": "A4:B5", "box": { "x": 0.066, "y": 0.442, "w": 0.083, "h": 0.132 }, "note": "halftone diagonal gradient square motif for row 01" },
+    { "id": "row1-title", "kind": "text", "grid": "B4:D4", "note": "LocalSend pixel software title" },
+    { "id": "row1-summary", "kind": "text", "grid": "B5:E5", "note": "在局域网内跨设备传输文件，不依赖外部文件服务器。" },
+    { "id": "row1-meta", "kind": "text", "grid": "F4:F5", "note": "v1.18.2 Apache-2.0 version and license metadata" },
+    { "id": "row1-cat", "kind": "text", "grid": "G4:H5", "note": "文件传输 · 跨平台 category and platform metadata" },
+    { "id": "row1-btn-official", "kind": "control", "grid": "I4:J4", "note": "官方发布页 ↗ official download button" },
+    { "id": "row1-btn-mirror", "kind": "control", "grid": "I5:J5", "note": "网盘整理中 mirror status indicator" },
+
+    { "id": "row2-index", "kind": "text", "grid": "A6:A7", "box": { "x": 0.014, "y": 0.682, "w": 0.034, "h": 0.044 }, "note": "02 row index number" },
+    { "id": "row2-halftone", "kind": "plate", "grid": "A6:B7", "box": { "x": 0.070, "y": 0.629, "w": 0.077, "h": 0.126 }, "note": "9x9 dot-matrix grid square motif for row 02" },
+    { "id": "row2-title", "kind": "text", "grid": "B6:D6", "note": "Flow Launcher pixel software title" },
+    { "id": "row2-summary", "kind": "text", "grid": "B7:E7", "note": "使用键盘搜索应用、文件和插件提供的内容。" },
+    { "id": "row2-meta", "kind": "text", "grid": "F6:F7", "note": "v2.1.4 MIT version and license metadata" },
+    { "id": "row2-cat", "kind": "text", "grid": "G6:H7", "note": "办公效率 · Windows category and platform metadata" },
+    { "id": "row2-btn-official", "kind": "control", "grid": "I6:J6", "note": "官方发布页 ↗ official download button" },
+    { "id": "row2-btn-mirror", "kind": "control", "grid": "I7:J7", "note": "网盘整理中 mirror status indicator" },
+
+    { "id": "row3-index", "kind": "text", "grid": "A8:A9", "box": { "x": 0.014, "y": 0.882, "w": 0.034, "h": 0.044 }, "note": "03 row index number" },
+    { "id": "row3-halftone", "kind": "plate", "grid": "A8:B9", "box": { "x": 0.067, "y": 0.816, "w": 0.083, "h": 0.133 }, "note": "diagonal halftone density square motif for row 03" },
+    { "id": "row3-title", "kind": "text", "grid": "B8:D8", "note": "Notepad4 pixel software title" },
+    { "id": "row3-summary", "kind": "text", "grid": "B9:E9", "note": "轻量的 Windows 文本编辑器，支持语法高亮、代码折叠和编码处理。" },
+    { "id": "row3-meta", "kind": "text", "grid": "F8:F9", "note": "v26.10r6392 BSD-3-Clause version and license metadata" },
+    { "id": "row3-cat", "kind": "text", "grid": "G8:H9", "note": "开发工具 · Windows category and platform metadata" },
+    { "id": "row3-btn-official", "kind": "control", "grid": "I8:J8", "note": "官方发布页 ↗ official download button" },
+    { "id": "row3-btn-mirror", "kind": "control", "grid": "I9:J9", "note": "网盘整理中 mirror status indicator" }
+  ]
+}

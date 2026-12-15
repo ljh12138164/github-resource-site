@@ -1,0 +1,10 @@
+{
+  "extends": "./packages/typescript-config/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": false,
+    "types": ["node"]
+  },
+  "include": ["tests/api.test.ts", "tests/catalog.test.ts", "tests/mcp.test.ts", "tests/rpc.types.ts", "tests/worker-desktop.test.ts"]
+}

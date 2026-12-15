@@ -1,0 +1,101 @@
+name: CI and Deploy
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: resource
+          POSTGRES_PASSWORD: ci-local-test-only
+          POSTGRES_DB: resource_site
+        ports:
+          - 55432:5432
+        options: --health-cmd "pg_isready -U resource -d resource_site" --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Initialize isolated test database
+        run: |
+          printf '%s\n' 'DATABASE_URL=postgres://resource:ci-local-test-only@127.0.0.1:55432/resource_site' 'ADMIN_TOKEN=ci-test-token-only' > .env
+          pnpm db:init
+      - run: pnpm test
+      - run: pnpm test:db
+      - run: pnpm build
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: pnpm test:production
+      - name: Check deployment shell scripts
+        run: |
+          python3 deploy/server/test-release-packaging.py
+          bash -n deploy/server/deploy-openpick
+          bash -n deploy/server/openpick-deploy-gate
+          shellcheck deploy/server/deploy-openpick deploy/server/openpick-deploy-gate
+      - name: Build release image
+        run: docker build --tag "github-resource-site:sha-${GITHUB_SHA}" .
+      - name: Package release bundle
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          docker save "github-resource-site:sha-${GITHUB_SHA}" -o image.tar
+          tar -czf openpick-release.tar.gz \
+            image.tar \
+            deploy/compose.yaml \
+            deploy/server/deploy-openpick \
+            deploy/server/openpick-deploy-gate \
+            deploy/server/openpick-deploy.sudoers \
+            deploy/server/software.ljhboard.cn.conf
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: openpick-release
+          path: openpick-release.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: openpick-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: openpick-release
+      - name: Deploy on Alibaba Cloud ECS
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_SSH_KEY" && test -n "$DEPLOY_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/openpick_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/openpick_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "openpick-deploy@$DEPLOY_HOST" "deploy sha-${GITHUB_SHA}" < openpick-release.tar.gz
+      - name: Verify public endpoint
+        if: vars.PUBLIC_URL != ''
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          curl -fsS --retry 5 --retry-all-errors --max-time 10 "${PUBLIC_URL%/}/api/ready"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "${PUBLIC_URL%/}/admin")" = 404

@@ -1,0 +1,133 @@
+[
+  [
+    "不用网盘，在同一个 Wi-Fi 下把手机里的照片传给电脑",
+    "localsend"
+  ],
+  [
+    "Transfer files between two devices on my home network",
+    "localsend"
+  ],
+  [
+    "Windows 上光用键盘就能搜文件和启动软件",
+    "flow-launcher"
+  ],
+  [
+    "记事本打开代码时我想要语法高亮",
+    "notepad4"
+  ],
+  [
+    "把一个网址打包成独立的桌面程序",
+    "pake"
+  ],
+  [
+    "想让一只猫在桌面跟着我的键盘敲",
+    "bongocat"
+  ],
+  [
+    "长视频自动剪成能发出去的短片还带字幕",
+    "autoclip"
+  ],
+  [
+    "网易云和 QQ 音乐的歌能在一个播放器听吗",
+    "listen1-desktop"
+  ],
+  [
+    "Spotify desktop client written in Rust",
+    "spotifast"
+  ],
+  [
+    "我想把知识库里的笔记按树状层级整理",
+    "trilium"
+  ],
+  [
+    "想把剪贴板截图自动上传到图床",
+    "picgo"
+  ],
+  [
+    "多个设备不用登录账号同步复制的文字",
+    "uniclipboard"
+  ],
+  [
+    "桌面用 SFTP 看文件，还要能 SSH",
+    "netcatty"
+  ],
+  [
+    "想用鼠标管理 Android 的 ADB 功能",
+    "aya",
+    "scrcpy-gui"
+  ],
+  [
+    "电脑桌面换动态壁纸",
+    "sucrose"
+  ],
+  [
+    "Terminal tool to download videos from lots of websites",
+    "yt-dlp"
+  ],
+  [
+    "Windows 任务栏上显示我家这边的天气",
+    "trayweather"
+  ],
+  [
+    "清理 C 盘缓存垃圾",
+    "bleachbit"
+  ],
+  [
+    "远程帮家人操作另一台电脑",
+    "rustdesk"
+  ],
+  [
+    "多个 ISO 放一个 U 盘里，启动时选哪个系统",
+    "ventoy"
+  ],
+  [
+    "电脑录屏并直播",
+    "obs-studio",
+    "openscreen"
+  ],
+  [
+    "把安卓手机投屏到电脑上还能用鼠标操作",
+    "scrcpy",
+    "scrcpy-gui"
+  ],
+  [
+    "几台设备的文件夹需要自动同步",
+    "syncthing"
+  ],
+  [
+    "A desktop editor for flowcharts and architecture diagrams",
+    "drawio-desktop"
+  ],
+  [
+    "管理多个 AI 编程工具的模型供应商配置",
+    "cc-switch"
+  ],
+  [
+    "想在本地生成 AI 音乐还能改谱",
+    "yue2-studio"
+  ],
+  [
+    "LocalSend",
+    "localsend"
+  ],
+  [
+    "Notepad4",
+    "notepad4"
+  ],
+  [
+    "RustDesk",
+    "rustdesk"
+  ],
+  [
+    "OBS Studio",
+    "obs-studio"
+  ],
+  [
+    "Ventoy",
+    "ventoy"
+  ],
+  [
+    "PicGo",
+    "picgo"
+  ]
+]

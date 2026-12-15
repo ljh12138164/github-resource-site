@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STACK=/opt/stacks/openpick
+NGINX_BIN=/www/server/nginx/sbin/nginx
+NGINX_CONF=/www/server/nginx/conf/nginx.conf
+NGINX_SITE_CONF=/www/server/panel/vhost/nginx/software.ljhboard.cn.conf
+TAG=${1:-}
+
+if [[ $# -ne 1 || ! "$TAG" =~ ^sha-[0-9a-f]{40}$ ]]; then
+  printf 'Invalid release tag.\n' >&2
+  exit 2
+fi
+
+test -s "$STACK/.env"
+cd "$STACK"
+
+exec 9>/run/lock/openpick-deploy.lock
+flock -n 9 || exit 3
+
+mkdir -p "$STACK/.tmp"
+chmod 700 "$STACK/.tmp"
+TEMP=$(mktemp -d "$STACK/.tmp/openpick-release.XXXXXX")
+trap 'rm -rf "$TEMP"' EXIT
+
+FILES=(
+  image.tar
+  deploy/compose.yaml
+  deploy/server/deploy-openpick
+  deploy/server/openpick-deploy-gate
+  deploy/server/openpick-deploy.sudoers
+  deploy/server/software.ljhboard.cn.conf
+)
+
+# Consume the SSH stream once. Never use archive paths before checking the allowlist.
+gzip -dc | python3 -I -c '
+import shutil
+import sys
+import tarfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+pending = set(sys.argv[2:])
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|", bufsize=65536) as archive:
+    for entry in archive:
+        if entry.name not in pending or entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+            sys.exit("Unexpected, duplicate or non-regular release entry")
+        pending.remove(entry.name)
+        target = root / entry.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.extractfile(entry) as source, target.open("xb") as output:
+            shutil.copyfileobj(source, output, 65536)
+# Drain tar padding so gzip verifies the trailer and pipefail detects truncation.
+while sys.stdin.buffer.read(65536):
+    pass
+if pending:
+    sys.exit("Incomplete release bundle")
+' "$TEMP" "${FILES[@]}"
+bash -n "$TEMP/deploy/server/deploy-openpick"
+bash -n "$TEMP/deploy/server/openpick-deploy-gate"
+visudo -cf "$TEMP/deploy/server/openpick-deploy.sudoers"
+
+docker load -i "$TEMP/image.tar"
+docker image inspect "github-resource-site:$TAG" >/dev/null
+
+# Keep configuration, Nginx vhost, and privileged entrypoints together for rollback.
+mkdir -p "$STACK/backups"
+BACKUP=$(mktemp -d "$STACK/backups/backup-${TAG}.XXXXXX")
+chmod 700 "$BACKUP"
+
+MANAGED=(
+  /usr/local/sbin/deploy-openpick
+  /usr/local/bin/openpick-deploy-gate
+  /etc/sudoers.d/openpick-deploy
+)
+for file in "${MANAGED[@]}"; do
+  cp -p "$file" "$BACKUP/$(basename "$file")"
+done
+
+HAS_PREVIOUS_COMPOSE=0
+if test -f "$STACK/compose.yaml"; then
+  cp -p "$STACK/compose.yaml" "$BACKUP/previous.compose.yaml"
+  HAS_PREVIOUS_COMPOSE=1
+fi
+
+HAS_PREVIOUS_NGINX=0
+if test -f "$NGINX_SITE_CONF"; then
+  cp -p "$NGINX_SITE_CONF" "$BACKUP/previous.nginx.conf"
+  HAS_PREVIOUS_NGINX=1
+fi
+
+PREVIOUS_TAG=''
+if test -f "$STACK/active-image"; then
+  PREVIOUS_TAG=$(tr -d '\r\n' < "$STACK/active-image")
+  if [[ -n "$PREVIOUS_TAG" && ! "$PREVIOUS_TAG" =~ ^sha-[0-9a-f]{40}$ ]]; then
+    printf 'Invalid previous active-image tag.\n' >&2
+    exit 2
+  fi
+fi
+
+healthy() {
+  for _ in {1..30}; do
+    if curl -fsS --max-time 5 http://127.0.0.1:18105/api/ready >/dev/null &&
+       curl -fsS --max-time 10 http://127.0.0.1:18105/ -o /dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+reload_nginx() {
+  "$NGINX_BIN" -t -c "$NGINX_CONF"
+  "$NGINX_BIN" -s reload -c "$NGINX_CONF"
+}
+
+rollback() {
+  trap - ERR
+  docker compose --project-directory "$STACK" logs --tail 50 web >&2 || true
+
+  for file in "${MANAGED[@]}"; do
+    cp -p "$BACKUP/$(basename "$file")" "$file"
+  done
+
+  if [[ "$HAS_PREVIOUS_NGINX" -eq 1 ]]; then
+    install -m 644 "$BACKUP/previous.nginx.conf" "$NGINX_SITE_CONF"
+    reload_nginx || true
+  fi
+
+  if [[ "$HAS_PREVIOUS_COMPOSE" -eq 1 ]]; then
+    install -m 644 "$BACKUP/previous.compose.yaml" "$STACK/compose.yaml"
+  fi
+
+  if [[ -n "$PREVIOUS_TAG" ]]; then
+    IMAGE_TAG="$PREVIOUS_TAG" docker compose --project-directory "$STACK" up -d --no-deps --wait --wait-timeout 90 web
+    healthy || {
+      printf 'Rollback health check failed.\n' >&2
+      exit 5
+    }
+    printf 'Rolled back to %s.\n' "$PREVIOUS_TAG" >&2
+  else
+    docker compose --project-directory "$STACK" stop web || true
+    printf 'Initial release failed; web stopped.\n' >&2
+  fi
+  exit 4
+}
+
+trap rollback ERR
+
+install -m 644 "$TEMP/deploy/compose.yaml" "$STACK/compose.yaml"
+export IMAGE_TAG="$TAG"
+
+docker compose --project-directory "$STACK" up -d --wait --wait-timeout 90 postgres
+docker compose --project-directory "$STACK" run --rm --no-deps web bun scripts/db.mjs
+# Seed anonymous responses before replacing the single web container.
+if [[ -n "$PREVIOUS_TAG" ]]; then
+  for path in '' sitemap.xml robots.txt catalog collections; do
+    curl --noproxy '*' --resolve software.ljhboard.cn:443:127.0.0.1 -kfsS --max-time 4 \
+      "https://software.ljhboard.cn/$path" -o /dev/null || echo "Cache warmup skipped: /$path" >&2
+  done
+fi
+docker compose --project-directory "$STACK" up -d --no-deps --wait --wait-timeout 90 web
+healthy
+
+exec 8>/run/lock/ljhboard-nginx.lock
+flock -w 30 8
+if [[ ! -f "$NGINX_SITE_CONF" ]] || ! cmp -s "$TEMP/deploy/server/software.ljhboard.cn.conf" "$NGINX_SITE_CONF"; then
+  install -m 644 "$TEMP/deploy/server/software.ljhboard.cn.conf" "$NGINX_SITE_CONF"
+  reload_nginx
+else
+  "$NGINX_BIN" -t -c "$NGINX_CONF"
+fi
+
+install -m 755 "$TEMP/deploy/server/deploy-openpick" /usr/local/sbin/deploy-openpick
+install -m 755 "$TEMP/deploy/server/openpick-deploy-gate" /usr/local/bin/openpick-deploy-gate
+install -m 440 "$TEMP/deploy/server/openpick-deploy.sudoers" /etc/sudoers.d/openpick-deploy
+
+printf '%s\n' "$TAG" > "$STACK/active-image.next"
+mv "$STACK/active-image.next" "$STACK/active-image"
+
+trap - ERR
+printf '\nOpenPick is healthy at %s.\n' "$TAG"

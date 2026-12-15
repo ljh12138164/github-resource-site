@@ -1,0 +1,46 @@
+name: github-resource-site
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: resource
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run pnpm setup first}
+      POSTGRES_DB: resource_site
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=20", "-c", "work_mem=2MB"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U resource -d resource_site"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  web:
+    build: .
+    image: github-resource-site:local
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Run pnpm setup first}
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
+      WORKER_MEDIA_LIMIT_CONCURRENCY: ${WORKER_MEDIA_LIMIT_CONCURRENCY:-0}
+      CHAT_EMBED_URL: ${CHAT_EMBED_URL:-}
+      CHAT_LLM_URL: ${CHAT_LLM_URL:-}
+      CHAT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-}
+      CHAT_LLM_FAST_URL: ${CHAT_LLM_FAST_URL:-}
+      CHAT_LLM_FAST_API_KEY: ${CHAT_LLM_FAST_API_KEY:-}
+    ports:
+      - "127.0.0.1:3100:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

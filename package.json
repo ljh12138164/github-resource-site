@@ -1,0 +1,53 @@
+{
+  "name": "github-resource-site",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0+sha512.9d7882d5dc82147ecfc4e062aa34834e0ad0296710a1837a1115ae012127d36b7109e321ac1598a1dd0a65597681b1e99917e12ed0d749eae91187943363beb3",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "pnpm setup && pnpm db:up && pnpm db:init && turbo run dev --filter=@openpick/web",
+    "dev:web": "turbo run dev --filter=@openpick/web",
+    "dev:all": "pnpm setup && pnpm db:up && pnpm db:init && turbo run dev",
+    "dev:worker": "pnpm --filter @openpick/worker-desktop start",
+    "desktop:dev": "pnpm --filter @openpick/worker-desktop start",
+    "desktop:package": "pnpm --filter @openpick/worker-desktop package",
+    "desktop:make": "pnpm --filter @openpick/worker-desktop make",
+    "desktop:tauri:dev": "pnpm --filter @openpick/worker-desktop tauri:dev",
+    "desktop:tauri:build": "pnpm --filter @openpick/worker-desktop tauri:build",
+    "db:up": "docker compose up -d --wait postgres",
+    "wiki:embed": "node --env-file-if-exists=.env scripts/embed-wiki.mjs",
+    "wiki:build": "node --env-file=.env scripts/build-wiki.mjs",
+    "db:init": "node --env-file=.env scripts/db.mjs",
+    "ai:worker:dev": "bun --env-file=.env run packages/worker-core/src/index.ts",
+    "ai:review": "bun run packages/worker-core/src/index.ts --review-dry-run",
+    "pm2:start": "pm2 start ecosystem.config.cjs",
+    "pm2:stop": "pm2 stop ecosystem.config.cjs",
+    "pm2:restart": "pm2 restart ecosystem.config.cjs",
+    "pm2:status": "pm2 status",
+    "pm2:logs": "pm2 logs",
+    "test:db": "node --env-file=.env --test tests/catalog.test.ts",
+    "typecheck": "turbo run typecheck && tsc --noEmit",
+    "test": "node --test tests/api.test.ts tests/mcp.test.ts tests/worker-desktop.test.ts",
+    "test:production": "node --env-file-if-exists=.env --test tests/production.test.mjs",
+    "media:cleanup": "bun --env-file=.env scripts/cleanup-r2-media.ts",
+    "build": "turbo run build",
+    "build:web": "turbo run build --filter=@openpick/web",
+    "preview": "pnpm --filter @openpick/web preview",
+    "start": "pnpm --filter @openpick/web start"
+  },
+  "dependencies": {
+    "@openpick/server-core": "workspace:*",
+    "@openpick/shared": "workspace:*",
+    "@openpick/worker-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "4.13.18",
+    "turbo": "^2.11.13",
+    "typescript": "7.0.2"
+  }
+}
