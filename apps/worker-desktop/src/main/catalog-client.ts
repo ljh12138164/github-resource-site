@@ -167,7 +167,8 @@ export async function createCatalogSoftware(
   let payload: WorkerSoftwareCreateInput = input;
   if (cfg?.rehostMedia) {
     const { siteUrl, workerToken } = resolveRemoteCredentials(cfg);
-    const fetchImpl = cfg.fetchImpl; // Default to the shared uploader’s retry path.
+    // Keep the normal desktop's single attempt; opt-in throttling uses the shared retry path.
+    const fetchImpl = cfg.fetchImpl ?? (process.env.WORKER_MEDIA_LIMIT_CONCURRENCY === '1' ? undefined : fetch);
     const r2PublicUrl = cfg.r2PublicUrl ?? 'https://media.ljhboard.cn';
     const ownerInfo = githubOwnerAvatarInfo(input.repositoryUrl);
     const [rehostedPreview, rehostedAvatar, readmeRes] = await Promise.all([
@@ -240,7 +241,8 @@ export async function updateCatalogSoftware(
   let payload: WorkerSoftwarePatchInput = patch;
   if (cfg?.rehostMedia && (patch.previewImageUrl || patch.avatarUrl || patch.repositoryUrl || patch.readme)) {
     const { siteUrl, workerToken } = resolveRemoteCredentials(cfg);
-    const fetchImpl = cfg.fetchImpl; // Default to the shared uploader’s retry path.
+    // Keep the normal desktop's single attempt; opt-in throttling uses the shared retry path.
+    const fetchImpl = cfg.fetchImpl ?? (process.env.WORKER_MEDIA_LIMIT_CONCURRENCY === '1' ? undefined : fetch);
     const r2PublicUrl = cfg.r2PublicUrl ?? 'https://media.ljhboard.cn';
     const ownerInfo = patch.repositoryUrl ? githubOwnerAvatarInfo(patch.repositoryUrl) : null;
     const avatarSource = patch.avatarUrl?.trim() || ownerInfo?.url || '';

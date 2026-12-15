@@ -1,4 +1,4 @@
-import { MAX_CONCURRENT_MEDIA_UPLOADS } from "@openpick/shared/worker";
+import { asFetchBody, MAX_CONCURRENT_MEDIA_UPLOADS } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
 import { fetchSiteWithRetry } from "./remote-http.ts";
 
@@ -102,7 +102,7 @@ export async function uploadImageToWorkerMedia(options: {
       Authorization: `Bearer ${options.workerToken.trim()}`,
       "Content-Type": options.contentType || "application/octet-stream",
     },
-    body: new Uint8Array(options.buffer),
+    body: asFetchBody(options.buffer),
   };
 
   try {
@@ -170,8 +170,7 @@ export async function rehostImageUrlViaServer(options: {
   if (isHostedOnR2(trimmed, options.r2PublicUrl)) {
     return trimmed;
   }
-  // Acquire before downloading so queued jobs don't retain image buffers.
-  return withRehostSlot(async () => {
+  const rehost = async () => {
     const downloaded = await downloadRasterImageForRehost(trimmed, options.fetchImpl);
     if (!downloaded) return null;
     return uploadImageToWorkerMedia({
@@ -183,7 +182,9 @@ export async function rehostImageUrlViaServer(options: {
       contentType: downloaded.contentType,
       fetchImpl: options.fetchImpl,
     });
-  });
+  };
+  // Acquire before downloading so queued jobs don't retain image buffers.
+  return process.env.WORKER_MEDIA_LIMIT_CONCURRENCY === "1" ? withRehostSlot(rehost) : rehost();
 }
 
 const SKIPPED_README_IMAGE_HOSTS = new Set([

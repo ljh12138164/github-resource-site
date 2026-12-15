@@ -1115,7 +1115,63 @@ test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear
   assert.equal(savedPayload.avatarUrl, "https://media.ljhboard.cn/openpick/avatars/demo-2222222222222222.webp");
 });
 
+test("desktop only retries a transient media response when the concurrency safeguard is enabled", async (t) => {
+  const { createCatalogSoftware } = await import("../apps/worker-desktop/src/main/catalog-client.ts");
+  const oldLimit = process.env.WORKER_MEDIA_LIMIT_CONCURRENCY;
+  t.after(() => {
+    if (oldLimit === undefined) delete process.env.WORKER_MEDIA_LIMIT_CONCURRENCY;
+    else process.env.WORKER_MEDIA_LIMIT_CONCURRENCY = oldLimit;
+  });
+
+  const source = "https://raw.githubusercontent.com/example/demo/main/preview.png";
+  const hosted = "https://media.example.test/image.webp";
+  let attempts = 0;
+  let savedUrl = "";
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === source) {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { "Content-Type": "image/png" },
+      });
+    }
+    if (url.startsWith("https://software.example.test/api/worker/media?kind=snapshot")) {
+      if (++attempts === 1) return new Response(null, { status: 503, headers: { "Retry-After": "2" } });
+      return Response.json({ url: hosted });
+    }
+    assert.equal(url, "https://software.example.test/api/worker/software");
+    savedUrl = JSON.parse(String(init?.body)).previewImageUrl;
+    return Response.json({ item: { id: 1 } }, { status: 201 });
+  });
+
+  const save = () => createCatalogSoftware({
+    slug: "demo", name: "Demo", summary: "Summary", description: "Description",
+    category: "系统工具", tags: ["系统工具"], repositoryUrl: "https://github.com/example/demo",
+    license: "MIT", platform: "macOS", version: "v1.0.0", officialUrl: "https://github.com/example/demo",
+    previewImageUrl: source, avatarUrl: "https://media.example.test/avatar.webp", published: true,
+  }, {
+    siteUrl: "https://software.example.test", workerToken: "local-test", rehostMedia: true,
+    r2PublicUrl: "https://media.example.test",
+  });
+
+  delete process.env.WORKER_MEDIA_LIMIT_CONCURRENCY;
+  await save();
+  assert.equal(attempts, 1);
+  assert.equal(savedUrl, source);
+
+  process.env.WORKER_MEDIA_LIMIT_CONCURRENCY = "1";
+  attempts = 0;
+  await save();
+  assert.equal(attempts, 2);
+  assert.equal(savedUrl, hosted);
+});
+
 test("desktop saves share media slots before downloading, even across a slow upload", { timeout: 15_000 }, async (t) => {
+  const oldLimit = process.env.WORKER_MEDIA_LIMIT_CONCURRENCY;
+  process.env.WORKER_MEDIA_LIMIT_CONCURRENCY = "1";
+  t.after(() => {
+    if (oldLimit === undefined) delete process.env.WORKER_MEDIA_LIMIT_CONCURRENCY;
+    else process.env.WORKER_MEDIA_LIMIT_CONCURRENCY = oldLimit;
+  });
   const { createCatalogSoftware } = await import("../apps/worker-desktop/src/main/catalog-client.ts");
   let markFirstUploadsStarted!: () => void;
   const firstUploadsStarted = new Promise<void>((resolve) => { markFirstUploadsStarted = resolve; });

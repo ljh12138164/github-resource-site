@@ -15,6 +15,13 @@ export const workerLocaleSchema = z.enum(SUPPORTED_LOCALES);
 export const PACKAGE_SYNC_BATCH_SIZE = 50;
 export const MAX_CONCURRENT_MEDIA_UPLOADS = 2;
 
+/** Use the existing bytes when a fetch body has ordinary, non-shared backing storage. */
+export function asFetchBody(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  return bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : new Uint8Array(bytes);
+}
+
 export const MAX_README_LENGTH = 180_000;
 
 export const mirrorCleanupProvider = z.enum(["baidu", "xunlei"]);

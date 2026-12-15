@@ -167,15 +167,19 @@ export const workerApi = new Hono()
       if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_IMAGE_BYTES) {
         return c.json({ error: "图片体积超过 12MB 上限" }, 413);
       }
-      if (activeMediaUploads >= MAX_CONCURRENT_MEDIA_UPLOADS) {
+      const limitConcurrency = process.env.WORKER_MEDIA_LIMIT_CONCURRENCY === "1";
+      if (limitConcurrency && activeMediaUploads >= MAX_CONCURRENT_MEDIA_UPLOADS) {
         return c.json({ error: "媒体上传繁忙，请稍后重试" }, 503, { "Retry-After": "2" });
       }
 
-      activeMediaUploads += 1;
+      if (limitConcurrency) activeMediaUploads += 1;
       try {
-        const raw = await readWorkerMediaBody(c.req.raw.body);
-        if (!raw || raw.byteLength === 0) {
-          return c.json({ error: "图片大小必须在 1B 到 12MB 之间" }, raw ? 400 : 413);
+        // Keep native body assembly for a bounded fixed-length HTTP request.
+        // Unknown/chunked bodies are capped while reading, independent of headers.
+        const fixedLength = Number.isSafeInteger(contentLength) && contentLength > 0 && !c.req.header("transfer-encoding");
+        const raw = fixedLength ? Buffer.from(await c.req.arrayBuffer()) : await readWorkerMediaBody(c.req.raw.body);
+        if (!raw || raw.byteLength === 0 || raw.byteLength > MAX_UPLOAD_IMAGE_BYTES) {
+          return c.json({ error: "图片大小必须在 1B 到 12MB 之间" }, !raw || raw.byteLength > MAX_UPLOAD_IMAGE_BYTES ? 413 : 400);
         }
 
         const { kind, keyHint } = c.req.valid("query");
@@ -198,7 +202,7 @@ export const workerApi = new Hono()
         const status = msg.startsWith("上传 R2 失败") ? 502 : 400;
         return c.json({ error: msg }, status);
       } finally {
-        activeMediaUploads -= 1;
+        if (limitConcurrency) activeMediaUploads -= 1;
       }
     },
   )

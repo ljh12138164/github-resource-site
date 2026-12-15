@@ -30,6 +30,7 @@ services:
       DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Run pnpm setup first}
       WORKER_TOKEN: ${WORKER_TOKEN:-}
+      WORKER_MEDIA_LIMIT_CONCURRENCY: ${WORKER_MEDIA_LIMIT_CONCURRENCY:-0}
       CHAT_EMBED_URL: ${CHAT_EMBED_URL:-}
       CHAT_LLM_URL: ${CHAT_LLM_URL:-}
       CHAT_LLM_API_KEY: ${CHAT_LLM_API_KEY:-}
