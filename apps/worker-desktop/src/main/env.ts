@@ -1,8 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadBaiduWebCookie } from '@openpick/server-core/baidu';
-import { hasBypyAuth } from '@openpick/worker-core/baidu';
 import { isAllowedBundledEnvKey, parseDotEnvContent } from '../../env-loader.mts';
 import type { BundledEnvSummary } from '../shared/ipc.ts';
 
@@ -11,22 +9,10 @@ declare const __OPENPICK_BUNDLED_ENV_META__:
   | { bundledAt: string; sourceFound: boolean; keys: string[] }
   | undefined;
 
-function maskAccount(raw: string | undefined): string {
-  const value = (raw ?? '').trim();
-  if (!value) return '';
-  if (value.length <= 4) return '****';
-  if (value.includes('@')) {
-    const [user, domain] = value.split('@');
-    const safeUser =
-      user.length <= 2 ? `${user[0] ?? '*'}*` : `${user.slice(0, 2)}***`;
-    return `${safeUser}@${domain}`;
-  }
-  return `${value.slice(0, 3)}****${value.slice(-4)}`;
-}
 
 /**
  * macOS Finder/Dock 双击打开的 .app 仅有最小化 PATH，补全 Homebrew / Python / Bun / Vite+ / ~/.local/bin
- * 确保打包后调用 bypy / python3 / Chrome 等子进程始终可用。
+ * 确保打包后调用本机工具子进程始终可用。
  */
 export function enrichMacOsPath(env: NodeJS.ProcessEnv = process.env): void {
   if (process.platform !== 'darwin') return;
@@ -97,8 +83,6 @@ export function getBundledEnvSummary(
       ? __OPENPICK_BUNDLED_ENV_META__
       : { bundledAt: '', sourceFound: false, keys: [] };
 
-  const timeoutRaw = Number(env.XUNLEI_AGY_LOGIN_TIMEOUT_MS ?? 600_000);
-
   return {
     bundledAt: meta.bundledAt,
     sourceFound: meta.sourceFound,
@@ -106,20 +90,10 @@ export function getBundledEnvSummary(
     bundledKeys: [...meta.keys],
     siteUrl: env.SITE_URL?.trim() || '',
     llmUrl: env.LLM_URL?.trim() || '',
-    xunleiLoginTimeoutMs:
-      Number.isFinite(timeoutRaw) && timeoutRaw >= 30_000
-        ? timeoutRaw
-        : 600_000,
-    xunleiPhoneMasked: maskAccount(env.XUNLEI_LOGIN_PHONE),
     flags: {
       workerToken: Boolean(env.WORKER_TOKEN?.trim()),
       llmApiKey: Boolean(env.LLM_API_KEY?.trim()),
       githubToken: Boolean(env.GITHUB_TOKEN?.trim()),
-      xunleiLogin: Boolean(
-        env.XUNLEI_LOGIN_PHONE?.trim() && env.XUNLEI_LOGIN_PASSWORD?.trim(),
-      ),
-      bypyAuth: hasBypyAuth(),
-      baiduCookie: Boolean(env.BAIDU_COOKIE?.trim() || loadBaiduWebCookie()),
     },
   };
 }

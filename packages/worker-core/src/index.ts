@@ -24,7 +24,6 @@ async function main(): Promise<number> {
 
   return runWorkerLoop(config, {
     signal: shutdownController.signal,
-    inProcessBaiduCheck: false,
   });
 }
 

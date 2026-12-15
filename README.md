@@ -13,7 +13,22 @@ pnpm dev
 
 `pnpm dev` 会一次性自动完成：生成 `.env`（若不存在，保留已有配置）→ `docker compose up -d --wait postgres` 拉起本地 PostgreSQL（`127.0.0.1:55432`）→ 执行 `pnpm db:init` 迁移并补齐示例数据 → 启动 Vite SSR 开发服务器，直接打开 `http://localhost:3000/` 即可访问。如需仅启动 Web（数据库已运行），可运行 `pnpm dev:web`；如需 Docker 完整镜像预览，可运行 `docker compose --profile app up -d --build --wait`（端口 `3100`）。
 
-首页可按名称、用途和分类实时筛选，点击条目即可查看使用说明、官方发布页与可选网盘备用入口。后台管理入口不在前台导航公开展示；仅支持通过本机回环地址（如 `http://localhost:5173/admin` 或本机/SSH 隧道转发至 `127.0.0.1:3100/admin`）访问并输入 `.env` 中的 `ADMIN_TOKEN` 进行录入、编辑、发布与下架（经代理转发或公网域名访问时 `/admin`、`/api/admin/*` 与 `/api/mcp` 均返回 404）。口令仅留在当前页面内存中，未填入网盘地址的条目不显示网盘按钮。
+首页可按名称、用途和分类实时筛选，点击条目即可查看使用说明、官方发布页和官方安装包。后台管理入口不在前台导航公开展示；仅支持通过本机回环地址（如 `http://localhost:5173/admin` 或本机/SSH 隧道转发至 `127.0.0.1:3100/admin`）访问并输入 `.env` 中的 `ADMIN_TOKEN` 进行录入、编辑、发布与下架（经代理转发或公网域名访问时 `/admin`、`/api/admin/*` 与 `/api/mcp` 均返回 404）。口令仅留在当前页面内存中。
+
+## macOS 桌面 Worker
+
+Tauri 版本是可选入口。它使用系统 WebView，Worker 通过应用附带的 Bun 可执行文件运行，不会在本机开放控制端口。原 Electron 命令暂时保留作为回退；请勿让两套桌面 Worker 同时处理同一批任务。实际内存差异取决于负载，不能用打包体积代替进程内存。
+
+在目标架构的 Mac 上准备 Node.js 24、pnpm、Bun 1.4.5、Rust 和 Xcode Command Line Tools，然后运行：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm desktop:tauri:dev
+# 原生 app 与 DMG：
+pnpm desktop:tauri:build
+```
+
+Tauri 不会把访问凭证编进应用。从 Finder 使用时，可在本机 `~/.config/openpick/worker.env` 配置现有 Worker 所需环境变量，不要把该文件提交到 Git。构建本身不需要生产配置；本地测试请使用隔离的应用数据与测试端点。新应用使用自己的数据目录，不会主动迁移或清除 Electron 的历史文件。工具链见 [Tauri 官方前置条件](https://v2.tauri.app/start/prerequisites/)。
 
 ## 模板来源
 
@@ -77,20 +92,18 @@ API：
 | `GET /api/ready` | PostgreSQL 连通性 |
 | `GET /api/software`、`GET /api/categories` | 软件列表、搜索和分类 |
 | `GET /api/software/:slug` | 已发布软件详情 |
-| `GET /api/software/:slug/download/:kind` | 跳转到官方或网盘地址并统计入口点击 |
+| `GET /api/software/:slug/download/:kind` | 跳转到官方地址并统计入口点击 |
 | `GET /api/admin/software`、`POST /api/admin/software`、`PUT /api/admin/software/:id` | 需要 Bearer 令牌的管理接口 |
 | `POST /api/repositories/inspect` | JSON `{ owner, name }`，返回规范化仓库入口；非法输入返回 JSON 400 |
 | 未知 `/api/**` | JSON 404，不能被 SPA 回退吞掉 |
 
-下载入口统计包含点击官方下载和百度网盘地址的次数。联盟订单和佣金以联盟后台记录为准。
+下载入口统计仅记录官方下载点击。
 
 ## 软件版本和存储清理
 
-GitHub 新版的安装包入库后，官网入口立即跟进。百度网盘、123 云盘、迅雷网盘分别在各自上传并创建新分享后切换。上传或分享失败时，详情页继续提供该网盘的旧版链接，并标明版本。
+GitHub 新版安装包入库后，官网入口继续按官方发布更新。消费者网盘镜像的入口、同步和校验任务已移除；此次改动不会删除旧网盘文件，也不需要清除历史数据库记录。 升级服务端前或同时，请先停止或更新旧 Worker（包括旧 Electron 版和命令行版）；旧版仍可能定时请求已移除的网盘接口并重试。
 
-快照巡检会自动安排网盘旧版本回收。每个网盘独立核对当前版本的分享和安装包，成功切换后才将该软件目录下的旧版本移入回收站。可识别的历史正式版目录也会参与核对。迅雷由现有已登录的同步窗口处理任务。
-
-授权 Worker 可通过 `POST /api/worker/storage-cleanup/preview` 盘点 R2 候选图片，通过 `GET /api/worker/storage-cleanup` 查看汇总和近期网盘回收记录。R2 图片连续七天无站内引用，且对象至少已存在七天，才可通过 `pnpm media:cleanup --apply` 清理。
+Cloudflare R2 仍用于软件图片等站内资源，不属于安装包镜像。授权 Worker 可通过 `POST /api/worker/storage-cleanup/preview` 盘点候选图片，通过 `GET /api/worker/storage-cleanup` 查看汇总。自动盘点不删除对象；只有显式运行 `pnpm media:cleanup --apply` 才会执行清理，且仅清理连续七天无站内引用、对象已存在至少七天的图片。
 
 ## CI 与部署边界
 

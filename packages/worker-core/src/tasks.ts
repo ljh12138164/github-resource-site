@@ -1,11 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
-import { isBaiduSensitiveSoftware, loadBaiduWebCookie } from "@openpick/server-core/baidu";
 import {
-  clearBaiduMirror,
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  mirrorNeedsSync,
-  recordPackageMirror,
   syncPackagesForSoftware,
 } from "@openpick/server-core/catalog-store";
 import { db, software, softwarePackages } from "@openpick/server-core/db";
@@ -16,10 +12,8 @@ import {
   fetchGithubReleasePackages,
   fetchGithubRepoHtmlMetadata,
   fetchLatestGithubReleaseTag,
-  isRedistributableLicense,
   parseGithubRepo,
   resolveFreshSoftwareSnapshotUrl,
-  type ParsedReleaseAsset,
 } from "@openpick/server-core/github";
 import {
   generateWikiScenario,
@@ -30,29 +24,11 @@ import {
 import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "@openpick/shared/worker";
 import type { SupportedLocale } from "@openpick/shared/i18n";
 import type { SoftwareTranslations } from "@openpick/shared/software";
-import { MIRROR_PLATFORMS, selectMirrorPackages } from "@openpick/shared/mirror-packages";
-import {
-  BaiduResourceViolationError,
-  hasBypyAuth,
-  maybeKeepAliveBaiduSession,
-  resolveBypyRunner,
-  ShareLinkError,
-  uploadAndSharePackagesToBaidu,
-  type BaiduSyncPackage,
-} from "./baidu.ts";
 import { embedText, embeddingVersion } from "@openpick/server-core/embedding";
 import { pendingEmbeddings, saveEmbedding, pendingWiki, saveWiki, type WikiTarget } from "@openpick/server-core/wiki";
 import type { WorkerConfig } from "./config.ts";
 import { discoverGithubSoftwareWithAi, recordDiscoverRejection } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
-import { runSnapshotMirrorCleanup } from "./mirror-cleanup.ts";
-import {
-  claimMissingPackageRescan,
-  clearMissingPackageSource,
-  getMissingPackageSource,
-  listMissingPackageSlugs,
-  recordMissingPackageSource,
-} from "./mirror-source.ts";
 import {
   githubOwnerAvatarInfo,
   isHostedOnR2,
@@ -68,9 +44,7 @@ export interface SweepMetrics {
   packagesSynced: number;
   readmesSynced: number;
   summarized: number;
-  baiduSynced: number;
   llmFailed: number;
-  fatalStopReason?: string;
 }
 
 export const DISCOVER_FAILURE_COOLDOWN_MS = 6 * 3600_000;
@@ -79,18 +53,8 @@ export const DISCOVER_IDLE_COOLDOWN_MS = 3 * 60_000;
 export const DISCOVER_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 export const META_SYNC_COOLDOWN_MS = 6 * 3600_000;
 export const PACKAGE_NO_RELEASE_COOLDOWN_MS = 12 * 3600_000;
-export const MIRROR_NOT_FOUND_COOLDOWN_MS = 12 * 3600_000;
-export const MIRROR_TRANSIENT_COOLDOWN_MS = 30 * 60_000;
 export const PACKAGE_VERSION_CHECK_CONCURRENCY = 8;
 export const META_SYNC_CONCURRENCY = 4;
-
-/** 根据网盘镜像失败原因决定单软件冷却时长：404/410/超体积等硬错误冷却 12 小时，瞬时网络/超时失败冷却 30 分钟 */
-export function classifyMirrorFailureCooldownMs(errorMessage: string): number {
-  if (/(?:\((?:404|410)\)|HTTP\s*(?:404|410)|安装包体积超过|拒绝访问|拒绝保存|不安全的安装包)/i.test(errorMessage)) {
-    return MIRROR_NOT_FOUND_COOLDOWN_MS;
-  }
-  return MIRROR_TRANSIENT_COOLDOWN_MS;
-}
 
 /** 固定并发度异步执行器（任一条目抛错由调用方自行捕获，不阻塞其他并发槽位） */
 export async function runWithConcurrency<T>(
@@ -117,32 +81,7 @@ const discoverSlugCooldown = new Map<string, number>();
 const discoverRepoCooldown = new Map<string, number>();
 const metaSyncCooldown = new Map<string, number>();
 const packageNoReleaseCooldown = new Map<string, number>();
-const baiduFailureCooldown = new Map<string, number>();
 let nextDiscoverAllowedAt = 0;
-
-function getPackageSourceForRescan(slug: string, version: string) {
-  const source = getMissingPackageSource(slug);
-  if (source && source.version !== version) {
-    clearMissingPackageSource(slug, source);
-    return undefined;
-  }
-  return source;
-}
-
-function hasReplacementPackages(tag: string, packages: ParsedReleaseAsset[], missingUrls: ReadonlySet<string>): boolean {
-  return packages.every((pkg) => !missingUrls.has(pkg.officialUrl)) &&
-    selectMirrorPackages(packages.map((pkg) => ({ ...pkg, version: tag }))).length > 0;
-}
-
-function recordMirrorFailure(
-  cooldown: Map<string, number>, item: { slug: string; version: string }, error: unknown, message: string,
-): number {
-  const sourceCooldown = recordMissingPackageSource(item.slug, item.version, error);
-  if (sourceCooldown) return sourceCooldown;
-  const cooldownMs = classifyMirrorFailureCooldownMs(message);
-  markCooldown(cooldown, item.slug, cooldownMs);
-  return cooldownMs;
-}
 
 export function isInCooldown(map: Map<string, number>, key: string, now = Date.now()): boolean {
   const normalized = key.toLowerCase();
@@ -377,7 +316,7 @@ function shouldCheckReleaseUpdates(config: WorkerConfig): boolean {
 
 /**
  * 阶段 2：补齐缺失多平台安装包的记录，并按 `versionCheckIntervalMs` 定期探测已收录软件是否发布了新的 GitHub Release。
- * 检测到新版本后直接覆盖为最新版本（自动清理旧版本安装包记录并触发新版本网盘同步，不保留历史版本）。
+ * 检测到新版本后直接覆盖为最新版本（清理旧版本安装包记录，不保留历史版本）。
  */
 export async function syncPackagesStage(
   config: WorkerConfig,
@@ -400,8 +339,6 @@ export async function syncPackagesStage(
 
     await runWithConcurrency(pageItems, PACKAGE_VERSION_CHECK_CONCURRENCY, isStopping, async (item) => {
       if (isStopping()) return;
-      const source = getPackageSourceForRescan(item.slug, item.version);
-      const rescan = !config.dryRun && claimMissingPackageRescan(source);
       const existingPkgs = await db()
         .select({ id: softwarePackages.id })
         .from(softwarePackages)
@@ -409,7 +346,7 @@ export async function syncPackagesStage(
         .limit(1);
 
       let hasNewRelease = false;
-      if (existingPkgs.length > 0 && !rescan) {
+      if (existingPkgs.length > 0) {
         if (!checkUpdates) return;
         try {
           const latestTag = await fetchLatestGithubReleaseTag(item.repositoryUrl);
@@ -429,7 +366,7 @@ export async function syncPackagesStage(
         return;
       }
 
-      if (existingPkgs.length > 0 && !hasNewRelease && !rescan) return;
+      if (existingPkgs.length > 0 && !hasNewRelease) return;
       if (config.dryRun) {
         workerLogger.info("packages", "dry-run would sync packages", { slug: item.slug });
         return;
@@ -438,10 +375,7 @@ export async function syncPackagesStage(
       try {
         const pkgs = await syncPackagesForSoftware(item, {
           checkLatest: true,
-          ...(source ? { acceptPackages: (tag, packages) => hasReplacementPackages(tag, packages, source.urls) } : {}),
         });
-        if (source && pkgs.length === 0) return;
-        if (source) clearMissingPackageSource(item.slug, source);
         if (pkgs.length === 0 && existingPkgs.length === 0) {
           markCooldown(packageNoReleaseCooldown, item.slug, PACKAGE_NO_RELEASE_COOLDOWN_MS);
           return;
@@ -721,114 +655,6 @@ export async function summarizeWithLangChainStage(
   return { summarized, failed };
 }
 
-export async function baiduSyncStage(
-  config: WorkerConfig,
-  isStopping: () => boolean,
-): Promise<number> {
-  if (!config.baidu) return 0;
-  const runner = resolveBypyRunner();
-  const hasWebCookie = Boolean(loadBaiduWebCookie());
-  if (!hasWebCookie && (!runner || !hasBypyAuth())) {
-    workerLogger.warn("baidu", "neither Baidu web cookie (~/.bypy/cookie.txt) nor authorized bypy found; skipping Baidu stage");
-    return 0;
-  }
-  if (!config.dryRun) {
-    await maybeKeepAliveBaiduSession();
-  }
-
-  const hasCurrentVersionPkg = sql`EXISTS (
-    SELECT 1 FROM ${softwarePackages}
-    WHERE ${softwarePackages.softwareId} = ${software.id}
-      AND ${softwarePackages.version} = ${software.version}
-      AND ${inArray(softwarePackages.os, MIRROR_PLATFORMS)}
-  )`;
-  const baiduCond = and(
-    eq(software.published, true),
-    mirrorNeedsSync("baidu"),
-    hasCurrentVersionPkg,
-  );
-  const rawTargets = await db()
-    .select({
-      id: software.id,
-      slug: software.slug,
-      name: software.name,
-      repositoryUrl: software.repositoryUrl,
-      version: software.version,
-      license: software.license,
-      sha256: software.sha256,
-    })
-    .from(software)
-    .where(config.targetSlug ? and(baiduCond, eq(software.slug, config.targetSlug)) : baiduCond)
-    .orderBy(asc(software.id))
-    .limit(Math.min(50, config.baiduLimit * 4));
-
-  const targets = rawTargets.filter((item) => {
-    if (!config.once && !config.targetSlug && (isInCooldown(baiduFailureCooldown, item.slug) ||
-      getMissingPackageSource(item.slug)?.version === item.version)) {
-      return false;
-    }
-    if (!isRedistributableLicense(item.license)) {
-      workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
-        license: item.license,
-      });
-      return false;
-    }
-    if (isBaiduSensitiveSoftware(item)) {
-      workerLogger.warn("baidu", `skipping Baidu-sensitive software ${item.slug} (use xunlei/official instead)`);
-      return false;
-    }
-    return true;
-  }).slice(0, config.baiduLimit);
-
-  if (!targets.length) return 0;
-
-  const pkgRows = await db()
-    .select()
-    .from(softwarePackages)
-    .where(inArray(softwarePackages.softwareId, targets.map((t) => t.id)))
-    .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
-
-  let synced = 0;
-  for (const item of targets) {
-    if (isStopping()) break;
-    const pkgs = selectMirrorPackages(pkgRows.filter((p) => p.softwareId === item.id && p.version === item.version));
-    if (!pkgs.length) continue;
-    if (config.dryRun) {
-      workerLogger.info("baidu", "dry-run would upload packages & create share link", { slug: item.slug, count: pkgs.length });
-      continue;
-    }
-    try {
-      const { baiduUrl, packageHashes, managedFolder } = await uploadAndSharePackagesToBaidu(item.slug, pkgs, runner, isStopping);
-      if (!await recordPackageMirror(item, { baiduUrl }, packageHashes, { managedFolder })) continue;
-      baiduFailureCooldown.delete(item.slug.toLowerCase());
-      synced++;
-      workerLogger.info("baidu", `synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (error instanceof BaiduResourceViolationError) {
-        await clearBaiduMirror(item.id, { block: true, failedVersion: item.version });
-        workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `已自动跳过百度同步: ${msg}`);
-        workerLogger.warn("baidu", `Baidu rejected ${item.slug} ${item.version}`, {
-          errno: error.errno,
-          error: msg,
-        });
-        continue;
-      }
-      workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
-      if (error instanceof ShareLinkError) {
-        workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
-        throw error;
-      }
-      const cooldownMs = recordMirrorFailure(baiduFailureCooldown, item, error, msg);
-      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
-        error: msg,
-        cooldownMinutes: Math.round(cooldownMs / 60_000),
-      });
-    }
-  }
-  return synced;
-}
-
 interface RemoteWorkerState {
   wikiEmbeddingTargets?: WikiTarget[];
   wikiTargets?: WikiTarget[];
@@ -870,16 +696,6 @@ interface RemoteWorkerState {
     releaseNotes: string;
     releaseNotesVersion: string;
     missingLocales?: SupportedLocale[];
-  }>;
-  baiduTargets?: Array<{
-    id: number;
-    slug: string;
-    name?: string;
-    repositoryUrl?: string;
-    version: string;
-    license?: string;
-    sha256: string;
-    packages: BaiduSyncPackage[];
   }>;
   metaTargets?: Array<{
     id: number;
@@ -932,7 +748,7 @@ async function fetchRemoteWorkerJson<T>(config: WorkerConfig, url: URL, retrySta
   return (await res.json().catch(handleReadFailure)) as T;
 }
 
-type WorkerStateScope = "all" | "ai" | "mirror" | "maintenance";
+type WorkerStateScope = "all" | "ai" | "maintenance";
 
 async function fetchRemoteState(
   config: WorkerConfig,
@@ -941,14 +757,9 @@ async function fetchRemoteState(
   const url = new URL(`${config.siteUrl}/api/worker/state`);
   if (scope !== "all") url.searchParams.set("scope", scope);
   url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
-  url.searchParams.set("baiduLimit", String(config.baiduLimit));
   url.searchParams.set("summaryLocales", config.summaryLocales.join(","));
   if (config.targetSlug) {
     url.searchParams.set("slug", config.targetSlug);
-  } else if (!config.once) {
-    const missing = listMissingPackageSlugs();
-    const cooledBaidu = [...new Set([...missing, ...collectActiveCooldownKeys(baiduFailureCooldown)])].slice(0, 100);
-    if (cooledBaidu.length > 0) url.searchParams.set("excludeBaiduSlugs", cooledBaidu.join(","));
   }
   return fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
 }
@@ -1086,19 +897,16 @@ async function runRemoteAiStages(
   config: WorkerConfig,
   state: RemoteWorkerState,
   isStopping: () => boolean,
-  hooks?: { onNewMirrorTargets?: () => void },
 ): Promise<{
   discovered: number;
   readmesSynced: number;
   summarized: number;
   llmFailed: number;
-  discoveredBaidu: NonNullable<RemoteWorkerState["baiduTargets"]>;
 }> {
   let discovered = 0;
   let readmesSynced = 0;
   let summarized = 0;
   let llmFailed = 0;
-  const discoveredBaidu: NonNullable<RemoteWorkerState["baiduTargets"]> = [];
   const mutatedWikiSlugs = new Set<string>();
 
   workerStatus.setQueue(
@@ -1253,23 +1061,6 @@ async function runRemoteAiStages(
           markCooldown(packageNoReleaseCooldown, cand.slug, PACKAGE_NO_RELEASE_COOLDOWN_MS);
         }
         workerStatus.upsertQueueItem("discover", cand.slug, "done", finalTags.join(" / "));
-        const mirrorPackages = selectMirrorPackages(cand.packages.map((pkg) => ({ ...pkg, version: cand.version })));
-        if (mirrorPackages.length > 0) {
-          const mirrorTarget = {
-            id: 0,
-            slug: cand.slug,
-            name: cand.name,
-            repositoryUrl: cand.repositoryUrl,
-            version: cand.version,
-            license: cand.license,
-            sha256: primarySha,
-            packages: mirrorPackages,
-          };
-          if (!isBaiduSensitiveSoftware(mirrorTarget)) {
-            discoveredBaidu.push(mirrorTarget);
-            hooks?.onNewMirrorTargets?.();
-          }
-        }
         workerLogger.info("discover", `remote auto-published ${cand.slug}`, {
           type: cand.softwareType,
           packages: cand.packages.length,
@@ -1470,7 +1261,7 @@ async function runRemoteAiStages(
     ? await fetchRemoteWikiTargets(config, "embedding", state.wikiEmbeddingTargets, mutatedWikiSlugs)
     : state.wikiEmbeddingTargets;
   await updateEmbeddingStage(config, isStopping, embeddingTargets);
-  return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed, discoveredBaidu };
+  return { discovered, readmesSynced, summarized: summarized + wiki.updated, llmFailed: llmFailed + wiki.failed };
 }
 
 async function runRemotePackagesAndMetaStages(
@@ -1503,9 +1294,7 @@ async function runRemotePackagesAndMetaStages(
 
     await runWithConcurrency(pageItems, PACKAGE_VERSION_CHECK_CONCURRENCY, isStopping, async (item) => {
       if (isStopping()) return;
-      const source = getPackageSourceForRescan(item.slug, item.version);
-      const rescan = !config.dryRun && claimMissingPackageRescan(source);
-      if (item.hasPackages && !checkUpdates && !rescan) {
+      if (item.hasPackages && !checkUpdates) {
         workerStatus.upsertQueueItem("packages", item.slug, "skipped", `距上次版本检查未到间隔 (${item.version})`);
         return;
       }
@@ -1528,7 +1317,7 @@ async function runRemotePackagesAndMetaStages(
       } catch {
         // Keep existing version if tag probe fails.
       }
-      if (item.hasPackages && !isNewLatestRelease && !rescan) {
+      if (item.hasPackages && !isNewLatestRelease) {
         workerStatus.upsertQueueItem("packages", item.slug, "skipped", `已是最新 ${item.version}`);
         if (updatePhase) workerStatus.clearCurrentTask("packages");
         return;
@@ -1548,10 +1337,6 @@ async function runRemotePackagesAndMetaStages(
       try {
         if (updatePhase) workerStatus.updateCurrentDetail(`同步 ${targetVersion} 多平台安装包`, "packages");
         const { tag, packages } = await fetchGithubReleasePackages(item.repositoryUrl, targetVersion, item.platform);
-        if (source && !hasReplacementPackages(tag, packages, source.urls)) {
-          workerStatus.upsertQueueItem("packages", item.slug, "skipped", `${tag} 暂无替代安装包，保留下载冷却`);
-          return;
-        }
         if (packages.length === 0) {
           markCooldown(packageNoReleaseCooldown, item.slug, PACKAGE_NO_RELEASE_COOLDOWN_MS);
           workerStatus.upsertQueueItem("packages", item.slug, "skipped", `${tag} 无客户端安装包`);
@@ -1597,7 +1382,6 @@ async function runRemotePackagesAndMetaStages(
           previousVersion: item.version,
           packages,
         });
-        if (source) clearMissingPackageSource(item.slug, source);
         packagesSynced++;
         workerStatus.upsertQueueItem("packages", item.slug, "done", `${tag} · ${packages.length} 个包`);
         workerLogger.info("packages", `remote synced packages for ${item.slug}`, { count: packages.length });
@@ -1698,142 +1482,6 @@ async function runRemotePackagesAndMetaStages(
   return { packagesSynced, metaSynced };
 }
 
-async function runRemoteBaiduTargets(
-  config: WorkerConfig,
-  targets: NonNullable<RemoteWorkerState["baiduTargets"]>,
-  isStopping: () => boolean,
-): Promise<{ synced: number; fatalStopReason?: string }> {
-  if (!config.baidu) return { synced: 0 };
-  if (!config.dryRun) {
-    try {
-      await maybeKeepAliveBaiduSession();
-    } catch (error) {
-      if (error instanceof ShareLinkError) {
-        workerLogger.error("baidu", "百度网盘 Cookie 保活失败，立即停止任务", { error: error.message });
-        return { synced: 0, fatalStopReason: error.message };
-      }
-    }
-  }
-  if (!targets.length) return { synced: 0 };
-
-  const runner = resolveBypyRunner();
-  const hasWebCookie = Boolean(loadBaiduWebCookie());
-  if (!hasWebCookie && (!runner || !hasBypyAuth())) {
-    workerLogger.warn("baidu", "neither Baidu web cookie (~/.bypy/cookie.txt) nor authorized bypy found; skipping Baidu stage");
-    return { synced: 0 };
-  }
-
-  let synced = 0;
-  let fatalStopReason: string | undefined;
-  for (const item of targets.slice(0, config.baiduLimit)) {
-    if (isStopping() || !item.packages.length) continue;
-    if (!config.once && !config.targetSlug && (isInCooldown(baiduFailureCooldown, item.slug) ||
-      getMissingPackageSource(item.slug)?.version === item.version)) {
-      workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "上次失败冷却中，自动跳过");
-      continue;
-    }
-    if (item.license !== undefined && !isRedistributableLicense(item.license)) {
-      workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `不可再分发协议: ${item.license}`);
-      workerLogger.warn("baidu", `skipping non-redistributable license for ${item.slug}`, {
-        license: item.license,
-      });
-      continue;
-    }
-    if (isBaiduSensitiveSoftware(item)) {
-      workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "敏感软件跳过百度网盘");
-      workerLogger.warn("baidu", `skipping Baidu-sensitive software ${item.slug}`);
-      continue;
-    }
-    if (config.dryRun) {
-      workerStatus.upsertQueueItem("baidu", item.slug, "skipped", "dry-run");
-      workerLogger.info("baidu", "dry-run would upload packages & create share link", {
-        slug: item.slug,
-        count: item.packages.length,
-      });
-      continue;
-    }
-    workerStatus.upsertQueueItem("baidu", item.slug, "running", `${item.packages.length} 个包`);
-    workerStatus.setCurrentTask("baidu", item.slug, `准备上传 ${item.packages.length} 个安装包至百度网盘`);
-    try {
-      const { baiduUrl, packageHashes, managedFolder } = await uploadAndSharePackagesToBaidu(
-        item.slug,
-        item.packages,
-        runner,
-        isStopping,
-        (detail) => {
-          workerStatus.updateCurrentDetail(detail, "baidu");
-          workerStatus.upsertQueueItem("baidu", item.slug, "running", detail);
-        },
-      );
-      await postRemoteIngest(config, {
-        action: "baidu",
-        slug: item.slug,
-        baiduUrl,
-        packageHashes,
-        managedFolder,
-      });
-      baiduFailureCooldown.delete(item.slug.toLowerCase());
-      synced++;
-      workerStatus.upsertQueueItem("baidu", item.slug, "done", baiduUrl ? "已上传并分享" : "已上传（未分享）");
-      workerLogger.info("baidu", `remote synced Baidu Netdisk for ${item.slug}`, { shared: Boolean(baiduUrl) });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (error instanceof BaiduResourceViolationError) {
-        try {
-          await postRemoteIngest(config, { action: "baidu-block", slug: item.slug, reason: msg, failedVersion: item.version });
-        } catch (ingestErr) {
-          workerLogger.warn("baidu", `failed to report baidu-block for ${item.slug}`, {
-            error: ingestErr instanceof Error ? ingestErr.message : String(ingestErr),
-          });
-        }
-        workerStatus.upsertQueueItem("baidu", item.slug, "skipped", `资源违规已自动跳过: ${msg}`);
-        workerLogger.warn("baidu", `Baidu rejected ${item.slug} ${item.version}`, {
-          errno: error.errno,
-          error: msg,
-        });
-        continue;
-      }
-      if (error instanceof ShareLinkError) {
-        workerStatus.upsertQueueItem("baidu", item.slug, "failed", msg);
-        fatalStopReason = msg;
-        workerLogger.error("baidu", `分享链接创建/转存失败，立即停止任务: ${item.slug}`, { error: msg });
-        break;
-      }
-      const cooldownMs = recordMirrorFailure(baiduFailureCooldown, item, error, msg);
-      const cooldownLabel = cooldownMs >= 3600_000 ? `${Math.round(cooldownMs / 3600_000)} 小时` : `${Math.round(cooldownMs / 60_000)} 分钟`;
-      workerStatus.upsertQueueItem("baidu", item.slug, "failed", `${msg}（已冷却 ${cooldownLabel}，继续后续）`);
-      workerLogger.warn("baidu", `Baidu sync failed for ${item.slug}`, {
-        error: msg,
-        cooldownMinutes: Math.round(cooldownMs / 60_000),
-      });
-    } finally {
-      workerStatus.clearCurrentTask("baidu");
-    }
-  }
-  return { synced, fatalStopReason };
-}
-
-async function runRemoteMirrorsParallel(
-  config: WorkerConfig,
-  queuedBaidu: NonNullable<RemoteWorkerState["baiduTargets"]>,
-  isStopping: () => boolean,
-  updatePhase = false,
-): Promise<{ baiduSynced: number; fatalStopReason?: string }> {
-  workerStatus.setQueue(
-    "baidu",
-    queuedBaidu.map((i) => i.slug),
-  );
-  if (updatePhase && queuedBaidu.length > 0) {
-    workerStatus.setPhase("baidu");
-  }
-  const baiduRes = await runRemoteBaiduTargets(config, queuedBaidu, isStopping);
-  return {
-    baiduSynced: baiduRes.synced,
-    fatalStopReason: baiduRes.fatalStopReason,
-  };
-}
-
-/** 阶段 4b：为已发布软件拉取最新 Release Notes 并用本地大模型提炼多语种版本更新亮点 */
 export async function syncReleaseNotesStage(
   config: WorkerConfig,
   isStopping: () => boolean,
@@ -1969,15 +1617,14 @@ export async function syncReleaseNotesStage(
   return updated;
 }
 
-/** 仅执行 AI 发现 + README 补全 + LangChain 总结（GPU 流水线，不被网盘上传和版本全库扫描阻塞） */
+/** 仅执行 AI 发现 + README 补全 + LangChain 总结（GPU 流水线，不被版本全库扫描阻塞） */
 export async function runAiPipelineSweep(
   config: WorkerConfig,
   isStopping: () => boolean,
-  hooks?: { onNewMirrorTargets?: () => void },
 ): Promise<{ discovered: number; readmesSynced: number; summarized: number; llmFailed: number }> {
   if (config.siteUrl) {
     const state = await fetchRemoteState(config, "ai");
-    const res = await runRemoteAiStages(config, state, isStopping, hooks);
+    const res = await runRemoteAiStages(config, state, isStopping);
     return {
       discovered: res.discovered,
       readmesSynced: res.readmesSynced,
@@ -1986,7 +1633,6 @@ export async function runAiPipelineSweep(
     };
   }
   const discovered = await discoverGithubSoftwareStage(config, isStopping);
-  if (discovered > 0) hooks?.onNewMirrorTargets?.();
   const readmesSynced = await syncReadmesStage(config, isStopping);
   const { summarized, failed } = await summarizeWithLangChainStage(config, isStopping);
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
@@ -1995,32 +1641,7 @@ export async function runAiPipelineSweep(
   return { discovered, readmesSynced, summarized: summarized + notesSummarized + wiki.updated, llmFailed: failed + wiki.failed };
 }
 
-/** 独立网盘镜像流水线（网络 IO 密集）：百度网盘上传，与 GPU 发现/总结解耦 */
-export async function runMirrorPipelineOnce(
-  config: WorkerConfig,
-  isStopping: () => boolean,
-): Promise<{ baiduSynced: number; fatalStopReason?: string }> {
-  if (!config.baidu) return { baiduSynced: 0 };
-  if (config.siteUrl) {
-    const state = await fetchRemoteState(config, "mirror");
-    const queuedBaidu = (state.baiduTargets ?? [])
-      .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
-      .filter((item) => item.packages.length > 0);
-    return runRemoteMirrorsParallel(config, queuedBaidu, isStopping, false);
-  }
-  let baiduSynced = 0;
-  let fatalStopReason: string | undefined;
-  try {
-    baiduSynced = await baiduSyncStage(config, isStopping);
-  } catch (error) {
-    if (error instanceof ShareLinkError) fatalStopReason = error.message;
-    else workerLogger.warn("baidu", `local baidu stage error: ${String(error)}`);
-  }
-
-  return { baiduSynced, fatalStopReason };
-}
-
-/** 后台非阻塞巡检：8 并发检测全库 GitHub Release 更新 + 4 并发刷新 Star/快照，绝不阻塞 AI 与网盘上传 */
+/** 后台非阻塞巡检：8 并发检测全库 GitHub Release 更新 + 4 并发刷新 Star/快照，不阻塞 AI */
 export async function runBackgroundMaintenanceOnce(
   config: WorkerConfig,
   isStopping: () => boolean,
@@ -2031,12 +1652,10 @@ export async function runBackgroundMaintenanceOnce(
       forceVersionCheck: true,
       updatePhase: false,
     });
-    await runSnapshotMirrorCleanup(config, isStopping);
     return result;
   }
   const packagesSynced = await syncPackagesStage(config, isStopping);
   const metaSynced = await syncMetaStage(config, isStopping);
-  await runSnapshotMirrorCleanup(config, isStopping);
   return { packagesSynced, metaSynced };
 }
 
@@ -2045,31 +1664,19 @@ async function runRemoteWorkerSweep(
   isStopping: () => boolean,
 ): Promise<SweepMetrics> {
   const state = await fetchRemoteState(config);
-  const queuedBaidu = (state.baiduTargets ?? [])
-    .map((item) => ({ ...item, packages: selectMirrorPackages(item.packages) }))
-    .filter((item) => item.packages.length > 0);
-
   const aiRes = await runRemoteAiStages(config, state, isStopping);
-  for (const target of aiRes.discoveredBaidu) {
-    if (!queuedBaidu.some((t) => t.slug === target.slug)) queuedBaidu.push(target);
-  }
-
   const { packagesSynced } = await runRemotePackagesAndMetaStages(config, state, isStopping);
-  const mirrorRes = await runRemoteMirrorsParallel(config, queuedBaidu, isStopping, true);
-  await runSnapshotMirrorCleanup(config, isStopping);
 
   return {
     discovered: aiRes.discovered,
     packagesSynced,
     readmesSynced: aiRes.readmesSynced,
     summarized: aiRes.summarized,
-    baiduSynced: mirrorRes.baiduSynced,
     llmFailed: aiRes.llmFailed,
-    ...(mirrorRes.fatalStopReason ? { fatalStopReason: mirrorRes.fatalStopReason } : {}),
   };
 }
 
-/** 按顺序编排一轮完整的 GitHub 采集、包同步、README 拉取、LangChain AI 打标总结与百度网盘上传任务 */
+/** 按顺序编排一轮完整的 GitHub 采集、包同步、README 拉取、LangChain AI 打标总结任务 */
 export async function runWorkerSweep(
   config: WorkerConfig,
   isStopping: () => boolean,
@@ -2085,16 +1692,12 @@ export async function runWorkerSweep(
   const notesSummarized = await syncReleaseNotesStage(config, isStopping);
   const wiki = await updateWikiStage(config, isStopping);
   await updateEmbeddingStage(config, isStopping);
-  const mirrorRes = await runMirrorPipelineOnce(config, isStopping);
-  await runSnapshotMirrorCleanup(config, isStopping);
 
   return {
     discovered,
     packagesSynced,
     readmesSynced,
     summarized: summarized + notesSummarized + wiki.updated,
-    baiduSynced: mirrorRes.baiduSynced,
     llmFailed: failed + wiki.failed,
-    ...(mirrorRes.fatalStopReason ? { fatalStopReason: mirrorRes.fatalStopReason } : {}),
   };
 }

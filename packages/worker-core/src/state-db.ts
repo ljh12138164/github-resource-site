@@ -16,7 +16,6 @@ export interface SweepHistoryRecord {
   packagesSynced: number;
   readmesSynced: number;
   summarized: number;
-  baiduSynced: number;
   llmFailed: number;
   status: string;
 }
@@ -136,7 +135,6 @@ export class WorkerStateDb {
       packagesSynced: number;
       readmesSynced: number;
       summarized: number;
-      baiduSynced: number;
       llmFailed: number;
       status: "done" | "failed" | "stopped";
     },
@@ -151,7 +149,6 @@ export class WorkerStateDb {
              packages_synced = ?,
              readmes_synced = ?,
              summarized = ?,
-             baidu_synced = ?,
              llm_failed = ?,
              status = ?
          WHERE id = ?`,
@@ -163,7 +160,6 @@ export class WorkerStateDb {
         opts.packagesSynced,
         opts.readmesSynced,
         opts.summarized,
-        opts.baiduSynced,
         opts.llmFailed,
         opts.status,
         sweepId,
@@ -224,7 +220,7 @@ export class WorkerStateDb {
       .prepare(
         `SELECT id, started_at, finished_at, duration_ms, mode, site_url,
                 discovered, packages_synced, readmes_synced, summarized,
-                baidu_synced, llm_failed, status
+                llm_failed, status
          FROM worker_sweeps
          ORDER BY id DESC
          LIMIT ?`,
@@ -242,7 +238,6 @@ export class WorkerStateDb {
       packagesSynced: Number(r.packages_synced ?? 0),
       readmesSynced: Number(r.readmes_synced ?? 0),
       summarized: Number(r.summarized ?? 0),
-      baiduSynced: Number(r.baidu_synced ?? 0),
       llmFailed: Number(r.llm_failed ?? 0),
       status: String(r.status ?? ""),
     }));
@@ -255,6 +250,7 @@ export class WorkerStateDb {
       .prepare(
         `SELECT id, sweep_id, stage, slug, status, detail, started_at, updated_at, duration_ms
          FROM worker_tasks
+         WHERE stage NOT IN ('baidu', 'xunlei', 'pan123')
          ORDER BY id DESC
          LIMIT ?`,
       )

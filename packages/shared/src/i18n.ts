@@ -94,7 +94,7 @@ export function isSupportedLocale(value: unknown): value is SupportedLocale {
   return typeof value === "string" && (SUPPORTED_LOCALES as readonly string[]).includes(value);
 }
 
-/** Only Chinese locales expose China-region netdisk download channels (Xunlei / Baidu). */
+/** Check whether a locale uses the Chinese interface. */
 export function isChineseLocale(locale: SupportedLocale): boolean {
   return LOCALE_CONFIGS[locale].isChinese;
 }

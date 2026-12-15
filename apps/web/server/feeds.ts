@@ -26,8 +26,6 @@ export interface FeedEntry {
   repositoryUrl: string;
   releaseNotesSummary: string;
   releaseNotesVersion?: string;
-  xunleiUrl: string;
-  baiduUrl: string;
   translations?: SoftwareTranslations;
   updatedAt: string;
 }
@@ -61,7 +59,7 @@ const FEED_CHANNEL_COPY: Record<
 > = {
   zh: {
     title: "软架 SoftRack · 开源软件精选",
-    description: "精选持续维护的 GitHub 开源桌面与跨平台软件，提供中文导读、版本更新日志与国内网盘高速下载。",
+    description: "精选持续维护的 GitHub 开源桌面与跨平台软件，提供中文导读、版本更新日志与 GitHub 官方下载入口。",
     version: "版本",
     platforms: "适用平台",
     license: "开源协议",
@@ -140,13 +138,9 @@ function buildEntrySummaryText(item: FeedEntry, locale: SupportedLocale): string
   const parts: string[] = [summaryText];
 
   if (isZh) {
-    const mirrors: string[] = [];
-    if (item.xunleiUrl) mirrors.push("迅雷网盘");
-    if (item.baiduUrl) mirrors.push("百度网盘");
-    const mirrorText = mirrors.length ? `国内高速网盘：${mirrors.join(" / ")}` : "GitHub 官方源直链";
     parts.push(
       `版本：${item.version} | 适用平台：${item.platform} | 开源协议：${item.license}${item.stars > 0 ? ` | Stars：${item.stars}` : ""}`,
-      `下载渠道：${mirrorText}`,
+      "下载渠道：GitHub 官方源直链",
     );
     if (hasCurrentReleaseNotes) {
       parts.push(`版本更新亮点：\n${localizedReleaseNotesSummary}`);
@@ -166,7 +160,6 @@ function buildEntrySummaryText(item: FeedEntry, locale: SupportedLocale): string
 
 export async function queryRecentFeedEntries(
   limit = 50,
-  locale: SupportedLocale = "zh",
 ): Promise<FeedEntry[]> {
   try {
     const rows = await db()
@@ -185,8 +178,6 @@ export async function queryRecentFeedEntries(
         repositoryUrl: software.repositoryUrl,
         releaseNotesSummary: software.releaseNotesSummary,
         releaseNotesVersion: software.releaseNotesVersion,
-        xunleiUrl: software.xunleiUrl,
-        baiduUrl: software.baiduUrl,
         translations: software.translations,
         updatedAt: software.updatedAt,
       })
@@ -195,13 +186,10 @@ export async function queryRecentFeedEntries(
       .orderBy(desc(software.updatedAt), desc(software.id))
       .limit(limit);
 
-    const isZh = isChineseLocale(locale);
     return rows.map((row) => ({
       ...row,
       displayName: row.displayName ?? undefined,
       translations: (row.translations as SoftwareTranslations | null) ?? undefined,
-      xunleiUrl: isZh ? row.xunleiUrl : "",
-      baiduUrl: isZh ? row.baiduUrl : "",
     }));
   } catch {
     return [];

@@ -12,7 +12,6 @@ import {
   Search,
   Sparkles,
   Star,
-  Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -45,7 +44,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { locale, isZh, localizePath } = useLocale();
+  const { locale, localizePath } = useLocale();
   const initialData = useInitialData();
   const matchedHome =
     initialData?.route === "home" && initialData.locale === locale ? initialData : null;
@@ -150,15 +149,10 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
 
   const showcaseItems = useMemo(() => {
     if (!items.length) return [];
-    const withMirrorAndSnap = isZh
-      ? items.filter((item) => item.hasMirror && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug])
-      : [];
-    const withSnap = items.filter(
-      (item) => (!isZh || !item.hasMirror) && Boolean(item.previewImageUrl) && !failedSnapshots[item.slug],
-    );
-    const rest = items.filter((item) => !withMirrorAndSnap.includes(item) && !withSnap.includes(item));
-    return [...withMirrorAndSnap, ...withSnap, ...rest].slice(0, 5);
-  }, [failedSnapshots, isZh, items]);
+    const withSnap = items.filter((item) => Boolean(item.previewImageUrl) && !failedSnapshots[item.slug]);
+    const rest = items.filter((item) => !withSnap.includes(item));
+    return [...withSnap, ...rest].slice(0, 5);
+  }, [failedSnapshots, items]);
 
   const activeShowcaseIdx = showcaseIndex % Math.max(1, showcaseItems.length);
   const activeShowcase = showcaseItems[activeShowcaseIdx] ?? null;
@@ -406,12 +400,6 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {isZh && activeShowcase.hasMirror && (
-                        <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-verified/30 bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified-text">
-                          <Zap size={10} aria-hidden="true" />
-                          <span>国内加速</span>
-                        </span>
-                      )}
                       <span className="inline-flex items-center gap-1 rounded-md border border-star/25 bg-star-bg px-2 py-0.5 font-mono tabular-nums text-[11px] font-semibold text-star">
                         <Star size={11} className="fill-star" aria-hidden="true" />
                         {formatStarCount(activeShowcase.stars)}

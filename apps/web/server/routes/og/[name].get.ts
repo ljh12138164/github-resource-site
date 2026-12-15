@@ -11,7 +11,6 @@ import {
 } from "../../catalog-queries.ts";
 import { renderOgCardPng, type OgCardPayload } from "../../og-image.ts";
 import { resolvePublicOrigin } from "../../public-origin.ts";
-import { getCurrentMirrors } from "../../../src/lib/download.ts";
 import { cleanLicense, formatStarCount } from "../../../src/lib/format.ts";
 
 interface OgCopy {
@@ -61,12 +60,12 @@ interface OgCopy {
 const OG_COPY: Record<SupportedLocale, OgCopy> = {
   zh: {
     siteTitle: "发现真正好用的开源软件",
-    siteSub: "精选持续维护的 GitHub 开源桌面与跨端应用，自动匹配系统架构，提供中文导读与国内网盘高速下载。",
+    siteSub: "精选持续维护的 GitHub 开源桌面与跨端应用，自动匹配系统架构，提供中文导读与GitHub 官方下载。",
     siteBadge: "开源精选目录",
     siteStatus: "持续自动同步",
     siteProjects: "收录开源软件",
-    siteReleaseLabel: "国内网盘加速",
-    siteReleaseVal: "网盘 + 官方",
+    siteReleaseLabel: "官方发布",
+    siteReleaseVal: "GitHub Release",
     sitePlatforms: "覆盖主流平台",
     siteFooter: "软架 SoftRack · 开源免费 · 纯净原包无捆绑",
     cmpTitle: "开源软件横向对比工具",
@@ -90,7 +89,7 @@ const OG_COPY: Record<SupportedLocale, OgCopy> = {
     colAppsVal: (n) => `${n} 款`,
     colFeaturedLabel: "代表项目",
     colDistLabel: "下载体验",
-    colDistVal: "国内网盘 + 官方源",
+    colDistVal: "国内GitHub Release源",
     colFooter: "软架 SoftRack · 开源平替与装机合集",
     swBadge: "开源免费",
     swOfficialStatus: "GitHub 官方直链",
@@ -346,7 +345,6 @@ export default defineHandler(async (event) => {
     const stats = await queryCatalogStats().catch(() => ({
       totalCount: 0,
       totalStars: 0,
-      mirrorCount: 0,
       platforms: [],
     }));
     payload = {
@@ -364,7 +362,7 @@ export default defineHandler(async (event) => {
         },
         {
           label: copy.siteReleaseLabel,
-          value: isZh ? `${stats.mirrorCount || "多通道"} 款` : copy.siteReleaseVal,
+          value: copy.siteReleaseVal,
           accent: "verified",
         },
         { label: copy.sitePlatforms, value: "Win / Mac / Linux" },
@@ -453,8 +451,7 @@ export default defineHandler(async (event) => {
     if (detail) {
       const { item, packages } = detail;
       const appName = item.displayName?.trim() || item.name;
-      const mirrors = isZh ? getCurrentMirrors(item, locale) : [];
-      cacheKey = `${locale}:sw:${item.slug}:${item.version}:${item.stars}:${mirrors.map((m) => m.kind).join(",")}`;
+      cacheKey = `${locale}:sw:${item.slug}:${item.version}:${item.stars}`;
       payload = {
         locale,
         title: appName,
@@ -462,12 +459,8 @@ export default defineHandler(async (event) => {
         badge: copy.swBadge,
         version: item.version,
         category: getCategoryLabel(item.category, locale),
-        statusText: isZh
-          ? mirrors.length > 0
-            ? "国内网盘高速下载"
-            : "GitHub 官方直链"
-          : copy.swOfficialStatus,
-        statusVerified: isZh ? mirrors.length > 0 : true,
+        statusText: copy.swOfficialStatus,
+        statusVerified: true,
         metrics: [
           {
             label: "GitHub Stars",
@@ -482,20 +475,11 @@ export default defineHandler(async (event) => {
             label: copy.swLicense,
             value: formatLicenseText(cleanLicense(item.license, locale), locale),
           },
-          isZh
-            ? {
-                label: mirrors.length > 0 ? "高速网盘" : "官方安装包",
-                value:
-                  mirrors.length > 0
-                    ? mirrors.map((m) => m.shortLabel).join(" / ")
-                    : `${packages.length || 1} 个版本`,
-                accent: mirrors.length > 0 ? "verified" : "signal",
-              }
-            : {
-                label: copy.swAssets,
-                value: copy.swAssetCount(packages.length || 1),
-                accent: "verified",
-              },
+          {
+            label: copy.swAssets,
+            value: copy.swAssetCount(packages.length || 1),
+            accent: "verified",
+          },
         ],
         footerLeft: `${hostLabel}${localizePathname(`/software/${item.slug}`, locale)}`,
         footerRight: copy.swFooter,

@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
-import { openXunleiSession } from "../scripts/xunlei-session.ts";
-import { selectRetiredMirrorVersions } from "@openpick/worker-core/mirror-cleanup";
 
 const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
@@ -65,188 +60,6 @@ test("software chat accepts 9B and keeps 4B available during rollout", async (t)
   assert.equal(await resolveModelId("https://gateway.invalid/v1"), "MiniCPM5-15B-A2.5B");
 });
 
-test("mirror cleanup includes older Cindy folders and excludes linked or newer versions", () => {
-  const job = {
-    lease: "8df88e9f-d702-4e33-b52b-0215140f9c60", id: 1, provider: "xunlei" as const,
-    slug: "cindy", version: "v0.1.153", folder: "/oss-index/cindy/v0.1.153", root: "oss-index",
-    shareUrl: "https://pan.xunlei.com/s/current", fileNames: ["cindy.exe"],
-    protectedVersions: ["v0.1.153", "v0.1.151"], retiredVersions: [],
-  };
-  assert.deepEqual(selectRetiredMirrorVersions(job,
-    ["v0.1.153", "v0.1.150", "v0.1.148", "v0.1.151", "v0.1.154", "docs", "../other"]), ["v0.1.150", "v0.1.148"]);
-});
-
-test("Xunlei session renews before expiry, rotates refresh tokens and retries one rejected request", async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-session-test-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = path.join(dir, "session.json");
-  await writeFile(file, JSON.stringify({
-    authorization: "Bearer access-0",
-    refresh_token: "refresh-0",
-    expires_at: Math.floor(Date.now() / 1000) + 10,
-    "x-device-id": "test-device",
-    "x-client-id": "test-client",
-    "x-captcha-token": "test-verification",
-  }), { mode: 0o600 });
-
-  let renewed = 0;
-  const authorizations: string[] = [];
-  const mockFetch = (async (input, init) => {
-    const url = new URL(String(input));
-    const headers = new Headers(init?.headers);
-    if (url.hostname === "xluser-ssl.xunlei.com") {
-      assert.equal(url.pathname, "/v1/auth/token");
-      assert.equal(headers.get("x-device-id"), "test-device");
-      assert.deepEqual(JSON.parse(String(init?.body)), {
-        grant_type: "refresh_token", client_id: "test-client", refresh_token: `refresh-${renewed}`,
-      });
-      renewed++;
-      return Response.json({ access_token: `access-${renewed}`, refresh_token: `refresh-${renewed}`, expires_in: 3600 });
-    }
-    assert.equal(url.href, "https://api-pan.xunlei.com/drive/v1/about");
-    assert.equal(headers.get("x-captcha-token"), "test-verification");
-    assert.equal(headers.has("refresh_token"), false);
-    authorizations.push(headers.get("authorization") ?? "");
-    if (renewed === 1) return Response.json({ error: "invalid_token" }, { status: 401 });
-    return Response.json({ kind: "drive#about" });
-  }) as typeof fetch;
-
-  const { request } = await openXunleiSession(file, mockFetch);
-  assert.deepEqual(await request("about"), { kind: "drive#about" });
-  assert.deepEqual(await request("about"), { kind: "drive#about" });
-  assert.deepEqual(authorizations, ["Bearer access-1", "Bearer access-2", "Bearer access-2"]);
-  assert.equal(renewed, 2);
-  const persisted = JSON.parse(await readFile(file, "utf8"));
-  assert.equal(persisted.refresh_token, "refresh-2");
-  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
-});
-
-test("Xunlei concurrent 401 responses share one renewal", async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-concurrent-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = path.join(dir, "session.json");
-  await writeFile(file, JSON.stringify({
-    authorization: "Bearer old",
-    refresh_token: "before",
-    "x-device-id": "test-device",
-    "x-client-id": "test-client",
-    "x-captcha-token": "test-verification",
-  }), { mode: 0o600 });
-
-  let renewals = 0;
-  const mockFetch = (async (input, init) => {
-    if (new URL(String(input)).pathname === "/v1/auth/token") {
-      renewals++;
-      assert.equal(JSON.parse(String(init?.body)).refresh_token, "before");
-      await delay(150);
-      return Response.json({ access_token: "new", refresh_token: "after", expires_in: 3600 });
-    }
-    if (new Headers(init?.headers).get("authorization") === "Bearer new") {
-      return Response.json({ kind: "drive#about" });
-    }
-    return Response.json({ error: "invalid_token" }, { status: 401 });
-  }) as typeof fetch;
-
-  const first = await openXunleiSession(file, mockFetch);
-  const second = await openXunleiSession(file, mockFetch);
-  const results = await Promise.all([first.request("about"), first.request("about"), second.request("about")]);
-  assert.deepEqual(results, Array.from({ length: 3 }, () => ({ kind: "drive#about" })));
-  assert.equal(renewals, 1);
-});
-
-test("Xunlei refresh proceeds after a process holding the connection is killed", { timeout: 8_000 }, async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-killed-"));
-  const file = path.join(dir, "session.json");
-  await writeFile(file, JSON.stringify({
-    refresh_token: "before",
-    "x-device-id": "test-device",
-    "x-client-id": "test-client",
-    "x-captcha-token": "test-verification",
-  }), { mode: 0o600 });
-  const child = spawn(process.execPath, ["--input-type=module", "-e", `
-    import { DatabaseSync } from "node:sqlite";
-    const lock = new DatabaseSync(process.argv[1]);
-    lock.exec("BEGIN IMMEDIATE");
-    console.log("locked");
-    setInterval(() => {}, 1000);
-  `, file + ".refresh.sqlite"], { stdio: ["ignore", "pipe", "inherit"] });
-  const exited = once(child, "exit");
-  t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await exited;
-    await rm(dir, { recursive: true, force: true });
-  });
-  const [ready] = await Promise.race([once(child.stdout!, "data"), exited]);
-  assert.equal(String(ready).trim(), "locked");
-
-  let renewed = false;
-  const mockFetch = (async (input) => {
-    if (new URL(String(input)).pathname === "/v1/auth/token") {
-      renewed = true;
-      return Response.json({ access_token: "new", expires_in: 3600 });
-    }
-    return Response.json({ kind: "drive#about" });
-  }) as typeof fetch;
-  const { request } = await openXunleiSession(file, mockFetch);
-  const pending = request("about");
-  await delay(175);
-  assert.equal(renewed, false);
-  child.kill("SIGKILL");
-  await exited;
-  assert.deepEqual(await pending, { kind: "drive#about" });
-  assert.equal(renewed, true);
-});
-
-test("Xunlei session refreshes per-action verification tokens on captcha_invalid and stops on interactive challenges", async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "xunlei-action-token-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = path.join(dir, "session.json");
-  await writeFile(file, JSON.stringify({
-    authorization: "Bearer live-access",
-    "x-device-id": "test-device",
-    "x-client-id": "test-client",
-    "x-captcha-token": "stale-seed-token",
-  }), { mode: 0o600 });
-
-  const initActions: string[] = [];
-  const mockFetch = (async (input, init) => {
-    const url = new URL(String(input));
-    const headers = new Headers(init?.headers);
-    if (url.hostname === "xluser-ssl.xunlei.com" && url.pathname === "/v1/shield/captcha/init") {
-      const body = JSON.parse(String(init?.body)) as { action: string; captcha_token: string };
-      assert.equal(body.captcha_token, "stale-seed-token");
-      initActions.push(body.action);
-      if (body.action === "POST:/drive/v1/share") {
-        return Response.json({ url: "https://pan.xunlei.com/verify" }, { status: 200 });
-      }
-      return Response.json({ captcha_token: `fresh-for-${body.action}`, expires_in: 300 }, { status: 200 });
-    }
-    const method = init?.method ?? "GET";
-    const expectedToken = `fresh-for-${method}:${url.pathname}`;
-    if (headers.get("x-captcha-token") !== expectedToken) {
-      return Response.json({ error: "captcha_invalid", error_code: 9 }, { status: 400 });
-    }
-    return Response.json({ ok: true, action: `${method}:${url.pathname}` }, { status: 200 });
-  }) as typeof fetch;
-
-  const { request } = await openXunleiSession(file, mockFetch);
-  assert.deepEqual(await request("about"), { ok: true, action: "GET:/drive/v1/about" });
-  assert.deepEqual(await request("about"), { ok: true, action: "GET:/drive/v1/about" });
-  assert.deepEqual(await request("files", { kind: "drive#folder", name: "oss-index" }), {
-    ok: true,
-    action: "POST:/drive/v1/files",
-  });
-  assert.deepEqual(initActions, ["GET:/drive/v1/about", "POST:/drive/v1/files"]);
-  await assert.rejects(
-    request("share", { file_ids: ["1"] }),
-    /迅雷会话需要在官方网页重新登录或完成验证/,
-  );
-
-  const expiredOnly = await openXunleiSession(file, (async () =>
-    Response.json({ error: "invalid_token" }, { status: 401 })) as typeof fetch);
-  await assert.rejects(expiredOnly.request("about"), /迅雷会话需要在官方网页重新登录或完成验证/);
-});
-
 test("RPC validates and normalizes repository input", async () => {
   const response = await client.api.repositories.inspect.$post({
     json: { owner: " honojs ", name: " hono " },
@@ -291,9 +104,8 @@ test("malformed JSON and unknown API return JSON errors", async () => {
   assert.deepEqual(await missing.json(), { error: "接口不存在" });
 });
 
-test("boundary helpers classify release assets, filter GitHub candidates, parse Baidu share links, and clean READMEs", async () => {
+test("boundary helpers classify release assets, filter GitHub candidates, and clean READMEs", async () => {
   const { classifyReleaseAsset, evaluateGithubRepoCandidate } = await import("@openpick/server-core/github");
-  const { parseBaiduShareText } = await import("@openpick/server-core/baidu");
   const { cleanReadmeForPrompt } = await import("@openpick/server-core/summarize");
 
   assert.deepEqual(classifyReleaseAsset("LocalSend-1.17.0-windows-x86-64.exe"), {
@@ -351,19 +163,6 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     true,
   );
 
-  assert.deepEqual(
-    parseBaiduShareText(
-      "通过网盘分享的文件：LocalSend-1.17.0-windows-x86-64.exe 链接: https://pan.baidu.com/s/1abcDEF_123 提取码: 8x9a",
-    ),
-    [
-      {
-        url: "https://pan.baidu.com/s/1abcDEF_123",
-        code: "8x9a",
-        normalizedUrl: "https://pan.baidu.com/s/1abcDEF_123?pwd=8x9a",
-        hintTarget: "LocalSend-1.17.0-windows-x86-64.exe",
-      },
-    ],
-  );
 
   const cleaned = cleanReadmeForPrompt(
     "<!-- comment -->\n[![Build](https://img.shields.io/badge/build-pass-green)](https://example.com)\n# LocalSend\nFast LAN file transfer.\n## Changelog\n- old item",
@@ -405,10 +204,6 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     discover: true,
     discoverLimit: 3,
     summarizeLimit: 5,
-    baidu: true,
-    baiduLimit: 2,
-    checkBaidu: false,
-    baiduCheckIntervalMs: 6 * 3600_000,
     versionCheckIntervalMs: 6 * 3600_000,
     intervalMs: 30_000,
     dryRun: true,
@@ -427,33 +222,9 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   });
   assert.deepEqual(loadWorkerConfig(["--summary-locales=en,zh,en"]).summaryLocales, ["en", "zh"]);
   assert.equal(loadWorkerConfig([]).statusPort, 3810);
-  assert.equal(loadWorkerConfig(["--no-baidu", "--no-state-db"]).baidu, false);
-  assert.equal(loadWorkerConfig(["--no-baidu", "--no-state-db"]).stateDbPath, "");
-  assert.equal(loadWorkerConfig(["--once", "--check-baidu"]).checkBaidu, true);
-  assert.equal(loadWorkerConfig(["--baidu-check-interval=60000"]).baiduCheckIntervalMs, 60_000);
+  assert.equal(loadWorkerConfig(["--no-state-db"]).stateDbPath, "");
   assert.equal(loadWorkerConfig(["--version-check-interval=120000"]).versionCheckIntervalMs, 120_000);
 
-  const { buildBaiduCheckCommand } = await import("@openpick/worker-core/baidu");
-  assert.deepEqual(
-    buildBaiduCheckCommand({
-      siteUrl: "https://software.ljhboard.cn",
-      apply: true,
-      platform: "darwin",
-      hasPnpm: true,
-    }),
-    {
-      cmd: "pnpm",
-      args: ["baidu:check", "--site-url", "https://software.ljhboard.cn", "--apply"],
-    },
-  );
-  const winCmd = buildBaiduCheckCommand({
-    siteUrl: "https://software.ljhboard.cn",
-    apply: true,
-    slug: "clash-verge-rev",
-    platform: "win32",
-  });
-  assert.equal(winCmd.cmd, process.execPath);
-  assert.ok(winCmd.args.includes("check") && winCmd.args.includes("--apply") && winCmd.args.includes("clash-verge-rev"));
 
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -466,22 +237,22 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
   workerStatus.attachStateDb(stateDb);
   workerStatus.configure({ mode: "remote", siteUrl: "https://software.ljhboard.cn" });
   workerStatus.beginSweep();
-  workerStatus.setPhase("baidu");
-  workerStatus.setQueue("baidu", ["flow-launcher"]);
-  workerStatus.upsertQueueItem("baidu", "flow-launcher", "running", "上传分片 1/2");
-  workerStatus.upsertQueueItem("baidu", "flow-launcher", "done", "已上传并分享");
-  workerStatus.setCurrentTask("baidu", "flow-launcher", "上传中");
+  workerStatus.setPhase("packages");
+  workerStatus.setQueue("packages", ["flow-launcher"]);
+  workerStatus.upsertQueueItem("packages", "flow-launcher", "running", "同步安装包");
+  workerStatus.upsertQueueItem("packages", "flow-launcher", "done", "同步完成");
+  workerStatus.setCurrentTask("packages", "flow-launcher", "同步中");
   const statusSrv = await startWorkerStatusServer("127.0.0.1", 0);
   try {
     const jsonRes = await fetch(`${statusSrv.url}/api/status`);
     assert.equal(jsonRes.status, 200);
     const snap = await jsonRes.json();
-    assert.equal(snap.phase, "baidu");
+    assert.equal(snap.phase, "packages");
     assert.equal(snap.currentTask.slug, "flow-launcher");
-    assert.equal(snap.queues.baidu[0].slug, "flow-launcher");
+    assert.equal(snap.queues.packages[0].slug, "flow-launcher");
     assert.equal(snap.history.recentSweeps.length, 1);
     assert.equal(snap.history.recentTasks.length, 1);
-    assert.equal(snap.history.recentTasks[0].stage, "baidu");
+    assert.equal(snap.history.recentTasks[0].stage, "packages");
     assert.equal(snap.history.recentTasks[0].status, "done");
 
     const htmlRes = await fetch(`${statusSrv.url}/`);
@@ -493,7 +264,7 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
 
     const fragRes = await fetch(`${statusSrv.url}/fragment`);
     assert.equal(fragRes.status, 200);
-    assert.match(await fragRes.text(), /上传中/);
+    assert.match(await fragRes.text(), /同步中/);
 
     workerStatus.finishSweep(
       {
@@ -502,33 +273,13 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
         packagesSynced: 2,
         readmesSynced: 1,
         summarized: 1,
-        baiduSynced: 1,
         llmFailed: 0,
       },
       0,
     );
     const finishedSweeps = stateDb.getRecentSweeps(5);
     assert.equal(finishedSweeps[0].status, "done");
-    assert.equal(finishedSweeps[0].baiduSynced, 1);
-
-    const { ShareLinkError } = await import("@openpick/worker-core/baidu");
-    const { mergeBaiduSetCookies } = await import("@openpick/server-core/baidu");
-    const mergedCookie = mergeBaiduSetCookies(
-      "BDUSS=abc; STOKEN=old_stoken; PANPSC=old_panpsc",
-      [
-        "PANPSC=new_panpsc; Path=/; HttpOnly",
-        "STOKEN=new_stoken; Domain=.pan.baidu.com; Path=/",
-        "EXPIRED=deleted; Max-Age=0; Path=/",
-      ],
-      false,
-    );
-    assert.deepEqual(mergedCookie.updatedKeys, ["PANPSC", "STOKEN"]);
-    assert.match(mergedCookie.cookie, /PANPSC=new_panpsc/);
-    assert.match(mergedCookie.cookie, /STOKEN=new_stoken/);
-    assert.doesNotMatch(mergedCookie.cookie, /EXPIRED/);
-
-    const shareErr = new ShareLinkError("share failed");
-    assert.equal(shareErr.name, "ShareLinkError");
+    assert.equal(finishedSweeps[0].packagesSynced, 2);
     workerStatus.beginSweep();
     workerStatus.finishSweep(
       {
@@ -537,11 +288,10 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
         packagesSynced: 0,
         readmesSynced: 0,
         summarized: 0,
-        baiduSynced: 0,
         llmFailed: 0,
       },
       0,
-      shareErr.message,
+      "sync failed",
     );
     assert.equal(stateDb.getRecentSweeps(5)[0].status, "failed");
     // 确认 DELETE 日志模式下不会产生 -wal / -shm 伴生文件，方便单文件推送到 GitHub
@@ -636,7 +386,6 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     installClues: clues,
   });
   assert.equal(cliCheck.canIndex, true);
-  assert.equal(cliCheck.canMirrorPackages, false);
 
   const noLicenseCheck = verifyRepoIngestEligibility({
     licenseSpdx: "NOASSERTION",
@@ -648,7 +397,6 @@ test("boundary helpers classify release assets, filter GitHub candidates, parse 
     installClues: { packageManagers: [], containerClues: [], storeClues: [] },
   });
   assert.equal(noLicenseCheck.canIndex, false);
-  assert.equal(noLicenseCheck.canMirrorPackages, false);
 
   assert.deepEqual(
     parseRepoReviewJson(
@@ -672,7 +420,7 @@ test("remote worker recovers from state timeouts and exits on fatal errors with 
     ["--input-type=module", "--eval", `
       const statuses = ${JSON.stringify(statuses)};
       process.argv = [process.execPath, "packages/worker-core/src/index.ts", "--site-url", "https://worker.invalid",
-        "--token", "test-token", "--interval", "5000", "--no-discover", "--no-baidu",
+        "--token", "test-token", "--interval", "5000", "--no-discover",
         "--status-port", "0", "--no-state-db", ...${JSON.stringify(once ? ["--once"] : [])}];
 
       // Keep the event loop active even after the worker finishes its cleanup.
@@ -742,108 +490,14 @@ test("worker API requires WORKER_TOKEN remotely and validates ingest payload", a
     assert.equal(badPayload.status, 400);
 
     const { workerIngestInput, workerPackageInput, isAllowedPackageDownloadUrl } = await import("@openpick/shared/worker");
-    const { catalogQuery, softwareInput } = await import("@openpick/shared/software");
-    assert.equal(catalogQuery.parse({ mirror: "xunlei" }).mirror, "xunlei");
-    assert.equal(
-      softwareInput.parse({
-        slug: "notepad4",
-        name: "Notepad4",
-        summary: "轻量文本编辑器",
-        description: "desc",
-        category: "文本编辑器",
-        repositoryUrl: "https://github.com/zufuliu/notepad4",
-        license: "BSD-3-Clause",
-        platform: "Windows",
-        version: "v1",
-        officialUrl: "https://github.com/zufuliu/notepad4/releases",
-        xunleiUrl: "https://pan.xunlei.com/s/example?pwd=abcd#",
-      }).xunleiUrl,
-      "https://pan.xunlei.com/s/example?pwd=abcd#",
-    );
-    const validBaidu = workerIngestInput.parse({
-      action: "baidu",
-      slug: "localsend",
-      baiduUrl: "https://pan.baidu.com/s/1abcDEF?pwd=9x8y",
-      packageHashes: [{ version: "1.18.2", fileName: "LocalSend.exe", sha256: "a".repeat(64) }],
-    });
-    assert.equal(validBaidu.action, "baidu");
-    assert.equal(
-      workerIngestInput.parse({ action: "baidu-block", slug: "clash-verge-rev", reason: "资源违规" }).action,
-      "baidu-block",
-    );
-
-    const { checkBaiduShareLink, createBaiduShareLinkDetailed, isBaiduSensitiveSoftware } = await import(
-      "@openpick/server-core/baidu"
-    );
-    assert.equal(isBaiduSensitiveSoftware({ slug: "clash-verge-rev", name: "Clash Verge Rev" }), true);
-    assert.equal(isBaiduSensitiveSoftware({ slug: "clash-nyanpasu" }), true);
-    assert.equal(isBaiduSensitiveSoftware({ slug: "my-tool", repositoryUrl: "https://github.com/org/sing-box" }), true);
-    assert.equal(isBaiduSensitiveSoftware({ slug: "localsend", name: "LocalSend" }), false);
-    assert.equal(isBaiduSensitiveSoftware({ slug: "clypra", name: "Clypra" }), false);
-
-    // 区分百度分享失败原因：errno=115 为单资源违规，errno=-6 为 Cookie 失效
-    const mockShareFetch = (shareBody: Record<string, unknown>): typeof fetch =>
-      (async (input) => {
-        const u = String(input);
-        if (u.includes("/api/gettemplatevariable")) {
-          return new Response(JSON.stringify({ errno: 0, result: { bdstoken: "tok123", loginstate: 1 } }), { status: 200 });
-        }
-        if (u.includes("/api/list")) {
-          return new Response(
-            JSON.stringify({ errno: 0, list: [{ fs_id: 99, server_filename: "clash-verge-rev", path: "/apps/bypy/oss-index/clash-verge-rev" }] }),
-            { status: 200 },
-          );
-        }
-        return new Response(JSON.stringify(shareBody), { status: 200 });
-      }) as typeof fetch;
-
-    const violationRes = await createBaiduShareLinkDetailed(
-      "/apps/bypy/oss-index/clash-verge-rev",
-      "BDUSS=test",
-      mockShareFetch({ errno: 115, show_msg: "该文件禁止分享" }),
-    );
-    assert.equal(violationRes.ok, false);
-    if (!violationRes.ok) assert.equal(violationRes.reason, "violation");
-
-    const authRes = await createBaiduShareLinkDetailed(
-      "/apps/bypy/oss-index/clash-verge-rev",
-      "BDUSS=test",
-      mockShareFetch({ errno: -6 }),
-    );
-    assert.equal(authRes.ok, false);
-    if (!authRes.ok) assert.equal(authRes.reason, "auth");
-
-    // 校验分享链接健康检测：明确失效 -> invalid，提取码验证通过 -> ok，风控/5xx -> unknown（不误清）
-    const deadRes = await checkBaiduShareLink(
-      "https://pan.baidu.com/s/1DEAD?pwd=abcd",
-      (async () => new Response("<title>百度网盘-链接不存在</title>", { status: 200 })) as typeof fetch,
-    );
-    assert.equal(deadRes.status, "invalid");
-
-    const okRes = await checkBaiduShareLink("https://pan.baidu.com/s/1GOOD?pwd=abcd", (async (input) => {
-      const u = String(input);
-      if (u.includes("/share/verify")) return new Response(JSON.stringify({ errno: 0 }), { status: 200 });
-      if (u.includes("?pwd=")) return new Response("<title>百度网盘 请输入提取码</title>", { status: 200 });
-      return new Response("<title>localsend_免费高速下载|百度网盘</title><div>file_list</div>", { status: 200 });
-    }) as typeof fetch);
-    assert.equal(okRes.status, "ok");
-
-    const captchaRes = await checkBaiduShareLink("https://pan.baidu.com/s/1CAP?pwd=abcd", (async (input) => {
-      const u = String(input);
-      if (u.includes("/share/verify")) return new Response(JSON.stringify({ errno: -62 }), { status: 200 });
-      return new Response("<title>百度网盘 请输入提取码</title>", { status: 200 });
-    }) as typeof fetch);
-    assert.equal(captchaRes.status, "unknown");
-
-    const xunlei = {
-      action: "xunlei",
-      slug: "notepad4",
-      xunleiUrl: "https://pan.xunlei.com/s/example?pwd=abcd#",
-      packageHashes: [{ version: "v1", fileName: "Notepad4.zip", sha256: "b".repeat(64) }],
-    };
-    assert.deepEqual(workerIngestInput.parse(xunlei), xunlei);
-    assert.equal(workerIngestInput.safeParse({ ...xunlei, xunleiUrl: "https://pan.xunlei.com.evil.example/s/example" }).success, false);
-
+    const { softwareInput } = await import("@openpick/shared/software");
+    assert.equal(workerIngestInput.safeParse({ action: "xunlei", slug: "localsend" }).success, false);
+    assert.equal(workerIngestInput.safeParse({ action: "baidu", slug: "localsend" }).success, false);
+    assert.equal("baiduUrl" in softwareInput.shape, false);
+    assert.equal("xunleiUrl" in softwareInput.shape, false);
+    for (const provider of ["baidu", "xunlei"]) {
+      assert.equal((await app.request(`/api/software/localsend/download/${provider}`)).status, 404);
+    }
     // 180,000 字符 README 与 summary 修订时间字段必须通过校验
     assert.equal(
       workerIngestInput.parse({ action: "readme", slug: "localsend", readme: "a".repeat(180_000) }).action,
@@ -997,9 +651,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     platform: "Windows / macOS / Linux",
     version: "v1.18.2",
     officialUrl: "https://github.com/localsend/localsend/releases",
-    baiduUrl: "",
-    baiduBlocked: false,
-    xunleiUrl: "",
     sha256: "",
     readme: "",
     aiSummary: "",
@@ -1032,8 +683,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   const detailSeoEn = buildDetailSeo(
     {
       ...detailSample,
-      baiduUrl: "https://pan.baidu.com/s/def",
-      xunleiUrl: "https://pan.xunlei.com/s/ghi",
     },
     [],
     origin,
@@ -1046,8 +695,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   const detailSeoJa = buildDetailSeo(
     {
       ...detailSample,
-      baiduUrl: "https://pan.baidu.com/s/def",
-      xunleiUrl: "https://pan.xunlei.com/s/ghi",
     },
     [],
     origin,
@@ -1057,7 +704,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.equal(detailSeoJa.image, `${origin}/og/localsend.png?lang=ja`);
   assert.doesNotMatch(`${detailSeoJa.title}\n${detailSeoJa.description}\n${JSON.stringify(detailSeoJa.jsonLd)}`, /迅雷|百度|网盘|xunlei|baidu/i);
 
-  // Pagination links + netdisk priority + SVG og:image filtering + Baidu/IndexNow push
+  // Pagination links + SVG og:image filtering + Baidu/IndexNow push
   const pagedSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?page=2`, {
     pathname: "/catalog",
     page: 2,
@@ -1067,16 +714,8 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.equal(pagedSeo.prevUrl, `${origin}/catalog`);
   assert.equal(pagedSeo.nextUrl, `${origin}/catalog?page=3`);
 
-  const { getAvailableMirrors } = await import("../apps/web/src/lib/download.ts");
-  assert.deepEqual(
-    getAvailableMirrors({
-      baiduUrl: "https://pan.baidu.com/s/def",
-      xunleiUrl: "https://pan.xunlei.com/s/ghi",
-    }).map((m) => m.kind),
-    ["xunlei", "baidu"],
-  );
 
-  const mirroredDetailSeo = buildDetailSeo(
+  const officialDetailSeo = buildDetailSeo(
     {
       id: 2,
       slug: "localsend",
@@ -1090,9 +729,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       platform: "Windows / macOS",
       version: "v1.19.0",
       officialUrl: "https://github.com/localsend/localsend/releases",
-      baiduUrl: "https://pan.baidu.com/s/def",
-      baiduBlocked: false,
-      xunleiUrl: "https://pan.xunlei.com/s/ghi",
       sha256: "",
       readme: "",
       aiSummary: "",
@@ -1107,11 +743,9 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     origin,
     "zh",
   );
-  assert.match(mirroredDetailSeo.title, /迅雷\/百度网盘/);
-  assert.match(mirroredDetailSeo.description, /迅雷网盘、百度网盘/);
-  assert.equal(mirroredDetailSeo.image, `${origin}/og/localsend.png?lang=zh`);
-  assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).screenshot, undefined);
-  assert.equal((mirroredDetailSeo.jsonLd[0] as Record<string, unknown>).applicationCategory, "DeveloperApplication");
+  assert.equal(officialDetailSeo.image, `${origin}/og/localsend.png?lang=zh`);
+  assert.equal((officialDetailSeo.jsonLd[0] as Record<string, unknown>).screenshot, undefined);
+  assert.equal((officialDetailSeo.jsonLd[0] as Record<string, unknown>).applicationCategory, "DeveloperApplication");
 
   const { buildSoftwarePushUrls, pushUrlsToSearchEngines } = await import("../apps/web/server/search-push.ts");
   assert.deepEqual(buildSoftwarePushUrls("http://127.0.0.1:3000", ["localsend"]), []);
@@ -1127,7 +761,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     ],
   );
 
-  // Multi-facet & mirror views must emit noindex, follow and consolidate canonical
+  // Multi-facet views must emit noindex, follow and consolidate canonical
   const multiFacetSeo = buildCatalogSeo([], "", "开发工具", origin, `${origin}/zh/catalog?category=开发工具&platform=Windows`, {
     pathname: "/zh/catalog",
     platform: "Windows",
@@ -1149,19 +783,13 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.equal(thinCategorySeo.robots, "noindex, follow");
   assert.equal(thinCategorySeo.alternates, undefined);
 
-  const mirrorSeo = buildCatalogSeo([], "", "", origin, `${origin}/catalog?mirror=baidu`, {
-    pathname: "/catalog",
-    mirror: "baidu",
-  });
-  assert.equal(mirrorSeo.robots, "noindex, follow");
-  assert.equal(mirrorSeo.canonicalUrl, `${origin}/catalog`);
 
   // Publisher sameAs includes sibling ljhboard.cn ecosystem domains and Detail emits synchronized FAQPage JSON-LD
   const { PUBLISHER_SAME_AS, buildDetailFaqItems } = await import("../apps/web/src/lib/seo.ts");
   assert.ok(!PUBLISHER_SAME_AS.includes("https://news.ljhboard.cn/"));
   assert.ok(PUBLISHER_SAME_AS.includes("https://blog.ljhboard.cn/"));
   assert.ok(PUBLISHER_SAME_AS.includes("https://token.ljhboard.cn/"));
-  const faqSchema = mirroredDetailSeo.jsonLd[2] as {
+  const faqSchema = officialDetailSeo.jsonLd[2] as {
     "@type": string;
     mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }>;
   };
@@ -1185,9 +813,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
         platform: "Windows / macOS",
         version: "v1.19.0",
         officialUrl: "https://github.com/localsend/localsend/releases",
-        baiduUrl: "https://pan.baidu.com/s/def",
-        baiduBlocked: false,
-        xunleiUrl: "https://pan.xunlei.com/s/ghi",
         sha256: "",
         readme: "",
         aiSummary: "",
@@ -1202,11 +827,11 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       "zh",
     )[0]?.question,
   );
-  assert.match(faqSchema.mainEntity[2]?.acceptedAnswer.text ?? "", /迅雷网盘/);
+  assert.match(faqSchema.mainEntity[2]?.acceptedAnswer.text ?? "", /官方发布页/);
 
   assert.ok(halfWidthLength(SITE_DEFAULT_TITLE) <= 60);
   assert.ok(halfWidthLength(detailSeo.title) <= 60);
-  assert.ok(halfWidthLength(mirroredDetailSeo.title) <= 60);
+  assert.ok(halfWidthLength(officialDetailSeo.title) <= 60);
   assert.match(detailSeo.title, /局域网传文件工具/);
 
   const longSlugSeo = buildDetailSeo(
@@ -1223,9 +848,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       platform: "Windows / macOS",
       version: "v2.0.0",
       officialUrl: "https://github.com/example/clipboard-sync/releases",
-      baiduUrl: "https://pan.baidu.com/s/test",
-      baiduBlocked: false,
-      xunleiUrl: "https://pan.xunlei.com/s/test",
       sha256: "",
       readme: "",
       aiSummary: "",
@@ -1262,9 +884,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
         previewImageUrl: "",
         avatarUrl: "",
         clickCount: 10,
-        hasMirror: false,
-        hasBaidu: false,
-        hasXunlei: false,
       },
     ],
     "",
@@ -1305,9 +924,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
           previewImageUrl: "",
           avatarUrl: "",
           clickCount: 1,
-          hasMirror: false,
-          hasBaidu: false,
-          hasXunlei: false,
         },
       ],
     },
@@ -1406,103 +1022,6 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.doesNotMatch(entryServerSrc, /DIRECTION_CONTRACT_COMMENT/);
 });
 
-test("xunlei browser sync parses CDP share responses, pasted share text, and batch targets", async () => {
-  const { buildXunleiQuickAccessUrl, parseXunleiCliOptions, parseXunleiShareInput, resolveXunleiTargets, XUNLEI_FATAL_EXIT_CODE } = await import(
-    "../scripts/xunlei-browser-sync.ts"
-  );
-
-  assert.equal(
-    buildXunleiQuickAccessUrl("https://pan.xunlei.com/s/VNabc123", "k9x2"),
-    "https://pan.xunlei.com/s/VNabc123?pwd=k9x2",
-  );
-  assert.equal(
-    buildXunleiQuickAccessUrl("https://pan.xunlei.com/s/VNabc123?pwd=ab12"),
-    "https://pan.xunlei.com/s/VNabc123?pwd=ab12",
-  );
-  assert.throws(() => buildXunleiQuickAccessUrl("https://pan.xunlei.com/s/VNabc123"));
-  assert.throws(() => buildXunleiQuickAccessUrl("https://evil.example.com/s/VNabc123", "ab12"));
-
-  assert.equal(
-    parseXunleiShareInput(JSON.stringify({ share_url: "https://pan.xunlei.com/s/VNabc123", pass_code: "m3n4" })),
-    "https://pan.xunlei.com/s/VNabc123?pwd=m3n4",
-  );
-  assert.equal(
-    parseXunleiShareInput(JSON.stringify({ share_url: "https://pan.xunlei.com/s/VNabc123", pass_code: "m3n4", share_error_files: ["bad"] })),
-    null,
-  );
-  assert.equal(
-    parseXunleiShareInput("复制这段内容后打开迅雷 https://pan.xunlei.com/s/VNabc123 提取码：q7w8"),
-    "https://pan.xunlei.com/s/VNabc123?pwd=q7w8",
-  );
-  assert.equal(
-    parseXunleiShareInput("https://pan.xunlei.com/s/VNabc123?pwd=z1x2"),
-    "https://pan.xunlei.com/s/VNabc123?pwd=z1x2",
-  );
-  assert.equal(parseXunleiShareInput("https://pan.xunlei.com/s/VNabc123"), null);
-
-  assert.deepEqual(
-    await resolveXunleiTargets(["--all", "--publish"], async (pathname) =>
-      pathname === "/api/software"
-        ? { items: [{ slug: "localsend" }, { slug: "notepad4" }, { slug: "mole" }] }
-        : { items: [{ slug: "notepad4" }] },
-    ),
-    ["localsend", "mole"],
-  );
-  assert.deepEqual(
-    await resolveXunleiTargets(["localsend", "notepad4", "--publish"], async () => ({ items: [] })),
-    ["localsend", "notepad4"],
-  );
-  assert.equal(XUNLEI_FATAL_EXIT_CODE, 78);
-  assert.deepEqual(parseXunleiCliOptions(["--all", "--publish", "--daemon", "--interval-ms=60000"]), {
-    login: false,
-    publish: true,
-    keepFiles: false,
-    daemon: true,
-    all: true,
-    intervalMs: 60_000,
-  });
-  assert.equal(parseXunleiCliOptions(["--daemon", "--interval-ms=100"]).intervalMs, 1_800_000);
-
-  const {
-    buildAgyLoginPrompt,
-    computeXunleiUploadTimeoutMs,
-    DEFAULT_AGY_LOGIN_TIMEOUT_MS,
-    parseAgyLoginTimeoutMs,
-    XunleiAuthRequiredError,
-    XunleiUploadTimeoutError,
-  } = await import("../scripts/xunlei-browser-sync.ts");
-  assert.equal(computeXunleiUploadTimeoutMs(0), 20 * 60_000);
-  assert.equal(computeXunleiUploadTimeoutMs(50 * 1024 * 1024), 20 * 60_000);
-  assert.ok(computeXunleiUploadTimeoutMs(470 * 1024 * 1024) > 20 * 60_000);
-  assert.equal(computeXunleiUploadTimeoutMs(5 * 1024 * 1024 * 1024), 60 * 60_000);
-  assert.ok(new XunleiUploadTimeoutError("timeout") instanceof Error);
-  assert.ok(new XunleiAuthRequiredError("expired") instanceof Error);
-  assert.equal(DEFAULT_AGY_LOGIN_TIMEOUT_MS, 10 * 60_000);
-  assert.equal(parseAgyLoginTimeoutMs(undefined), 10 * 60_000);
-  assert.equal(parseAgyLoginTimeoutMs("120000"), 120_000);
-  assert.equal(parseAgyLoginTimeoutMs("5000"), 10 * 60_000);
-
-  const agyPrompt = buildAgyLoginPrompt("http://127.0.0.1:9229", "/tmp/xunlei-prof", 600_000);
-  assert.match(agyPrompt, /xunlei-auto-login/);
-  assert.match(agyPrompt, /http:\/\/127\.0\.0\.1:9229/);
-  assert.match(agyPrompt, /--strict-existing/);
-  assert.match(agyPrompt, /XUNLEI_LOGIN_PHONE/);
-
-  const { parseXunleiLoginCliOptions } = await import("../.agents/skills/xunlei-auto-login/scripts/login-same-browser.ts");
-  assert.deepEqual(
-    parseXunleiLoginCliOptions(["--strict-existing", "--verify-only", "--timeout-ms=540000"], {
-      XUNLEI_CDP_URL: "http://127.0.0.1:9333/",
-    }),
-    {
-      cdpUrl: "http://127.0.0.1:9333",
-      timeoutMs: 540_000,
-      inspect: false,
-      verifyOnly: true,
-      strictExisting: true,
-    },
-  );
-});
-
 test("worker cooldown helpers expire and normalize keys cleanly", async () => {
   const { collectActiveCooldownKeys, isInCooldown, markCooldown } = await import("@openpick/worker-core/tasks");
   const map = new Map<string, number>();
@@ -1513,7 +1032,6 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
   assert.deepEqual(collectActiveCooldownKeys(map, 11_000), []);
 
   const {
-    checkMirrorableReleasePackages,
     isApprovedSoftwareReview,
     normalizeRepoSlug,
     resolveDiscoveredOfficialUrl,
@@ -1532,25 +1050,6 @@ test("worker cooldown helpers expire and normalize keys cleanly", async () => {
   assert.ok(wideBuckets.some((b) => b.id === "desktop_app"));
   assert.ok(wideBuckets.every((b) => b.id !== "confusing_controls" && b.id !== "self_hosted" && b.id !== "browser_ext"));
 
-  assert.equal(checkMirrorableReleasePackages([], "").ok, false);
-  assert.equal(
-    checkMirrorableReleasePackages([{ os: "Linux", arch: "x64", fileName: "app.AppImage", sizeLabel: "30 MB" }], "v1.0.0").ok,
-    false,
-  );
-  assert.equal(
-    checkMirrorableReleasePackages([{ os: "Windows", arch: "x64", fileName: "app.exe", sizeLabel: "750 MB" }], "v1.0.0").ok,
-    false,
-  );
-  assert.deepEqual(
-    checkMirrorableReleasePackages(
-      [
-        { os: "Windows", arch: "x64", fileName: "app-setup.exe", sizeLabel: "45 MB" },
-        { os: "macOS", arch: "arm64", fileName: "app-arm64.dmg", sizeLabel: "52 MB" },
-      ],
-      "v1.0.0",
-    ),
-    { ok: true, count: 2 },
-  );
 
   assert.equal(
     isApprovedSoftwareReview(
@@ -1824,147 +1323,6 @@ test("discovery safety prefilter rejects ad-relays/NSFW/benchmarks/scaffolds and
     () => parseRepoReviewJson("I'm sorry, I cannot assist with summarizing jailbreak tools."),
     LlmSafetyRefusalError,
   );
-});
-
-test("500MB package size filter parses size labels, excludes oversized mirror packages, and rejects >500MB Content-Length before streaming", async (t) => {
-  const {
-    findOversizedPackage,
-    isPackageOverSizeLimit,
-    MAX_MIRROR_PACKAGE_BYTES,
-    parsePackageSizeBytes,
-    selectMirrorPackages,
-  } = await import("@openpick/shared/mirror-packages");
-  const { downloadAndHashPackage } = await import("@openpick/worker-core/baidu");
-
-  assert.equal(MAX_MIRROR_PACKAGE_BYTES, 500 * 1024 * 1024);
-  assert.equal(parsePackageSizeBytes("500 MB"), 500 * 1024 * 1024);
-  assert.equal(parsePackageSizeBytes("1.25 GB"), Math.round(1.25 * 1024 ** 3));
-  assert.equal(parsePackageSizeBytes("64.5 KB"), Math.round(64.5 * 1024));
-  assert.equal(parsePackageSizeBytes(""), null);
-
-  assert.equal(isPackageOverSizeLimit({ sizeLabel: "500 MB" }), false);
-  assert.equal(isPackageOverSizeLimit({ sizeLabel: "501 MB" }), true);
-  assert.equal(isPackageOverSizeLimit({ sizeLabel: "1.1 GB" }), true);
-
-  const pkgs = [
-    { version: "v1.0", os: "Windows", arch: "x64", fileName: "BigSetup.exe", sizeLabel: "1.2 GB" },
-    { version: "v1.0", os: "macOS", arch: "arm64", fileName: "LightApp.dmg", sizeLabel: "120 MB" },
-  ];
-  assert.equal(findOversizedPackage(pkgs)?.fileName, "BigSetup.exe");
-  assert.deepEqual(
-    selectMirrorPackages(pkgs).map((p) => p.fileName),
-    ["LightApp.dmg"],
-  );
-
-  const origFetch = globalThis.fetch;
-  const dir = await mkdtemp(path.join(tmpdir(), "openpick-oversize-dl-"));
-  t.after(async () => {
-    globalThis.fetch = origFetch;
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  let fetchCalls = 0;
-  globalThis.fetch = (async () => {
-    fetchCalls++;
-    return new Response(new Uint8Array(16), {
-      status: 200,
-      headers: {
-        "content-type": "application/octet-stream",
-        "content-length": String(600 * 1024 * 1024),
-      },
-    });
-  }) as typeof fetch;
-
-  await assert.rejects(
-    () =>
-      downloadAndHashPackage(
-        "https://github.com/ollama/ollama/releases/download/v0.9.0/OllamaSetup.exe",
-        "",
-        path.join(dir, "OllamaSetup.exe"),
-      ),
-    /安装包体积超过 500 MB 上限/,
-  );
-  // Must NOT fall back to direct GitHub when rejected for >500MB size limit
-  assert.equal(fetchCalls, 1);
-});
-
-test("confirmed download 404s cool down both mirror queues and trigger a rescan of the same tag", async (t) => {
-  const { downloadAndHashPackage } = await import("@openpick/worker-core/baidu");
-  const { loadWorkerConfig } = await import("@openpick/worker-core/config");
-  const { runBackgroundMaintenanceOnce } = await import("@openpick/worker-core/tasks");
-  const {
-    clearMissingPackageSource, getMissingPackageSource, PackageDownloadHttpError, recordMissingPackageSource,
-  } = await import("../packages/worker-core/src/mirror-source.ts");
-  const dir = await mkdtemp(path.join(tmpdir(), "openpick-dead-download-"));
-  const items = ["same-tag-repair", "still-missing"].map((slug, i) => ({
-    id: i + 1, slug, version: "v1", hasPackages: true, platform: "Windows",
-    repositoryUrl: `https://github.com/example/${slug}`,
-    officialUrl: `https://github.com/example/${slug}/releases/tag/v1`,
-  }));
-  const originalFetch = globalThis.fetch;
-  const originalProxy = process.env.GITHUB_DOWNLOAD_PROXY;
-  process.env.GITHUB_DOWNLOAD_PROXY = "https://proxy.invalid/";
-  t.after(async () => {
-    globalThis.fetch = originalFetch;
-    if (originalProxy === undefined) delete process.env.GITHUB_DOWNLOAD_PROXY;
-    else process.env.GITHUB_DOWNLOAD_PROXY = originalProxy;
-    for (const { slug } of items) {
-      const source = getMissingPackageSource(slug);
-      if (source) clearMissingPackageSource(slug, source);
-    }
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  const requestedDownloads: string[] = [];
-  const stateUrls: URL[] = [];
-  const ingests: Array<{ slug: string; version: string; isNewLatestRelease: boolean; packages: Array<{ fileName: string }> }> = [];
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input));
-    if (url.pathname.includes("/download/") || url.hostname === "proxy.invalid") {
-      requestedDownloads.push(url.hostname);
-      return new Response(null, { status: 404 });
-    }
-    if (url.pathname === "/api/worker/state") {
-      stateUrls.push(url);
-      return Response.json({ syncPackageTargets: items });
-    }
-    if (url.pathname === "/api/worker/ingest") {
-      ingests.push(JSON.parse(String(init?.body)));
-      return Response.json({ ok: true });
-    }
-    if (url.pathname.endsWith("/releases/latest")) {
-      const response = new Response("");
-      Object.defineProperty(response, "url", { value: url.href.replace(/\/latest$/, "/tag/v1") });
-      return response;
-    }
-    const slug = items.find((item) => url.pathname === `/example/${item.slug}/releases/expanded_assets/v1`)?.slug;
-    assert.ok(slug, url.href);
-    const fileName = slug === "same-tag-repair" ? "replacement-x64.exe" : "removed-x64.exe";
-    return new Response(`<li class="Box-row"><a href="/example/${slug}/releases/download/v1/${fileName}">asset</a></li>`);
-  };
-
-  for (const item of items) {
-    const deadUrl = `${item.repositoryUrl}/releases/download/v1/removed-x64.exe`;
-    await assert.rejects(downloadAndHashPackage(deadUrl, "", path.join(dir, "asset.exe")), (error) => {
-      assert.ok(error instanceof PackageDownloadHttpError);
-      assert.equal(error.url, deadUrl);
-      assert.equal(recordMissingPackageSource(item.slug, item.version, error), 24 * 3600_000);
-      return true;
-    });
-  }
-  assert.deepEqual(requestedDownloads, ["proxy.invalid", "github.com", "proxy.invalid", "github.com"]);
-  const config = loadWorkerConfig(["--site-url=https://worker.invalid", "--token=test-token"]);
-  assert.equal((await runBackgroundMaintenanceOnce(config, () => false)).packagesSynced, 1);
-  assert.equal(ingests.length, 1);
-  assert.equal(ingests[0]?.slug, "same-tag-repair");
-  assert.equal(ingests[0]?.version, "v1");
-  assert.equal(ingests[0]?.isNewLatestRelease, false);
-  assert.equal(ingests[0]?.packages[0]?.fileName, "replacement-x64.exe");
-
-  await runBackgroundMaintenanceOnce(config, () => false);
-  assert.equal(stateUrls[0]?.searchParams.get("excludeBaiduSlugs"), "same-tag-repair,still-missing");
-  assert.equal(stateUrls[1]?.searchParams.get("excludeBaiduSlugs"), "still-missing");
-  assert.equal(ingests.length, 1);
 });
 
 test("image proxy signs safe URLs, proxies WebP through imgproxy, and rejects invalid or tampered requests", async (t) => {
@@ -2612,7 +1970,7 @@ test("R2 storage quota guard enforces 9.5 GB hard cap with HTTP 507 and skips re
   assert.equal(r2PutCalls, 2);
 });
 
-test("RSS & Atom feed builders emit valid XML with release notes and mirrors", async () => {
+test("RSS & Atom feed builders emit valid XML with release notes", async () => {
   const { buildRssXml, buildAtomXml } = await import("../apps/web/server/feeds.ts");
   const sample = [
     {
@@ -2628,8 +1986,6 @@ test("RSS & Atom feed builders emit valid XML with release notes and mirrors", a
       repositoryUrl: "https://github.com/localsend/localsend",
       releaseNotesSummary: "- 新增断点续传\n- 修复 macOS 发现设备偶发延迟",
       releaseNotesVersion: "v1.18.2",
-      xunleiUrl: "https://pan.xunlei.com/s/test",
-      baiduUrl: "",
       updatedAt: "2026-12-01T08:00:00.000Z",
     },
   ];
@@ -2637,7 +1993,8 @@ test("RSS & Atom feed builders emit valid XML with release notes and mirrors", a
   assert.match(rss, /<rss version="2\.0"/);
   assert.match(rss, /https:\/\/software\.ljhboard\.cn\/rss\.xml/);
   assert.match(rss, /LocalSend v1\.18\.2/);
-  assert.match(rss, /迅雷网盘/);
+  assert.match(rss, /GitHub 官方源直链/);
+  assert.doesNotMatch(rss, /迅雷|百度网盘/);
   assert.match(rss, /新增断点续传/);
 
   // Stale release notes from an older version must not be emitted under the new version
@@ -2660,13 +2017,13 @@ test("Dynamic branded OG card renders crisp 1200x630 PNG with CJK text", async (
     badge: "开源免费",
     version: "v1.18.2",
     category: "文件传输",
-    statusText: "国内网盘高速下载",
+    statusText: "GitHub 官方下载",
     statusVerified: true,
     metrics: [
       { label: "GitHub Stars", value: "★ 58.2k", accent: "star" },
       { label: "适用平台", value: "Win / Mac / Linux" },
       { label: "开源协议", value: "Apache-2.0" },
-      { label: "高速网盘", value: "迅雷 / 百度", accent: "verified" },
+      { label: "官方来源", value: "GitHub", accent: "verified" },
     ],
   });
   assert.ok(png.byteLength > 5_000);
@@ -2758,7 +2115,7 @@ test("only curated comparisons with editorial guidance allow indexing", async ()
   }
 });
 
-test("i18n routing helpers, browser language parser, seen-summary LRU, and non-zh mirror stripping work accurately", async () => {
+test("i18n routing helpers, browser language parser, seen-summary LRU work accurately", async () => {
   const {
     buildHreflangAlternates,
     extractLocaleFromPathname,
@@ -2773,7 +2130,6 @@ test("i18n routing helpers, browser language parser, seen-summary LRU, and non-z
   const { appendSeenSummaryKey, makeSummarySeenKey, parseSeenSummaryList } = await import("../apps/web/src/lib/summary-seen.ts");
   const { buildAtomXml, buildRssXml } = await import("../apps/web/server/feeds.ts");
   const { parseLlmSummaryJson } = await import("@openpick/server-core/summarize");
-  const { getAvailableMirrors, getCurrentMirrors } = await import("../apps/web/src/lib/download.ts");
 
   assert.equal(parseAcceptLanguage("zh-CN,zh;q=0.9,en;q=0.8"), "zh");
   assert.equal(parseAcceptLanguage("en-US,en;q=0.9,zh-CN;q=0.8"), "en");
@@ -2835,18 +2191,6 @@ test("i18n routing helpers, browser language parser, seen-summary LRU, and non-z
   assert.equal(getTagLabel("文件传输", "en"), "File Transfer");
   assert.equal(getTagLabel("文件传输", "ja"), "ファイル転送");
 
-  // Netdisk channels must only exist for Chinese locales
-  const mirrorSample = {
-    version: "v1.0.0",
-    baiduUrl: "https://pan.baidu.com/s/abc",
-    xunleiUrl: "https://pan.xunlei.com/s/xyz",
-  };
-  for (const nonZh of ["en", "ja", "ko", "es", "de"] as const) {
-    assert.equal(getAvailableMirrors(mirrorSample, nonZh).length, 0);
-    assert.equal(getCurrentMirrors(mirrorSample, nonZh).length, 0);
-  }
-  assert.equal(getCurrentMirrors(mirrorSample, "zh").length, 2);
-
   // Seen summary tracking stores per-locale LRU up to capacity
   let list = parseSeenSummaryList(JSON.stringify([makeSummarySeenKey("localsend", "en")]));
   assert.deepEqual(list, ["localsend:en"]);
@@ -2882,8 +2226,6 @@ test("i18n routing helpers, browser language parser, seen-summary LRU, and non-z
         stars: 50000,
         repositoryUrl: "https://github.com/localsend/localsend",
         releaseNotesSummary: "",
-        xunleiUrl: "https://pan.xunlei.com/s/test",
-        baiduUrl: "https://pan.baidu.com/s/test",
         translations: {
           en: {
             summary: "LAN encrypted file sharing tool",
@@ -2919,8 +2261,6 @@ test("i18n routing helpers, browser language parser, seen-summary LRU, and non-z
         stars: 50000,
         repositoryUrl: "https://github.com/localsend/localsend",
         releaseNotesSummary: "",
-        xunleiUrl: "https://pan.xunlei.com/s/test",
-        baiduUrl: "https://pan.baidu.com/s/test",
         translations: {
           ja: {
             summary: "高速LANファイル共有",
@@ -2996,7 +2336,7 @@ test("canonical tag consolidation eliminates noise/unmapped tags and covers all 
 
 test("worker remote pipelines request scoped /api/worker/state and server rejects invalid scope", async () => {
   const { loadWorkerConfig } = await import("@openpick/worker-core/config");
-  const { runAiPipelineSweep, runBackgroundMaintenanceOnce, runMirrorPipelineOnce } = await import(
+  const { runAiPipelineSweep, runBackgroundMaintenanceOnce } = await import(
     "@openpick/worker-core/tasks"
   );
 
@@ -3017,7 +2357,6 @@ test("worker remote pipelines request scoped /api/worker/state and server reject
         wikiEmbeddingTargets: [],
         wikiTargets: [],
         releaseNotesTargets: [],
-        baiduTargets: [],
         metaTargets: [],
       });
     }
@@ -3026,10 +2365,9 @@ test("worker remote pipelines request scoped /api/worker/state and server reject
 
   try {
     const config = loadWorkerConfig(["--site-url=https://worker.invalid", "--token=test-token", "--no-discover"]);
-    await runMirrorPipelineOnce(config, () => false);
     await runAiPipelineSweep(config, () => false);
     await runBackgroundMaintenanceOnce(config, () => false);
-    assert.deepEqual(requestedScopes, ["mirror", "ai", "maintenance"]);
+    assert.deepEqual(requestedScopes, ["ai", "maintenance"]);
   } finally {
     globalThis.fetch = prevFetch;
   }

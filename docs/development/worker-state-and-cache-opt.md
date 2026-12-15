@@ -1,5 +1,8 @@
 # Worker `/api/worker/state` 按需查询与缓存减负
 
+> 历史记录：网盘功能移除后，当前 Worker 只有 `all`、`ai`、`maintenance` 三个状态查询范围。
+> 下面有关镜像循环、`scope=mirror` 和旧响应兼容性的说明仅描述当时的实现。
+
 ## Background
 
 2026-12-14 对照生产 ECS（`openpick-web-1` 47.5% CPU、`openpick-postgres-1` 31.7% CPU、`software` 表累计 680,867 次 `seq_scan`）与 Cloudflare 24 小时统计发现：

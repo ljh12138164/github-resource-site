@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { boolean, date, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 import postgres from "postgres";
-import type { CollectionTranslations, MirrorVersions, SoftwareTranslations } from "@openpick/shared/software";
+import type { CollectionTranslations, SoftwareTranslations } from "@openpick/shared/software";
 
 export const tagsTable = pgTable("tags", {
   id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
@@ -24,12 +24,6 @@ export const software = pgTable("software", {
   platform: text("platform").notNull(),
   version: text("version").notNull(),
   officialUrl: text("officialUrl").notNull(),
-  baiduUrl: text("baiduUrl").notNull().default(""),
-  baiduBlocked: boolean("baiduBlocked").notNull().default(false),
-  baiduRejectedVersion: text("baiduRejectedVersion"),
-  xunleiUrl: text("xunleiUrl").notNull().default(""),
-  mirrorVersions: jsonb("mirrorVersions").$type<MirrorVersions>().notNull().default({}),
-  mirrorFolders: jsonb("mirrorFolders").$type<MirrorVersions>().notNull().default({}),
   sha256: text("sha256").notNull().default(""),
   readme: text("readme").notNull().default(""),
   aiSummary: text("aiSummary").notNull().default(""),
@@ -65,8 +59,6 @@ export const softwarePackages = pgTable(
     fileName: text("fileName").notNull(),
     sizeLabel: text("sizeLabel").notNull().default(""),
     officialUrl: text("officialUrl").notNull(),
-    baiduUrl: text("baiduUrl").notNull().default(""),
-    xunleiUrl: text("xunleiUrl").notNull().default(""),
     sha256: text("sha256").notNull().default(""),
     clickCount: integer("clickCount").notNull().default(0),
     updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "string" }).notNull().defaultNow(),

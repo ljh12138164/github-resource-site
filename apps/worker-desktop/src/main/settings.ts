@@ -19,26 +19,12 @@ export function getDefaultDesktopSettings(
 
   return {
     autoStartWorker: true,
-    autoStartXunlei: true,
     discover: true,
-    baidu: true,
     dryRun: false,
     minimizeToTray: true,
     intervalMs: num(env.AI_WORKER_INTERVAL_MS, 30_000, 5_000, 3_600_000),
-    xunleiIntervalMs: num(
-      env.XUNLEI_INTERVAL_MS,
-      30 * 60_000,
-      60_000,
-      24 * 3600_000,
-    ),
     versionCheckIntervalMs: num(
       env.AI_VERSION_CHECK_INTERVAL_MS,
-      6 * 3600_000,
-      0,
-      7 * 24 * 3600_000,
-    ),
-    baiduCheckIntervalMs: num(
-      env.AI_BAIDU_CHECK_INTERVAL_MS,
       6 * 3600_000,
       0,
       7 * 24 * 3600_000,
@@ -61,34 +47,17 @@ export function sanitizeDesktopSettings(
       typeof input.autoStartWorker === 'boolean'
         ? input.autoStartWorker
         : base.autoStartWorker,
-    autoStartXunlei:
-      typeof input.autoStartXunlei === 'boolean'
-        ? input.autoStartXunlei
-        : base.autoStartXunlei,
     discover:
       typeof input.discover === 'boolean' ? input.discover : base.discover,
-    baidu: typeof input.baidu === 'boolean' ? input.baidu : base.baidu,
     dryRun: typeof input.dryRun === 'boolean' ? input.dryRun : base.dryRun,
     minimizeToTray:
       typeof input.minimizeToTray === 'boolean'
         ? input.minimizeToTray
         : base.minimizeToTray,
     intervalMs: clamp(input.intervalMs, base.intervalMs, 5_000, 3_600_000),
-    xunleiIntervalMs: clamp(
-      input.xunleiIntervalMs,
-      base.xunleiIntervalMs,
-      60_000,
-      24 * 3600_000,
-    ),
     versionCheckIntervalMs: clamp(
       input.versionCheckIntervalMs,
       base.versionCheckIntervalMs,
-      0,
-      7 * 24 * 3600_000,
-    ),
-    baiduCheckIntervalMs: clamp(
-      input.baiduCheckIntervalMs,
-      base.baiduCheckIntervalMs,
       0,
       7 * 24 * 3600_000,
     ),

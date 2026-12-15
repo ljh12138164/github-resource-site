@@ -5,27 +5,18 @@
   "type": "module",
   "exports": {
     ".": "./src/worker-exports.ts",
-    "./baidu": "./src/baidu.ts",
-    "./baidu-check": "./src/baidu-check.ts",
     "./config": "./src/config.ts",
     "./discover": "./src/discover.ts",
     "./index": "./src/index.ts",
     "./logger": "./src/logger.ts",
     "./media-rehost": "./src/media-rehost.ts",
-    "./mirror-cleanup": "./src/mirror-cleanup.ts",
-    "./package-cache": "./src/package-cache.ts",
     "./remote-http": "./src/remote-http.ts",
     "./review": "./src/review.ts",
     "./runner": "./src/runner.ts",
     "./state-db": "./src/state-db.ts",
     "./status": "./src/status.ts",
     "./status-ui": "./src/status-ui.ts",
-    "./tasks": "./src/tasks.ts",
-    "./xunlei-auto-login": "./src/xunlei-auto-login.ts",
-    "./xunlei-browser-sync": "./src/xunlei-browser-sync.ts",
-    "./xunlei-cdp": "./src/xunlei-cdp.ts",
-    "./xunlei-runner": "./src/xunlei-runner.ts",
-    "./xunlei-session": "./src/xunlei-session.ts"
+    "./tasks": "./src/tasks.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

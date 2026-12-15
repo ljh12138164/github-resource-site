@@ -48,16 +48,28 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const detail = await fetch(`${origin}/api/software/localsend`);
   assert.equal(detail.status, 200);
   assert.equal((await detail.json()).item.name, "LocalSend");
-  const catalogEn = await fetch(`${origin}/api/software?lang=en`);
-  assert.equal(catalogEn.status, 200);
-  const enItems = (await catalogEn.json()).items;
-  assert.ok(enItems.every((item) => !item.baiduUrl && !item.xunleiUrl));
-  const detailEn = await fetch(`${origin}/api/software/localsend?lang=en`);
-  assert.equal(detailEn.status, 200);
-  const detailEnBody = await detailEn.json();
-  assert.equal(detailEnBody.item.baiduUrl ?? "", "");
-  assert.equal(detailEnBody.item.xunleiUrl ?? "", "");
-  assert.ok((detailEnBody.packages ?? []).every((pkg) => !pkg.baiduUrl && !pkg.xunleiUrl));
+  const legacyMirrorField = /^(?:baidu|xunlei|pan123|mirror)/i;
+  for (const lang of ["zh", "en"]) {
+    const catalogLocale = await fetch(`${origin}/api/software?lang=${lang}`);
+    assert.equal(catalogLocale.status, 200);
+    const localeItems = (await catalogLocale.json()).items;
+    assert.ok(localeItems.length > 0);
+    assert.ok(localeItems.every((item) => !Object.keys(item).some((key) => legacyMirrorField.test(key))));
+    const detailLocale = await fetch(`${origin}/api/software/localsend?lang=${lang}`);
+    assert.equal(detailLocale.status, 200);
+    const detailLocaleBody = await detailLocale.json();
+    for (const item of [detailLocaleBody.item, ...(detailLocaleBody.packages ?? [])]) {
+      assert.ok(!Object.keys(item).some((key) => legacyMirrorField.test(key)));
+    }
+  }
+  const official = await fetch(`${origin}/api/software/localsend/download/official`, { redirect: "manual" });
+  assert.equal(official.status, 302, "Official downloads must remain accessible");
+  assert.ok(official.headers.get("location")?.startsWith("https://"));
+  for (const kind of ["baidu", "xunlei", "pan123"]) {
+    const removed = await fetch(`${origin}/api/software/localsend/download/${kind}`, { redirect: "manual" });
+    assert.ok([400, 404, 410].includes(removed.status), `Retired ${kind} must not redirect`);
+    assert.equal(removed.headers.get("location"), null);
+  }
 
   const zhRedirectRes = await fetch(`${origin}/`, {
     headers: { "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" },

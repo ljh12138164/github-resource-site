@@ -1,12 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  findOversizedPackage,
-  MAX_MIRROR_PACKAGE_BYTES,
-  selectMirrorPackages,
-  selectPreferredPackages,
-} from "@openpick/shared/mirror-packages";
-import {
   buildWideDiscoveryBuckets,
   detectDisqualifiedDiscoveryRepo,
   inspectGithubRepoClues,
@@ -57,39 +51,6 @@ export function isApprovedSoftwareReview(
   if (ai.verdict !== "approve" || !ai.canRunStandalone) return false;
   if (ai.confidence === "low") return false;
   return ai.softwareType !== "library" && ai.softwareType !== "non_software";
-}
-
-/**
- * 校验候选仓库最新 Release 是否包含可网盘镜像的成品安装包（Windows / macOS 且单包 ≤500 MB）：
- * 无可镜像安装包的项目在调用本地大模型之前直接过滤，避免入库无法挂网盘变现的纯 Docker/Web/CLI/扩展项目。
- */
-export function checkMirrorableReleasePackages(
-  releasePackages: ReadonlyArray<Pick<ParsedReleaseAsset, "os" | "arch" | "fileName" | "sizeLabel">>,
-  releaseTag: string,
-): { ok: true; count: number } | { ok: false; reason: string; oversizedFileName?: string; oversizedSizeLabel?: string } {
-  const versioned = releasePackages.map((pkg) => ({ ...pkg, version: releaseTag || "latest" }));
-  const preferred = selectPreferredPackages(versioned);
-  const oversizedPkg = findOversizedPackage(preferred, MAX_MIRROR_PACKAGE_BYTES);
-  if (oversizedPkg) {
-    const sizeDesc = oversizedPkg.sizeLabel || ">500 MB";
-    return {
-      ok: false,
-      reason: `安装包体积超过 500 MB 上限（${oversizedPkg.fileName}: ${sizeDesc}）`,
-      oversizedFileName: oversizedPkg.fileName,
-      oversizedSizeLabel: sizeDesc,
-    };
-  }
-  const mirrorable = selectMirrorPackages(versioned);
-  if (mirrorable.length === 0) {
-    return {
-      ok: false,
-      reason:
-        releasePackages.length === 0
-          ? "最新 Release 无可网盘镜像的 Windows/macOS 客户端安装包"
-          : "最新 Release 仅包含非 Windows/macOS 资产，无可网盘镜像安装包",
-    };
-  }
-  return { ok: true, count: mirrorable.length };
 }
 
 export function resolveDiscoveredPlatform(
@@ -217,6 +178,10 @@ async function saveDiscoverReviewCache(cachePath: string, cache: Map<number, Dis
 function isCacheRejectionFresh(entry: DiscoverReviewCacheEntry | undefined, now = Date.now()): boolean {
   if (!entry) return false;
   if (entry.verdict === "approve" && entry.canIndex) return false;
+  // Existing workers may have cached a rejection based solely on the retired provider's
+  // platform/size limit. Re-audit those entries under the normal catalog rules now.
+  if (entry.verdict === "prefilter_reject" &&
+      /网盘镜像|安装包体积超过 500 MB 上限/.test(entry.reason)) return false;
   const ts = Date.parse(entry.reviewedAt);
   if (!Number.isFinite(ts)) return false;
   return now - ts < REVIEW_REJECT_TTL_MS;
@@ -395,27 +360,6 @@ export async function discoverGithubSoftwareWithAi(options: {
             });
             cacheDirty = true;
             workerLogger.info("discover", `prefilter rejected ${repo.fullName} via README`, { reason: readmeDisqualified });
-            continue;
-          }
-          const mirrorCheck = checkMirrorableReleasePackages(clues.releasePackages, clues.releaseTag);
-          if (!mirrorCheck.ok) {
-            reviewCache.set(repo.id, {
-              githubRepoId: repo.id,
-              fullName: repo.fullName,
-              verdict: "prefilter_reject",
-              canRunStandalone: false,
-              softwareType: "non_software",
-              confidence: "high",
-              canIndex: false,
-              reason: mirrorCheck.reason,
-              reviewedAt: new Date().toISOString(),
-            });
-            cacheDirty = true;
-            workerLogger.info("discover", `prefilter rejected non-mirrorable/oversized software ${repo.fullName}`, {
-              reason: mirrorCheck.reason,
-              ...(mirrorCheck.oversizedFileName ? { fileName: mirrorCheck.oversizedFileName } : {}),
-              ...(mirrorCheck.oversizedSizeLabel ? { sizeLabel: mirrorCheck.oversizedSizeLabel } : {}),
-            });
             continue;
           }
           const ingest = verifyRepoIngestEligibility({

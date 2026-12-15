@@ -4,7 +4,7 @@ import { setLogSink, type LogEntry } from "./logger.ts";
 import type { SweepHistoryRecord, TaskHistoryRecord, WorkerStateDb } from "./state-db.ts";
 import { renderWorkerStatusFragment, renderWorkerStatusPage } from "./status-ui.ts";
 
-export type QueueName = "discover" | "packages" | "readmes" | "summarize" | "baidu";
+export type QueueName = "discover" | "packages" | "readmes" | "summarize";
 export type QueueItemStatus = "pending" | "running" | "done" | "skipped" | "failed";
 export type WorkerPhase =
   | "starting"
@@ -12,7 +12,6 @@ export type WorkerPhase =
   | "packages"
   | "readme"
   | "summarize"
-  | "baidu"
   | "sleeping"
   | "stopping"
   | "stopped";
@@ -50,7 +49,6 @@ export interface WorkerStatusSnapshot {
     packagesSynced: number;
     readmesSynced: number;
     summarized: number;
-    baiduSynced: number;
     llmFailed: number;
   } | null;
   history: {
@@ -64,7 +62,7 @@ export interface WorkerStatusSnapshot {
 const MAX_LOGS = 120;
 
 function emptyQueues(): Record<QueueName, QueueItem[]> {
-  return { discover: [], packages: [], readmes: [], summarize: [], baidu: [] };
+  return { discover: [], packages: [], readmes: [], summarize: [] };
 }
 
 class WorkerStatusTracker {
@@ -328,7 +326,6 @@ class WorkerStatusTracker {
           packagesSynced: metrics.packagesSynced,
           readmesSynced: metrics.readmesSynced,
           summarized: metrics.summarized,
-          baiduSynced: metrics.baiduSynced,
           llmFailed: metrics.llmFailed,
           status: failureReason || metrics.llmFailed > 0 ? "failed" : "done",
         });
@@ -379,7 +376,6 @@ class WorkerStatusTracker {
         packages: [...this.queues.packages],
         readmes: [...this.queues.readmes],
         summarize: [...this.queues.summarize],
-        baidu: [...this.queues.baidu],
       },
       lastMetrics: this.lastMetrics,
       history: {

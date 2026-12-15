@@ -205,7 +205,7 @@ export function renderReviewMarkdownReport(
     "| 指标 | 数值 | 说明 |",
     "| --- | ---: | --- |",
     `| 总评审样本 | ${records.length} | 按 GitHub 仓库 ID 去重 |`,
-    `| AI 通过 (\`approve\`) | ${approved.length} | 其中程序核验可收录：${approved.filter((r) => r.ingest.canIndex).length}，可站内镜像：${approved.filter((r) => r.ingest.canMirrorPackages).length} |`,
+    `| AI 通过 (\`approve\`) | ${approved.length} | 其中程序核验可收录：${approved.filter((r) => r.ingest.canIndex).length} |`,
     `| AI 拒绝 (\`reject\`) | ${rejected.length} | 判定为开发库/SDK/教程/模板/非软件 |`,
     `| AI 待核实 (\`needs_review\`) | ${needsReview.length} | 需人工确认或补线索 |`,
     `| **旧规则漏掉但 AI 找回** | **${recovered.length}** | 旧规则拒收、AI 判 \`approve\`（其中通过许可证+渠道核验：${recoveredAndIndexable.length}） |`,
@@ -231,7 +231,7 @@ export function renderReviewMarkdownReport(
     lines.push("| _无_ | - | - | - | - | - | - |");
   } else {
     for (const r of recovered) {
-      const checkLabel = `${r.licenseSpdx || "无"} / ${r.ingest.verifiedChannels.join(",") || "无"} (${r.ingest.canIndex ? "可收录" : "缺核验"}${r.ingest.canMirrorPackages ? "+可镜像" : ""})`;
+      const checkLabel = `${r.licenseSpdx || "无"} / ${r.ingest.verifiedChannels.join(",") || "无"} (${r.ingest.canIndex ? "可收录" : "缺核验"})`;
       lines.push(
         `| [${r.fullName}](${r.htmlUrl}) (\`${r.githubRepoId}\`) | ${r.stars} | ${r.matchedBuckets.join(", ")} | \`${r.ai.softwareType}\` | ${escapeCell(checkLabel)} | ${escapeCell(r.oldRule.reason ?? "-")} | ${escapeCell(r.ai.reason)} |`,
       );
@@ -264,7 +264,7 @@ export function renderReviewMarkdownReport(
   );
   for (const r of records) {
     lines.push(
-      `| [${r.fullName}](${r.htmlUrl}) (\`${r.githubRepoId}\`) | ${r.stars} | ${r.matchedBuckets.join(", ")} | ${r.oldRule.eligible ? "通过" : "拒绝"} | **${r.ai.verdict}** | \`${r.ai.softwareType}\` | ${r.ingest.canIndex ? "可收录" : "不可"}${r.ingest.canMirrorPackages ? "/可镜像" : ""} | ${escapeCell(r.ai.reason)} |`,
+      `| [${r.fullName}](${r.htmlUrl}) (\`${r.githubRepoId}\`) | ${r.stars} | ${r.matchedBuckets.join(", ")} | ${r.oldRule.eligible ? "通过" : "拒绝"} | **${r.ai.verdict}** | \`${r.ai.softwareType}\` | ${r.ingest.canIndex ? "可收录" : "不可"} | ${escapeCell(r.ai.reason)} |`,
     );
   }
   lines.push("");

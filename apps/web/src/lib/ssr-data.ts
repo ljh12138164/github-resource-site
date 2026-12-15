@@ -11,7 +11,6 @@ import type {
 } from "@openpick/shared/software";
 
 export type CatalogSort = "default" | "stars" | "updated" | "clicks" | "trending";
-export type CatalogMirror = "" | "any" | "baidu" | "xunlei";
 
 export type InitialPageData =
   | {
@@ -34,7 +33,7 @@ export type InitialPageData =
       categories: Array<{ name: string; count: number }>;
       tags: Array<{ name: string; count: number }>;
       stats: CatalogStats;
-      query: { q: string; category: string; tag: string; platform: string; mirror: CatalogMirror; sort: CatalogSort; page: number };
+      query: { q: string; category: string; tag: string; platform: string; sort: CatalogSort; page: number };
     }
   | {
       route: "detail";

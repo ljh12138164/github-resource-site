@@ -4,7 +4,6 @@ import {
   Layers,
   Settings,
   Terminal,
-  Zap,
 } from 'lucide-react';
 import type { DesktopStateSnapshot } from '../../shared/ipc.ts';
 import { formatDuration } from '../format.ts';
@@ -32,15 +31,6 @@ export function Sidebar({
   }> = [
     { id: 'overview', label: '综合看板', icon: Activity },
     { id: 'catalog', label: '资源管理', icon: Layers },
-    {
-      id: 'xunlei',
-      label: '迅雷专控',
-      icon: Zap,
-      badge:
-        state.xunlei.queue.length > 0
-          ? String(state.xunlei.queue.length)
-          : undefined,
-    },
     {
       id: 'history',
       label: 'SQLite 历史',
@@ -101,7 +91,7 @@ export function Sidebar({
         <div className="flex items-center justify-between">
           <span>额外监听端口</span>
           <span className="font-mono-code text-emerald-400">
-            0（免开 3810/9229）
+            0
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -113,7 +103,7 @@ export function Sidebar({
         <div className="flex items-center justify-between">
           <span>巡检轮次</span>
           <span className="font-mono-code text-slate-200">
-            W#{workerSnap.sweepCount} · X#{state.xunlei.sweepCount}
+            #{workerSnap.sweepCount}
           </span>
         </div>
         <div className="flex items-center justify-between">

@@ -12,7 +12,6 @@ import {
   Search,
   Star,
   Trash2,
-  Zap,
 } from 'lucide-react';
 import type {
   WorkerSoftwareListItem,
@@ -20,26 +19,16 @@ import type {
 } from '@openpick/shared/worker';
 import type { DesktopStateSnapshot } from '../../shared/ipc.ts';
 import { SoftwareEditorModal } from '../components/SoftwareEditorModal.tsx';
-import type { RunActionFn } from '../types.ts';
 
 interface CatalogAdminPageProps {
   state: DesktopStateSnapshot;
-  busyAction: string | null;
-  runAction: RunActionFn;
   onShowToast: (msg: string) => void;
 }
 
 type PublishedFilter = 'all' | 'true' | 'false';
-type MirrorFilter =
-  | 'all'
-  | 'missing_baidu'
-  | 'missing_xunlei'
-  | 'has_any';
 
 export function CatalogAdminPage({
   state,
-  busyAction,
-  runAction,
   onShowToast,
 }: CatalogAdminPageProps) {
   const [data, setData] = useState<WorkerSoftwareListResponse | null>(null);
@@ -49,7 +38,6 @@ export function CatalogAdminPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [publishedFilter, setPublishedFilter] =
     useState<PublishedFilter>('all');
-  const [mirrorFilter, setMirrorFilter] = useState<MirrorFilter>('all');
   const [editorState, setEditorState] = useState<
     { mode: 'create' } | { mode: 'edit'; id: number } | null
   >(null);
@@ -63,7 +51,6 @@ export function CatalogAdminPage({
       const res = await window.openpickDesktop.listCatalogSoftware({
         q: searchQuery || undefined,
         published: publishedFilter,
-        mirror: mirrorFilter,
         limit: 300,
       });
       setData(res);
@@ -72,7 +59,7 @@ export function CatalogAdminPage({
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, publishedFilter, mirrorFilter]);
+  }, [searchQuery, publishedFilter]);
 
   useEffect(() => {
     void loadList();
@@ -114,8 +101,6 @@ export function CatalogAdminPage({
     total: 0,
     published: 0,
     draft: 0,
-    missingBaidu: 0,
-    missingXunlei: 0,
   };
 
   const siteBase = state.env.siteUrl.replace(/\/+$/, '');
@@ -138,8 +123,7 @@ export function CatalogAdminPage({
             </div>
             <p className="mt-1 text-xs text-slate-400">
               复用内置 WORKER_TOKEN 直连线上 `/api/worker/software`
-              接口进行增删改查、上下架、标签与网盘维护，同时保留所有原有 Worker
-              与迅雷自动化功能。
+              接口管理软件、上架状态、标签和官方安装包。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -171,10 +155,9 @@ export function CatalogAdminPage({
             type="button"
             onClick={() => {
               setPublishedFilter('all');
-              setMirrorFilter('all');
             }}
             className={`rounded-lg border p-2.5 text-left transition ${
-              publishedFilter === 'all' && mirrorFilter === 'all'
+              publishedFilter === 'all'
                 ? 'border-sky-500/50 bg-sky-500/10'
                 : 'border-[#1d2532] bg-[#0e131b] hover:border-[#2d3b4e]'
             }`}
@@ -188,10 +171,9 @@ export function CatalogAdminPage({
             type="button"
             onClick={() => {
               setPublishedFilter('true');
-              setMirrorFilter('all');
             }}
             className={`rounded-lg border p-2.5 text-left transition ${
-              publishedFilter === 'true' && mirrorFilter === 'all'
+              publishedFilter === 'true'
                 ? 'border-emerald-500/50 bg-emerald-500/10'
                 : 'border-[#1d2532] bg-[#0e131b] hover:border-[#2d3b4e]'
             }`}
@@ -205,7 +187,6 @@ export function CatalogAdminPage({
             type="button"
             onClick={() => {
               setPublishedFilter('false');
-              setMirrorFilter('all');
             }}
             className={`rounded-lg border p-2.5 text-left transition ${
               publishedFilter === 'false'
@@ -216,40 +197,6 @@ export function CatalogAdminPage({
             <div className="text-[11px] text-slate-400">草稿/下架</div>
             <div className="font-mono-code mt-1 text-lg font-bold text-amber-300">
               {stats.draft}
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPublishedFilter('all');
-              setMirrorFilter('missing_xunlei');
-            }}
-            className={`rounded-lg border p-2.5 text-left transition ${
-              mirrorFilter === 'missing_xunlei'
-                ? 'border-cyan-500/50 bg-cyan-500/10'
-                : 'border-[#1d2532] bg-[#0e131b] hover:border-[#2d3b4e]'
-            }`}
-          >
-            <div className="text-[11px] text-slate-400">缺迅雷网盘</div>
-            <div className="font-mono-code mt-1 text-lg font-bold text-cyan-300">
-              {stats.missingXunlei}
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPublishedFilter('all');
-              setMirrorFilter('missing_baidu');
-            }}
-            className={`rounded-lg border p-2.5 text-left transition ${
-              mirrorFilter === 'missing_baidu'
-                ? 'border-violet-500/50 bg-violet-500/10'
-                : 'border-[#1d2532] bg-[#0e131b] hover:border-[#2d3b4e]'
-            }`}
-          >
-            <div className="text-[11px] text-slate-400">缺百度网盘</div>
-            <div className="font-mono-code mt-1 text-lg font-bold text-violet-300">
-              {stats.missingBaidu}
             </div>
           </button>
         </div>
@@ -305,16 +252,6 @@ export function CatalogAdminPage({
             <option value="false">仅草稿/下架</option>
           </select>
 
-          <select
-            value={mirrorFilter}
-            onChange={(e) => setMirrorFilter(e.target.value as MirrorFilter)}
-            className="rounded-lg border border-[#242e3d] bg-[#0e131b] px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
-          >
-            <option value="all">全部网盘状态</option>
-            <option value="missing_xunlei">缺迅雷网盘</option>
-            <option value="missing_baidu">缺百度网盘</option>
-            <option value="has_any">至少有一个网盘</option>
-          </select>
         </div>
       </section>
 
@@ -334,7 +271,6 @@ export function CatalogAdminPage({
                 <th className="px-3.5 py-2.5 font-medium">软件 / Slug</th>
                 <th className="px-3 py-2.5 font-medium">分类与标签</th>
                 <th className="px-3 py-2.5 font-medium">版本 / 平台</th>
-                <th className="px-3 py-2.5 font-medium">网盘镜像</th>
                 <th className="px-3 py-2.5 font-medium">热度</th>
                 <th className="px-3 py-2.5 font-medium">状态</th>
                 <th className="px-3.5 py-2.5 text-right font-medium">操作</th>
@@ -407,31 +343,6 @@ export function CatalogAdminPage({
                         </div>
                       </td>
 
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap gap-1 text-[10px] font-medium">
-                          <span
-                            className={`rounded border px-1.5 py-0.5 ${
-                              item.xunleiUrl
-                                ? 'border-cyan-500/40 bg-cyan-500/12 text-cyan-300'
-                                : 'border-[#242e3d] bg-[#0e131b] text-slate-500'
-                            }`}
-                          >
-                            迅雷
-                          </span>
-                          <span
-                            className={`rounded border px-1.5 py-0.5 ${
-                              item.baiduBlocked
-                                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                                : item.baiduUrl
-                                  ? 'border-sky-500/40 bg-sky-500/12 text-sky-300'
-                                  : 'border-[#242e3d] bg-[#0e131b] text-slate-500'
-                            }`}
-                          >
-                            {item.baiduBlocked ? '百度禁' : '百度'}
-                          </span>
-                        </div>
-                      </td>
-
                       <td className="px-3 py-2.5 font-mono-code text-[11px] text-slate-300">
                         <div className="inline-flex items-center gap-1">
                           <Star className="h-3 w-3 text-amber-400" />
@@ -493,26 +404,6 @@ export function CatalogAdminPage({
                               title="编辑软件与安装包"
                             >
                               <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={
-                                busyAction !== null || state.xunlei.running
-                              }
-                              onClick={() =>
-                                void runAction(
-                                  `catalog-xunlei-${item.slug}`,
-                                  () =>
-                                    window.openpickDesktop.runXunleiSlug(
-                                      item.slug,
-                                    ),
-                                  `已发起迅雷同步：${item.slug}`,
-                                )
-                              }
-                              className="rounded-md border border-[#242e3d] bg-[#0e131b] p-1.5 text-cyan-300 hover:border-cyan-400/60 disabled:opacity-40"
-                              title="立即用迅雷内置窗口同步该软件"
-                            >
-                              <Zap className="h-3.5 w-3.5" />
                             </button>
                             {siteBase && (
                               <button
