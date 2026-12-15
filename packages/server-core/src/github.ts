@@ -139,35 +139,80 @@ export function classifyReleaseAsset(
 
 const PRE_RELEASE_TAG_RE = /(?:^|[-_.])(?:alpha|beta|rc|nightly|canary|dev|preview)(?:[-_.\d]|$)/i;
 
-export async function fetchLatestGithubReleaseTag(repositoryUrl: string): Promise<string> {
+/**
+ * Race a GitHub HTTP operation (headers + body) against a hard timer in case
+ * the runtime fails to abort a stalled socket when AbortSignal fires.
+ */
+async function withGithubTimeout<T>(
+  timeoutMs: number,
+  label: string,
+  task: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`GitHub 请求超时 (${timeoutMs}ms): ${label}`);
+      err.name = "TimeoutError";
+      controller.abort(err);
+      reject(err);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([task(controller.signal), deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export async function fetchLatestGithubReleaseTag(
+  repositoryUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 12_000,
+): Promise<string> {
   const parsed = parseGithubRepo(repositoryUrl);
   if (!parsed) throw new Error("无效的 GitHub 仓库地址");
   const { owner, repo } = parsed;
-  const latestRes = await fetch(
-    `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
-    {
-      headers: { "User-Agent": "oss-index" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(12_000),
-    },
-  );
-  const m = latestRes.url.match(/\/releases\/tag\/([^/?#]+)/);
-  if (!m) throw new Error(`仓库 ${owner}/${repo} 暂无可用的 Release 发布版本`);
-  return decodeURIComponent(m[1]);
+  return withGithubTimeout(timeoutMs, `${owner}/${repo} releases/latest`, async (signal) => {
+    let currentUrl = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`;
+    for (let hops = 0; hops < 5; hops++) {
+      const res = await fetchImpl(currentUrl, {
+        headers: { "User-Agent": "oss-index" },
+        redirect: "manual",
+        signal,
+      });
+      const location = res.headers.get("location");
+      void res.body?.cancel().catch(() => {});
+      if (res.status >= 300 && res.status < 400 && location) {
+        const nextUrl = new URL(location, currentUrl).toString();
+        const m = nextUrl.match(/\/releases\/tag\/([^/?#]+)/);
+        if (m) return decodeURIComponent(m[1]);
+        currentUrl = nextUrl;
+        continue;
+      }
+      const m = res.url.match(/\/releases\/tag\/([^/?#]+)/);
+      if (m) return decodeURIComponent(m[1]);
+      break;
+    }
+    throw new Error(`仓库 ${owner}/${repo} 暂无可用的 Release 发布版本`);
+  });
 }
 
 export async function fetchRecentGithubReleaseTags(repositoryUrl: string, limit = 5): Promise<string[]> {
   const parsed = parseGithubRepo(repositoryUrl);
   if (!parsed) throw new Error("无效的 GitHub 仓库地址");
   const { owner, repo } = parsed;
-  const res = await fetch(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases`, {
-    headers: { "User-Agent": "oss-index" },
-    signal: AbortSignal.timeout(12_000),
+  const html = await withGithubTimeout(12_000, `${owner}/${repo} releases`, async (signal) => {
+    const res = await fetch(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases`, {
+      headers: { "User-Agent": "oss-index" },
+      signal,
+    });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`无法获取 ${owner}/${repo} 的历史版本列表 (${res.status})`);
+    }
+    return res.text();
   });
-  if (!res.ok) {
-    throw new Error(`无法获取 ${owner}/${repo} 的历史版本列表 (${res.status})`);
-  }
-  const html = await res.text();
   const tagRegex = new RegExp(`/${owner}/${repo}/releases/tag/([^"'/?#<\\s]+)`, "gi");
   const tags: string[] = [];
   for (const match of html.matchAll(tagRegex)) {
@@ -194,14 +239,17 @@ export async function fetchGithubReleasePackages(
   }
 
   const expandedUrl = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/expanded_assets/${encodeURIComponent(tag)}`;
-  const res = await fetch(expandedUrl, {
-    headers: { "User-Agent": "oss-index" },
-    signal: AbortSignal.timeout(12_000),
+  const html = await withGithubTimeout(12_000, `${owner}/${repo} expanded_assets`, async (signal) => {
+    const res = await fetch(expandedUrl, {
+      headers: { "User-Agent": "oss-index" },
+      signal,
+    });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`无法获取 ${owner}/${repo} (${tag}) 的发行安装包列表`);
+    }
+    return res.text();
   });
-  if (!res.ok) {
-    throw new Error(`无法获取 ${owner}/${repo} (${tag}) 的发行安装包列表`);
-  }
-  const html = await res.text();
   const rows = html.match(/<li[^>]*class="[^"]*Box-row[^"]*"[\s\S]*?<\/li>/g) ?? [];
   const packages: ParsedReleaseAsset[] = [];
 
@@ -242,40 +290,54 @@ export async function fetchGithubReleaseNotes(repositoryUrl: string, tag: string
   const token = process.env.GITHUB_TOKEN?.trim();
 
   try {
-    const apiRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tags/${encodeURIComponent(cleanTag)}`,
-      {
-        headers: {
-          "User-Agent": "oss-index",
-          Accept: "application/vnd.github+json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    const result = await withGithubTimeout(10_000, `${owner}/${repo} release notes API`, async (signal) => {
+      const apiRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tags/${encodeURIComponent(cleanTag)}`,
+        {
+          headers: {
+            "User-Agent": "oss-index",
+            Accept: "application/vnd.github+json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          signal,
         },
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (apiRes.ok) {
-      const json = (await apiRes.json()) as { body?: unknown };
-      if (typeof json.body === "string" && json.body.trim()) {
-        return json.body.trim().slice(0, 20_000);
+      );
+      if (apiRes.ok) {
+        const json = (await apiRes.json()) as { body?: unknown };
+        if (typeof json.body === "string" && json.body.trim()) {
+          return json.body.trim().slice(0, 20_000);
+        }
+        return "";
       }
-      return "";
-    }
-    if (apiRes.status === 404) return "";
+      void apiRes.body?.cancel().catch(() => {});
+      if (apiRes.status === 404) return "";
+      return undefined;
+    });
+    if (result !== undefined) return result;
   } catch {
     // Fall back to HTML release page below.
   }
 
   try {
-    const pageRes = await fetch(
-      `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tag/${encodeURIComponent(cleanTag)}`,
-      {
-        headers: { "User-Agent": "oss-index" },
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (pageRes.status === 404) return "";
-    if (!pageRes.ok) return null;
-    const html = await pageRes.text();
+    const html = await withGithubTimeout(10_000, `${owner}/${repo} release notes HTML`, async (signal) => {
+      const pageRes = await fetch(
+        `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tag/${encodeURIComponent(cleanTag)}`,
+        {
+          headers: { "User-Agent": "oss-index" },
+          signal,
+        },
+      );
+      if (pageRes.status === 404) {
+        void pageRes.body?.cancel().catch(() => {});
+        return "";
+      }
+      if (!pageRes.ok) {
+        void pageRes.body?.cancel().catch(() => {});
+        return null;
+      }
+      return pageRes.text();
+    });
+    if (html === null || html === "") return html;
     const match = html.match(/<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
     if (!match?.[1]) return "";
     const text = match[1]
@@ -350,13 +412,19 @@ export async function fetchGithubReadme(repositoryUrl: string): Promise<{ readme
 
   async function read(sourceUrl: string, headers: Record<string, string> = {}) {
     try {
-      const res = await fetch(sourceUrl, {
-        headers: { "User-Agent": "oss-index", ...headers },
-        signal: AbortSignal.timeout(10_000),
+      const res = await withGithubTimeout(10_000, sourceUrl, async (signal) => {
+        const response = await fetch(sourceUrl, {
+          headers: { "User-Agent": "oss-index", ...headers },
+          signal,
+        });
+        if (response.ok) {
+          return { ok: true as const, status: response.status, text: (await response.text()).slice(0, 180_000) };
+        }
+        void response.body?.cancel().catch(() => {});
+        return { ok: false as const, status: response.status, text: "" };
       });
       if (res.ok) {
-        const readme = (await res.text()).slice(0, 180_000);
-        if (readme.trim()) return { readme, sourceUrl };
+        if (res.text.trim()) return { readme: res.text, sourceUrl };
       } else if (res.status !== 404) {
         lastFailure = new Error(`HTTP ${res.status} (${new URL(sourceUrl).hostname})`);
       }
@@ -726,15 +794,19 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
 
   // 优先读取 GitHub REST 结构化元数据（精准获取 SPDX 许可证、私有状态、fork/archived/pushed_at）
   try {
-    const apiRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-      {
-        headers: buildGithubApiHeaders(),
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (apiRes.ok) {
-      const data = (await apiRes.json()) as {
+    const meta = await withGithubTimeout(10_000, `${owner}/${repo} repo API`, async (signal) => {
+      const apiRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+        {
+          headers: buildGithubApiHeaders(),
+          signal,
+        },
+      );
+      if (!apiRes.ok) {
+        void apiRes.body?.cancel().catch(() => {});
+        return null;
+      }
+      return (await apiRes.json()) as {
         private?: boolean;
         visibility?: string;
         description?: string | null;
@@ -746,21 +818,23 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
         topics?: string[];
         pushed_at?: string | null;
       };
-      if (data.private || (data.visibility && data.visibility !== "public")) {
+    });
+    if (meta) {
+      if (meta.private || (meta.visibility && meta.visibility !== "public")) {
         throw new Error(`拒绝处理非公开 GitHub 仓库: ${owner}/${repo}`);
       }
-      const spdx = (data.license?.spdx_id ?? "").trim();
+      const spdx = (meta.license?.spdx_id ?? "").trim();
       return {
         owner,
         repo,
-        description: (data.description ?? "").trim() || repo,
-        stars: data.stargazers_count ?? 0,
+        description: (meta.description ?? "").trim() || repo,
+        stars: meta.stargazers_count ?? 0,
         license: spdx === "NOASSERTION" ? "" : spdx,
-        archived: Boolean(data.archived),
-        disabled: Boolean(data.disabled),
-        fork: Boolean(data.fork),
-        topics: Array.isArray(data.topics) ? data.topics : [],
-        pushedAt: data.pushed_at ?? null,
+        archived: Boolean(meta.archived),
+        disabled: Boolean(meta.disabled),
+        fork: Boolean(meta.fork),
+        topics: Array.isArray(meta.topics) ? meta.topics : [],
+        pushedAt: meta.pushed_at ?? null,
       };
     }
   } catch (error) {
@@ -768,12 +842,17 @@ export async function fetchGithubRepoHtmlMetadata(repositoryUrl: string): Promis
     // API 限流或网络异常时回退到公开主页 HTML 解析
   }
 
-  const res = await fetch(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
-    headers: { "User-Agent": "oss-index" },
-    signal: AbortSignal.timeout(12_000),
+  const html = await withGithubTimeout(12_000, `${owner}/${repo} HTML`, async (signal) => {
+    const res = await fetch(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+      headers: { "User-Agent": "oss-index" },
+      signal,
+    });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`无法读取仓库主页 (${res.status})`);
+    }
+    return res.text();
   });
-  if (!res.ok) throw new Error(`无法读取仓库主页 (${res.status})`);
-  const html = await res.text();
 
   const starTitleMatch =
     html.match(/"stargazerCount"\s*:\s*(\d+)/i) ||
@@ -841,12 +920,18 @@ export async function discoverGithubSoftwareCandidates(options?: {
   for (const topic of DISCOVERY_TOPICS) {
     if (results.length >= maxResults) break;
     try {
-      const topicRes = await fetch(`https://github.com/topics/${topic}?o=desc&s=stars`, {
-        headers: { "User-Agent": "oss-index" },
-        signal: AbortSignal.timeout(12_000),
+      const html = await withGithubTimeout(12_000, `topics/${topic}`, async (signal) => {
+        const topicRes = await fetch(`https://github.com/topics/${topic}?o=desc&s=stars`, {
+          headers: { "User-Agent": "oss-index" },
+          signal,
+        });
+        if (!topicRes.ok) {
+          void topicRes.body?.cancel().catch(() => {});
+          return "";
+        }
+        return topicRes.text();
       });
-      if (!topicRes.ok) continue;
-      const html = await topicRes.text();
+      if (!html) continue;
       const repoMatches = [...html.matchAll(/href="\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)"[^>]*class="[^"]*Link[^"]*text-bold/g)];
 
       for (const m of repoMatches) {
@@ -1079,20 +1164,22 @@ export async function searchGithubRepositories(
   url.searchParams.set("per_page", String(perPage));
   url.searchParams.set("page", String(page));
 
-  const res = await fetch(url, {
-    headers: buildGithubApiHeaders(),
-    signal: AbortSignal.timeout(15_000),
+  const data = await withGithubTimeout(15_000, "GitHub Search API", async (signal) => {
+    const res = await fetch(url, {
+      headers: buildGithubApiHeaders(),
+      signal,
+    });
+    if (!res.ok) {
+      const remaining = res.headers.get("x-ratelimit-remaining");
+      void res.body?.cancel().catch(() => {});
+      const hint =
+        res.status === 403 || res.status === 429
+          ? `（触发 GitHub Search API 限流，remaining=${remaining ?? "?"}，建议配置仅公开读权限的 GITHUB_TOKEN）`
+          : "";
+      throw new Error(`GitHub Search API 请求失败: HTTP ${res.status}${hint}`);
+    }
+    return (await res.json()) as RawGithubSearchResponse;
   });
-  if (!res.ok) {
-    const remaining = res.headers.get("x-ratelimit-remaining");
-    const hint =
-      res.status === 403 || res.status === 429
-        ? `（触发 GitHub Search API 限流，remaining=${remaining ?? "?"}，建议配置仅公开读权限的 GITHUB_TOKEN）`
-        : "";
-    throw new Error(`GitHub Search API 请求失败: HTTP ${res.status}${hint}`);
-  }
-
-  const data = (await res.json()) as RawGithubSearchResponse;
   const bucketId = options?.bucketId ?? "custom";
   const items: GithubSearchRepo[] = [];
 
@@ -1220,12 +1307,17 @@ const NOTABLE_ROOT_FILES = new Set([
 
 async function fetchRawRepoFile(owner: string, repo: string, branch: string, fileName: string): Promise<string> {
   const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${fileName}`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": "oss-index" },
-    signal: AbortSignal.timeout(8_000),
+  return withGithubTimeout(8_000, `${owner}/${repo}/${fileName}`, async (signal) => {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "oss-index" },
+      signal,
+    });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return "";
+    }
+    return (await res.text()).slice(0, 40_000);
   });
-  if (!res.ok) return "";
-  return (await res.text()).slice(0, 40_000);
 }
 
 /** 采集公开仓库的 README、内容哈希、Release 资产、根目录部署/入口文件及可执行脚本线索 */
@@ -1235,17 +1327,20 @@ export async function inspectGithubRepoClues(repo: GithubSearchRepo): Promise<Re
   }
   // 使用 GITHUB_TOKEN 时在拉取 README 前再次核验仓库公开状态，防止误将私有代码外发给模型
   if (process.env.GITHUB_TOKEN?.trim()) {
-    const metaRes = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`,
-      {
-        headers: buildGithubApiHeaders(),
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (!metaRes.ok) {
-      throw new Error(`无法核验仓库公开状态 (${metaRes.status}): ${repo.fullName}`);
-    }
-    const meta = (await metaRes.json()) as { private?: boolean; visibility?: string };
+    const meta = await withGithubTimeout(10_000, `${repo.fullName} visibility`, async (signal) => {
+      const metaRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`,
+        {
+          headers: buildGithubApiHeaders(),
+          signal,
+        },
+      );
+      if (!metaRes.ok) {
+        void metaRes.body?.cancel().catch(() => {});
+        throw new Error(`无法核验仓库公开状态 (${metaRes.status}): ${repo.fullName}`);
+      }
+      return (await metaRes.json()) as { private?: boolean; visibility?: string };
+    });
     if (meta.private || (meta.visibility && meta.visibility !== "public")) {
       throw new Error(`拒绝读取非公开仓库内容: ${repo.fullName}`);
     }
@@ -1275,21 +1370,25 @@ export async function inspectGithubRepoClues(repo: GithubSearchRepo): Promise<Re
 
   const rootFiles: string[] = [];
   try {
-    const res = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents`,
-      {
-        headers: buildGithubApiHeaders(),
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (res.ok) {
-      const entries = (await res.json()) as Array<{ name?: string; type?: string }>;
-      if (Array.isArray(entries)) {
-        for (const entry of entries) {
-          const name = entry.name?.trim();
-          if (name && NOTABLE_ROOT_FILES.has(name.toLowerCase())) {
-            rootFiles.push(name);
-          }
+    const entries = await withGithubTimeout(10_000, `${repo.fullName} contents`, async (signal) => {
+      const res = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents`,
+        {
+          headers: buildGithubApiHeaders(),
+          signal,
+        },
+      );
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        return null;
+      }
+      return (await res.json()) as Array<{ name?: string; type?: string }>;
+    });
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        const name = entry.name?.trim();
+        if (name && NOTABLE_ROOT_FILES.has(name.toLowerCase())) {
+          rootFiles.push(name);
         }
       }
     }
