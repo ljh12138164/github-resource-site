@@ -7,6 +7,7 @@ const bundledEnv = loadBundledEnvForBuild(import.meta.dirname);
 const externals = Array.from(
   new Set([
     'electron',
+    'sharp',
     ...builtinModules,
     ...builtinModules.map((m) => `node:${m}`),
     'node:sqlite',
