@@ -2110,6 +2110,7 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
     buildVipsThumbnailArgs,
     detectRasterImageType,
     isManagedR2MediaUrl,
+    MAX_UPLOAD_IMAGE_BYTES,
     R2_IMMUTABLE_CACHE_CONTROL,
   } = await import("../apps/web/server/r2-media.ts");
   const { imageReferrerPolicy } = await import("../apps/web/src/lib/format.ts");
@@ -2257,8 +2258,6 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
   const readmeBody = (await readmeUpload.json()) as { url: string };
   assert.match(readmeBody.url, /^https:\/\/media\.ljhboard\.cn\/openpick\/readme\/localsend-[0-9a-f]{16}\.webp$/);
 
-  // Hold two real upload requests at the (mocked) R2 write. A third request should
-  // be refused before consuming its body, and a new upload should work after release.
   const postUpload = async (body: BodyInit) => app.request(
     new Request("http://localhost/api/worker/media?kind=snapshot", {
       method: "POST",
@@ -2268,6 +2267,22 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
     }),
   );
 
+  let oversizedCancelled = false;
+  const oversized = await postUpload(new ReadableStream<Uint8Array>({
+    start(controller) {
+      const chunk = new Uint8Array(MAX_UPLOAD_IMAGE_BYTES / 2);
+      controller.enqueue(chunk);
+      controller.enqueue(chunk);
+      controller.enqueue(new Uint8Array(1));
+    },
+    cancel() { oversizedCancelled = true; },
+  }));
+  assert.equal(oversized.status, 413);
+  assert.equal(oversizedCancelled, true);
+  assert.equal(putCalls.length, 2);
+
+  // Hold two real upload requests at the (mocked) R2 write. A third request should
+  // be refused before consuming its body, and a new upload should work after release.
   let markWritesStarted!: () => void;
   const writesStarted = new Promise<void>((resolve) => { markWritesStarted = resolve; });
   let allowWrites!: () => void;

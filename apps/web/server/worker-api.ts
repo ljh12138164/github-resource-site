@@ -10,6 +10,7 @@ import { isSupportedLocale, type SupportedLocale } from "@openpick/shared/i18n";
 import { idParam, resolveCatalogCategory, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
 import { normalizeSoftwareTags } from "@openpick/shared/taxonomy-i18n";
 import {
+  MAX_CONCURRENT_MEDIA_UPLOADS,
   PACKAGE_SYNC_BATCH_SIZE,
   mirrorCleanupClaimInput,
   mirrorCleanupJobSchema,
@@ -133,7 +134,6 @@ function queryPackageTargets(after: number, slug?: string) {
 
 let mediaInventoryRunning = false;
 // Each slot covers body buffering, transcoding and the R2 write.
-const MAX_CONCURRENT_MEDIA_UPLOADS = 2;
 let activeMediaUploads = 0;
 
 const WORKER_STATE_CACHE_TTL_MS = 15_000;

@@ -13,6 +13,7 @@ import {
 export const workerLocaleSchema = z.enum(SUPPORTED_LOCALES);
 
 export const PACKAGE_SYNC_BATCH_SIZE = 50;
+export const MAX_CONCURRENT_MEDIA_UPLOADS = 2;
 
 export const MAX_README_LENGTH = 180_000;
 

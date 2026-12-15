@@ -1115,6 +1115,90 @@ test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear
   assert.equal(savedPayload.avatarUrl, "https://media.ljhboard.cn/openpick/avatars/demo-2222222222222222.webp");
 });
 
+test("desktop saves share media slots before downloading, even across a slow upload", { timeout: 15_000 }, async (t) => {
+  const { createCatalogSoftware } = await import("../apps/worker-desktop/src/main/catalog-client.ts");
+  let markFirstUploadsStarted!: () => void;
+  const firstUploadsStarted = new Promise<void>((resolve) => { markFirstUploadsStarted = resolve; });
+  let releaseUploads!: () => void;
+  const holdUploads = new Promise<void>((resolve) => { releaseUploads = resolve; });
+  let active = 0;
+  let maxActive = 0;
+  let downloads = 0;
+  let started = 0;
+  let busy = 0;
+  const saved = new Map<string, { previewImageUrl?: string; avatarUrl?: string; readme?: string }>();
+
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.origin !== "https://software.example.test") {
+      downloads += 1;
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { "Content-Type": "image/png" },
+      });
+    }
+    if (url.pathname === "/api/worker/media") {
+      if (active >= 2) {
+        busy += 1;
+        return new Response(null, { status: 503, headers: { "Retry-After": "2" } });
+      }
+      const id = ++started;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      if (id === 2) markFirstUploadsStarted();
+      await holdUploads;
+      active -= 1;
+      return Response.json({ url: `https://media.example.test/${url.searchParams.get("kind")}-${id}.webp` });
+    }
+    assert.equal(url.pathname, "/api/worker/software");
+    const payload = JSON.parse(String(init?.body));
+    saved.set(payload.slug, payload);
+    return Response.json({ item: { id: saved.size } }, { status: 201 });
+  });
+
+  const saves = ["first", "second"].map((slug) => {
+    const repositoryUrl = `https://github.com/${slug}/demo`;
+    return createCatalogSoftware({
+      slug,
+      name: slug,
+      summary: "Summary",
+      description: "Description",
+      category: "系统工具",
+      tags: ["系统工具"],
+      repositoryUrl,
+      previewImageUrl: `https://raw.githubusercontent.com/${slug}/demo/main/preview.png`,
+      readme: Array.from({ length: 4 }, (_, i) => `![Screenshot ${i}](./docs/${i}.png)`).join("\n"),
+      license: "MIT",
+      platform: "macOS",
+      version: "v1.0.0",
+      officialUrl: repositoryUrl,
+      published: true,
+    }, { siteUrl: "https://software.example.test", workerToken: "local-test", rehostMedia: true });
+  });
+  const completed = Promise.all(saves);
+  void completed.catch(() => {}); // Await it after releasing the upload gate.
+  try {
+    await firstUploadsStarted;
+    // Beyond the uploader's old 2s + 4s retry delays; waiting work must not attempt
+    // doomed retries or download data until it has an upload slot.
+    await new Promise<void>((resolve) => setTimeout(resolve, 6_100));
+    assert.equal(downloads, 2);
+    assert.equal(started, 2);
+    assert.equal(busy, 0);
+  } finally {
+    releaseUploads();
+    await completed;
+  }
+
+  assert.equal(maxActive, 2);
+  assert.equal(started, 12);
+  assert.equal(saved.size, 2);
+  for (const payload of saved.values()) {
+    assert.match(payload.previewImageUrl ?? "", /^https:\/\/media\.example\.test\/snapshot-/);
+    assert.match(payload.avatarUrl ?? "", /^https:\/\/media\.example\.test\/avatar-/);
+    assert.equal((payload.readme?.match(/https:\/\/media\.example\.test\/readme-/g) ?? []).length, 4);
+  }
+});
+
 test("EmbeddedXunleiBrowserController auto-reattaches debugger and re-enables domains after unexpected detach", async () => {
   let attached = false;
   let attachCalls = 0;
