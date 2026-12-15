@@ -3046,3 +3046,49 @@ test("worker remote pipelines request scoped /api/worker/state and server reject
     else process.env.WORKER_TOKEN = prevWorkerToken;
   }
 });
+
+
+test("worker media sign endpoint signs a content-addressed R2 PUT without receiving image bytes", async (t) => {
+  const keys = ["WORKER_TOKEN", "R2_ACCOUNT_ID", "R2_BUCKET", "R2_PUBLIC_URL", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_USAGE_API_TOKEN"];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  t.after(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  Object.assign(process.env, {
+    WORKER_TOKEN: "worker-media-sign-token",
+    R2_ACCOUNT_ID: "acct123",
+    R2_BUCKET: "ljhboard-media",
+    R2_PUBLIC_URL: "https://media.ljhboard.cn",
+    R2_ACCESS_KEY_ID: "key123",
+    R2_SECRET_ACCESS_KEY: "secret456",
+  });
+  delete process.env.R2_USAGE_API_TOKEN;
+
+  const sign = (body: unknown, token = "worker-media-sign-token") => app.request("/api/worker/media/sign", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const sha256 = "ab".repeat(32);
+  const input = { kind: "avatar", keyHint: "LocalSend", sha256, bytes: 1234, contentType: "image/webp" };
+
+  assert.equal((await sign(input, "wrong")).status, 401);
+  assert.equal((await sign({ ...input, sha256: "xyz" })).status, 400);
+  assert.equal((await sign({ ...input, contentType: "image/png" })).status, 400);
+  assert.equal((await sign({ ...input, bytes: 13 * 1024 * 1024 })).status, 400);
+
+  const ok = await sign(input);
+  assert.equal(ok.status, 200);
+  const body = (await ok.json()) as { uploadUrl: string; url: string; key: string; headers: Record<string, string> };
+  assert.equal(body.key, `openpick/avatars/localsend-${sha256.slice(0, 16)}.webp`);
+  assert.equal(body.url, `https://media.ljhboard.cn/${body.key}`);
+  assert.equal(body.uploadUrl, `https://acct123.r2.cloudflarestorage.com/ljhboard-media/${body.key}`);
+  assert.equal(body.headers["x-amz-content-sha256"], sha256);
+  assert.match(body.headers.Authorization ?? "", /^AWS4-HMAC-SHA256 Credential=key123\//);
+
+  delete process.env.R2_ACCOUNT_ID;
+  assert.equal((await sign(input)).status, 503);
+});

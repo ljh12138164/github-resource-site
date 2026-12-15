@@ -2299,3 +2299,65 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
   assert.deepEqual(ingestedFallback, ["boxplayer"]);
   assert.equal(fallbackRes.llmFailed, 0);
 });
+
+
+test("worker transcodes locally, asks the server only for a signature, and PUTs straight to R2", async () => {
+  const sharp = (await import("sharp")).default;
+  const { createHash } = await import("node:crypto");
+  const { uploadImageToWorkerMedia } = await import("../packages/worker-core/src/media-rehost.ts");
+  const png = await sharp({ create: { width: 2000, height: 1200, channels: 3, background: "#336699" } }).png().toBuffer();
+
+  const run = async (signResponse: () => Response) => {
+    const calls: string[] = [];
+    let signBody: Record<string, unknown> | undefined;
+    let putBody: Uint8Array | undefined;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "https://site.example.test/api/worker/media/sign") {
+        signBody = JSON.parse(String(init?.body));
+        return signResponse();
+      }
+      if (url.startsWith("https://acct.r2.cloudflarestorage.com/")) {
+        putBody = init?.body as Uint8Array;
+        return new Response(null, { status: 200 });
+      }
+      if (url.startsWith("https://site.example.test/api/worker/media?kind=snapshot")) {
+        return Response.json({ url: "https://media.example.test/legacy.webp" });
+      }
+      throw new Error(`unexpected ${url}`);
+    }) as typeof fetch;
+    const result = await uploadImageToWorkerMedia({
+      siteUrl: "https://site.example.test", workerToken: "tok", kind: "snapshot", keyHint: "demo",
+      buffer: png, contentType: "image/png", fetchImpl,
+    });
+    return { result, calls, signBody, putBody };
+  };
+
+  const signed = () => Response.json({
+    uploadUrl: "https://acct.r2.cloudflarestorage.com/bucket/openpick/snapshots/demo.webp",
+    headers: { "x-amz-date": "20261215T000000Z" },
+    url: "https://media.example.test/openpick/snapshots/demo.webp",
+    key: "openpick/snapshots/demo.webp",
+  });
+
+  const direct = await run(signed);
+  assert.equal(direct.result, "https://media.example.test/openpick/snapshots/demo.webp");
+  assert.deepEqual(direct.calls.map((u) => new URL(u).pathname.split("/")[1]), ["api", "bucket"]);
+  assert.ok(direct.putBody);
+  assert.equal(direct.signBody?.sha256, createHash("sha256").update(direct.putBody).digest("hex"));
+  assert.equal(direct.signBody?.bytes, direct.putBody.byteLength);
+  assert.equal(direct.signBody?.contentType, "image/webp");
+  const meta = await sharp(direct.putBody).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height], ["webp", 1280, 768]);
+
+  // Older servers without /media/sign: original bytes go through the legacy server-side path.
+  const legacy = await run(() => new Response(null, { status: 404 }));
+  assert.equal(legacy.result, "https://media.example.test/legacy.webp");
+  assert.equal(legacy.putBody, undefined);
+
+  // Quota exhaustion is final: no legacy retry that would hit the same limit.
+  const quota = await run(() => new Response("full", { status: 507 }));
+  assert.equal(quota.result, null);
+  assert.equal(quota.calls.length, 1);
+});

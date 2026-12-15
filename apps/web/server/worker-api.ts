@@ -46,7 +46,9 @@ import {
   R2StorageQuotaExceededError,
   readWorkerMediaBody,
   rehostImageBufferToR2,
+  signWorkerMediaUpload,
 } from "./r2-media.ts";
+import { workerMediaSignInput } from "@openpick/shared/media";
 import { invalidateCatalogMetaCache } from "./catalog-queries.ts";
 import { notifySearchEnginesAsync, purgeSoftwareDetailCache } from "./search-push.ts";
 
@@ -203,6 +205,25 @@ export const workerApi = new Hono()
         return c.json({ error: msg }, status);
       } finally {
         if (limitConcurrency) activeMediaUploads -= 1;
+      }
+    },
+  )
+  .post(
+    "/media/sign",
+    zValidator("json", workerMediaSignInput, (result, c) => {
+      if (!result.success) return c.json({ error: "媒体签名参数不正确", issues: result.error.issues }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const config = getR2MediaConfig();
+      if (!config) return c.json({ error: "R2 媒体存储未配置" }, 503);
+      try {
+        return c.json(await signWorkerMediaUpload({ config, input: c.req.valid("json") }), 200);
+      } catch (error) {
+        if (error instanceof R2StorageQuotaExceededError) {
+          return c.json({ error: error.message, usedBytes: error.usedBytes, maxBytes: error.maxBytes }, 507);
+        }
+        throw error;
       }
     },
   )
