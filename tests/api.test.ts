@@ -2110,6 +2110,7 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
     buildVipsThumbnailArgs,
     detectRasterImageType,
     isManagedR2MediaUrl,
+    MAX_UPLOAD_IMAGE_BYTES,
     R2_IMMUTABLE_CACHE_CONTROL,
   } = await import("../apps/web/server/r2-media.ts");
   const { imageReferrerPolicy } = await import("../apps/web/src/lib/format.ts");
@@ -2187,6 +2188,7 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
 
   const prevEnv = {
     WORKER_TOKEN: process.env.WORKER_TOKEN,
+    WORKER_MEDIA_LIMIT_CONCURRENCY: process.env.WORKER_MEDIA_LIMIT_CONCURRENCY,
     R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
     R2_BUCKET: process.env.R2_BUCKET,
     R2_PUBLIC_URL: process.env.R2_PUBLIC_URL,
@@ -2217,7 +2219,14 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
   process.env.R2_ACCESS_KEY_ID = "key123";
   process.env.R2_SECRET_ACCESS_KEY = "secret456";
 
-  const putCalls: Array<{ url: string; method: string; contentType: string | null; cacheControl: string | null }> = [];
+  const putCalls: Array<{
+    url: string;
+    method: string;
+    contentType: string | null;
+    cacheControl: string | null;
+    payloadHash: string | null;
+    body: Uint8Array;
+  }> = [];
   globalThis.fetch = (async (input, init) => {
     const headers = new Headers(init?.headers);
     putCalls.push({
@@ -2225,6 +2234,8 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
       method: init?.method ?? "GET",
       contentType: headers.get("content-type"),
       cacheControl: headers.get("cache-control"),
+      payloadHash: headers.get("x-amz-content-sha256"),
+      body: init?.body as Uint8Array,
     });
     return new Response(null, { status: 200 });
   }) as typeof fetch;
@@ -2247,6 +2258,8 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
   assert.equal(putCalls.length, 1);
   assert.equal(putCalls[0]?.method, "PUT");
   assert.equal(putCalls[0]?.cacheControl, R2_IMMUTABLE_CACHE_CONTROL);
+  assert.equal(putCalls[0]?.payloadHash, signed.headers["x-amz-content-sha256"]);
+  assert.deepEqual(putCalls[0]?.body, Uint8Array.from(fakeWebp));
 
   const readmeUpload = await app.request("/api/worker/media?kind=readme&keyHint=LocalSend", {
     method: "POST",
@@ -2256,6 +2269,104 @@ test("R2 media endpoint validates raster images, signs S3 PUT requests, and pres
   assert.equal(readmeUpload.status, 200);
   const readmeBody = (await readmeUpload.json()) as { url: string };
   assert.match(readmeBody.url, /^https:\/\/media\.ljhboard\.cn\/openpick\/readme\/localsend-[0-9a-f]{16}\.webp$/);
+
+  const postUpload = async (body: BodyInit, contentLength?: number) => app.request(
+    new Request("http://localhost/api/worker/media?kind=snapshot", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer worker-media-test-token",
+        "Content-Type": "image/webp",
+        ...(contentLength !== undefined ? { "Content-Length": String(contentLength) } : {}),
+      },
+      body,
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    }),
+  );
+
+  let oversizedCancelled = false;
+  const oversized = await postUpload(new ReadableStream<Uint8Array>({
+    start(controller) {
+      const chunk = new Uint8Array(MAX_UPLOAD_IMAGE_BYTES / 2);
+      controller.enqueue(chunk);
+      controller.enqueue(chunk);
+      controller.enqueue(new Uint8Array(1));
+    },
+    cancel() { oversizedCancelled = true; },
+  }));
+  assert.equal(oversized.status, 413);
+  assert.equal(oversizedCancelled, true);
+  assert.equal(putCalls.length, 2);
+
+  // Hold two real upload requests at the (mocked) R2 write. A third request should
+  // be refused before consuming its body, and a new upload should work after release.
+  let markWritesStarted!: () => void;
+  const writesStarted = new Promise<void>((resolve) => { markWritesStarted = resolve; });
+  let allowWrites!: () => void;
+  const finishWrites = new Promise<void>((resolve) => { allowWrites = resolve; });
+  let activeWrites = 0;
+  globalThis.fetch = (async () => {
+    if (++activeWrites === 2) markWritesStarted();
+    await finishWrites;
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  process.env.WORKER_MEDIA_LIMIT_CONCURRENCY = "1";
+  const first = postUpload(fakeWebp);
+  const second = postUpload(fakeWebp);
+  try {
+    await Promise.race([
+      writesStarted,
+      first.then((response) => assert.fail(`First upload returned ${response.status} before both writes were active`)),
+      second.then((response) => assert.fail(`Second upload returned ${response.status} before both writes were active`)),
+    ]);
+    let bodyPulled = false;
+    const busyResponse = await postUpload(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        bodyPulled = true;
+        controller.enqueue(fakeWebp);
+        controller.close();
+      },
+    }, { highWaterMark: 0 }));
+    assert.equal(busyResponse.status, 503);
+    assert.equal(busyResponse.headers.get("Retry-After"), "2");
+    assert.equal(bodyPulled, false);
+  } finally {
+    allowWrites();
+    assert.equal((await first).status, 200);
+    assert.equal((await second).status, 200);
+  }
+
+  const streamed = await postUpload(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(fakeWebp.subarray(0, 7));
+      controller.enqueue(fakeWebp.subarray(7));
+      controller.close();
+    },
+  }), fakeWebp.length);
+  assert.equal(streamed.status, 200);
+  assert.equal((await streamed.json()).bytes, fakeWebp.byteLength);
+
+  delete process.env.WORKER_MEDIA_LIMIT_CONCURRENCY;
+  let unrestrictedWrites = 0;
+  let startedAll!: () => void;
+  const allStarted = new Promise<void>((resolve) => { startedAll = resolve; });
+  let releaseAll!: () => void;
+  const holdAll = new Promise<void>((resolve) => { releaseAll = resolve; });
+  globalThis.fetch = (async () => {
+    if (++unrestrictedWrites === 3) startedAll();
+    await holdAll;
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+  const unrestricted = Array.from({ length: 3 }, () => postUpload(fakeWebp));
+  try {
+    await Promise.race([
+      allStarted,
+      ...unrestricted.map((resp) => resp.then((res) => assert.fail(`Upload returned ${res.status} before all writes started`))),
+    ]);
+  } finally {
+    releaseAll();
+    assert.deepEqual((await Promise.all(unrestricted)).map((res) => res.status), [200, 200, 200]);
+  }
 
   const { renderSafeMarkdownHtml } = await import("../apps/web/server/markdown.ts");
   const mdHtml = renderSafeMarkdownHtml(

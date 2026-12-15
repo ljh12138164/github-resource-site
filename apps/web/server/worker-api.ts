@@ -10,6 +10,7 @@ import { isSupportedLocale, type SupportedLocale } from "@openpick/shared/i18n";
 import { idParam, resolveCatalogCategory, type MirrorProvider, type MirrorVersions } from "@openpick/shared/software";
 import { normalizeSoftwareTags } from "@openpick/shared/taxonomy-i18n";
 import {
+  MAX_CONCURRENT_MEDIA_UPLOADS,
   PACKAGE_SYNC_BATCH_SIZE,
   mirrorCleanupClaimInput,
   mirrorCleanupJobSchema,
@@ -43,6 +44,7 @@ import {
   getR2PublicOrigin,
   MAX_UPLOAD_IMAGE_BYTES,
   R2StorageQuotaExceededError,
+  readWorkerMediaBody,
   rehostImageBufferToR2,
 } from "./r2-media.ts";
 import { invalidateCatalogMetaCache } from "./catalog-queries.ts";
@@ -131,6 +133,8 @@ function queryPackageTargets(after: number, slug?: string) {
 }
 
 let mediaInventoryRunning = false;
+// Each slot covers body buffering, transcoding and the R2 write.
+let activeMediaUploads = 0;
 
 const WORKER_STATE_CACHE_TTL_MS = 15_000;
 const WORKER_STATE_CACHE_MAX_ENTRIES = 8;
@@ -163,12 +167,22 @@ export const workerApi = new Hono()
       if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_IMAGE_BYTES) {
         return c.json({ error: "图片体积超过 12MB 上限" }, 413);
       }
-      const { kind, keyHint } = c.req.valid("query");
-      const raw = Buffer.from(await c.req.arrayBuffer());
-      if (raw.byteLength === 0 || raw.byteLength > MAX_UPLOAD_IMAGE_BYTES) {
-        return c.json({ error: "图片大小必须在 1B 到 12MB 之间" }, raw.byteLength > MAX_UPLOAD_IMAGE_BYTES ? 413 : 400);
+      const limitConcurrency = process.env.WORKER_MEDIA_LIMIT_CONCURRENCY === "1";
+      if (limitConcurrency && activeMediaUploads >= MAX_CONCURRENT_MEDIA_UPLOADS) {
+        return c.json({ error: "媒体上传繁忙，请稍后重试" }, 503, { "Retry-After": "2" });
       }
+
+      if (limitConcurrency) activeMediaUploads += 1;
       try {
+        // Keep native body assembly for a bounded fixed-length HTTP request.
+        // Unknown/chunked bodies are capped while reading, independent of headers.
+        const fixedLength = Number.isSafeInteger(contentLength) && contentLength > 0 && !c.req.header("transfer-encoding");
+        const raw = fixedLength ? Buffer.from(await c.req.arrayBuffer()) : await readWorkerMediaBody(c.req.raw.body);
+        if (!raw || raw.byteLength === 0 || raw.byteLength > MAX_UPLOAD_IMAGE_BYTES) {
+          return c.json({ error: "图片大小必须在 1B 到 12MB 之间" }, !raw || raw.byteLength > MAX_UPLOAD_IMAGE_BYTES ? 413 : 400);
+        }
+
+        const { kind, keyHint } = c.req.valid("query");
         const uploaded = await rehostImageBufferToR2({
           buffer: raw, kind, keyHint, config,
           withObjectLock: process.env.DATABASE_URL ? (key, put) => db().transaction(async (tx) => {
@@ -187,6 +201,8 @@ export const workerApi = new Hono()
         const msg = error instanceof Error ? error.message : String(error);
         const status = msg.startsWith("上传 R2 失败") ? 502 : 400;
         return c.json({ error: msg }, status);
+      } finally {
+        if (limitConcurrency) activeMediaUploads -= 1;
       }
     },
   )

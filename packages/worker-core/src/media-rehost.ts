@@ -1,3 +1,4 @@
+import { asFetchBody, MAX_CONCURRENT_MEDIA_UPLOADS } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
 import { fetchSiteWithRetry } from "./remote-http.ts";
 
@@ -101,7 +102,7 @@ export async function uploadImageToWorkerMedia(options: {
       Authorization: `Bearer ${options.workerToken.trim()}`,
       "Content-Type": options.contentType || "application/octet-stream",
     },
-    body: new Uint8Array(options.buffer),
+    body: asFetchBody(options.buffer),
   };
 
   try {
@@ -135,6 +136,26 @@ export async function uploadImageToWorkerMedia(options: {
   }
 }
 
+// Share slots across snapshots, avatars, README images and concurrent saves in this process.
+let activeRehosts = 0;
+const waitingRehosts: Array<() => void> = [];
+
+async function withRehostSlot<T>(rehost: () => Promise<T>): Promise<T> {
+  if (activeRehosts < MAX_CONCURRENT_MEDIA_UPLOADS) {
+    activeRehosts += 1;
+  } else {
+    await new Promise<void>((resolve) => waitingRehosts.push(resolve));
+  }
+
+  try {
+    return await rehost();
+  } finally {
+    const next = waitingRehosts.shift();
+    if (next) next(); // Transfer this slot without letting a newer job jump the queue.
+    else activeRehosts -= 1;
+  }
+}
+
 export async function rehostImageUrlViaServer(options: {
   sourceUrl: string | null | undefined;
   kind: "snapshot" | "avatar" | "readme";
@@ -149,17 +170,21 @@ export async function rehostImageUrlViaServer(options: {
   if (isHostedOnR2(trimmed, options.r2PublicUrl)) {
     return trimmed;
   }
-  const downloaded = await downloadRasterImageForRehost(trimmed, options.fetchImpl);
-  if (!downloaded) return null;
-  return uploadImageToWorkerMedia({
-    siteUrl: options.siteUrl,
-    workerToken: options.workerToken,
-    kind: options.kind,
-    keyHint: options.keyHint,
-    buffer: downloaded.buffer,
-    contentType: downloaded.contentType,
-    fetchImpl: options.fetchImpl,
-  });
+  const rehost = async () => {
+    const downloaded = await downloadRasterImageForRehost(trimmed, options.fetchImpl);
+    if (!downloaded) return null;
+    return uploadImageToWorkerMedia({
+      siteUrl: options.siteUrl,
+      workerToken: options.workerToken,
+      kind: options.kind,
+      keyHint: options.keyHint,
+      buffer: downloaded.buffer,
+      contentType: downloaded.contentType,
+      fetchImpl: options.fetchImpl,
+    });
+  };
+  // Acquire before downloading so queued jobs don't retain image buffers.
+  return process.env.WORKER_MEDIA_LIMIT_CONCURRENCY === "1" ? withRehostSlot(rehost) : rehost();
 }
 
 const SKIPPED_README_IMAGE_HOSTS = new Set([

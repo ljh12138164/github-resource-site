@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { asFetchBody } from "@openpick/shared/worker";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,6 +32,53 @@ export interface TranscodedImage {
 }
 
 export const MAX_UPLOAD_IMAGE_BYTES = 12 * 1024 * 1024;
+
+/** Read at most one image; null means the stream exceeds the image size limit. */
+export async function readWorkerMediaBody(body: ReadableStream<Uint8Array> | null): Promise<Buffer | null> {
+  if (!body) return Buffer.alloc(0);
+  const reader = body.getReader();
+  let buffer: Buffer | null = null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return buffer?.subarray(0, size) ?? Buffer.concat(chunks, size);
+      if (!value.byteLength) continue;
+      const nextSize = size + value.byteLength;
+      if (nextSize > MAX_UPLOAD_IMAGE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      if (!buffer && chunks.length < 1024) {
+        chunks.push(value);
+        size = nextSize;
+        continue;
+      }
+      if (!buffer || nextSize > buffer.length) {
+        const next = Buffer.allocUnsafe(
+          Math.min(MAX_UPLOAD_IMAGE_BYTES, Math.max(nextSize, size * 2)),
+        );
+        if (buffer) buffer.copy(next, 0, 0, size);
+        else {
+          // Extremely fragmented streams switch to a flat buffer to bound chunk metadata.
+          let offset = 0;
+          for (const chunk of chunks) {
+            next.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          chunks.length = 0;
+        }
+        buffer = next;
+      }
+      buffer.set(value, size);
+      size = nextSize;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export const R2_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 /** Cloudflare R2 免费额度按十进制 10 GB-month 计费，默认在 9.5 GB 硬熔断留出 500 MB 余量 */
 export const DEFAULT_R2_MAX_STORAGE_BYTES = 9_500_000_000;
@@ -445,19 +493,28 @@ function encodeR2ObjectPath(bucket: string, key: string): string {
   return `/${segments.join("/")}`;
 }
 
-export function buildSignedR2PutRequest(params: {
+interface R2PutRequestOptions {
   config: R2MediaConfig;
   key: string;
-  body: Buffer;
   contentType: string;
   cacheControl?: string;
   now?: Date;
-}): { url: string; headers: Record<string, string> } {
-  const { config, key, body, contentType, cacheControl = R2_IMMUTABLE_CACHE_CONTROL, now = new Date() } = params;
+}
+
+export function buildSignedR2PutRequest(
+  options: R2PutRequestOptions & { body: Buffer },
+): { url: string; headers: Record<string, string> } {
+  const { body, ...info } = options;
+  return signR2PutRequest(info, sha256Hex(body));
+}
+
+function signR2PutRequest(
+  { config, key, contentType, cacheControl = R2_IMMUTABLE_CACHE_CONTROL, now = new Date() }: R2PutRequestOptions,
+  payloadHash: string,
+): { url: string; headers: Record<string, string> } {
   const host = `${config.accountId}.r2.cloudflarestorage.com`;
   const canonicalUri = encodeR2ObjectPath(config.bucket, key);
   const { amzDate, dateStamp } = formatAmzDate(now);
-  const payloadHash = sha256Hex(body);
   const region = "auto";
   const service = "s3";
 
@@ -518,22 +575,22 @@ export async function rehostImageBufferToR2(options: {
 
   await assertR2StorageQuota(config, processed.body.byteLength, { fetchImpl });
 
-  const hash = sha256Hex(processed.body).slice(0, 16);
+  const payloadHash = sha256Hex(processed.body);
+  const hash = payloadHash.slice(0, 16);
   const folder = options.kind === "avatar" ? "avatars" : options.kind === "readme" ? "readme" : "snapshots";
   const hint = sanitizeMediaKeyHint(options.keyHint);
   const key = `openpick/${folder}/${hint}-${hash}.${processed.ext}`;
 
-  const signed = buildSignedR2PutRequest({
+  const signed = signR2PutRequest({
     config,
     key,
-    body: processed.body,
     contentType: processed.contentType,
-  });
+  }, payloadHash);
 
   const put = () => fetchImpl(signed.url, {
     method: "PUT",
     headers: signed.headers,
-    body: new Uint8Array(processed.body),
+    body: asFetchBody(processed.body),
     signal: AbortSignal.timeout(20_000),
   });
   const response = options.withObjectLock ? await options.withObjectLock(key, put) : await put();
