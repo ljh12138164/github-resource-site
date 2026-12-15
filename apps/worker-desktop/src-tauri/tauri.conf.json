@@ -29,6 +29,9 @@
     "active": true,
     "targets": ["app", "dmg"],
     "externalBin": ["binaries/openpick-worker-sidecar"],
+    "resources": {
+      "resources/sharp": "sharp"
+    },
     "icon": ["../assets/icon.png", "../assets/icon.icns"]
   }
 }
