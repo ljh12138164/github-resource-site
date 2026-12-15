@@ -951,3 +951,54 @@ test("worker transcodes locally, asks the server only for a signature, and PUTs 
   assert.equal(quota.result, null);
   assert.equal(quota.calls.length, 1);
 });
+
+test("fetchLatestGithubReleaseTag uses manual redirects, cancels bodies, and enforces a hard timeout", async () => {
+  const { fetchLatestGithubReleaseTag } = await import("../packages/server-core/src/github.ts");
+
+  let cancelledCount = 0;
+  let redirectCalls = 0;
+  const tag = await fetchLatestGithubReleaseTag(
+    "https://github.com/old-org/demo",
+    (async (input, init) => {
+      redirectCalls++;
+      assert.equal(init?.redirect, "manual");
+      const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelledCount++;
+        },
+      });
+      const url = String(input);
+      if (url.includes("/old-org/demo/releases/latest")) {
+        return new Response(body, {
+          status: 301,
+          headers: { location: "https://github.com/new-org/demo/releases/latest" },
+        });
+      }
+      return new Response(body, {
+        status: 302,
+        headers: { location: "/new-org/demo/releases/tag/v2.3.4" },
+      });
+    }) as typeof fetch,
+  );
+  assert.equal(tag, "v2.3.4");
+  assert.equal(redirectCalls, 2);
+  assert.equal(cancelledCount, 2);
+
+  // Even when a runtime's fetch ignores AbortSignal, the hard timeout still unblocks the slot.
+  let aborted = false;
+  await assert.rejects(
+    () =>
+      fetchLatestGithubReleaseTag(
+        "https://github.com/stalled/demo",
+        ((_input, init) =>
+          new Promise<Response>(() => {
+            init?.signal?.addEventListener("abort", () => {
+              aborted = true;
+            });
+          })) as typeof fetch,
+        50,
+      ),
+    /GitHub 请求超时/,
+  );
+  assert.equal(aborted, true);
+});
