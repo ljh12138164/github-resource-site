@@ -127,6 +127,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal(zhHomeRes.status, 200);
   const zhHtml = await zhHomeRes.text();
   assert.match(zhHtml, /<html lang="zh-CN"/);
+  assert.match(zhHtml, /<title>GitHub 开源软件推荐与官方下载 - 软架<\/title>/);
   const zhFooter = zhHtml.match(/<footer\b[^>]*>.*?<\/footer>/s)?.[0] ?? "";
   assert.match(zhFooter, /href="https:\/\/beian\.miit\.gov\.cn\/"[^>]*>浙ICP备2026067260号-1<\/a>/);
   assert.match(zhFooter, /href="\/rss\.xml\?lang=zh"/);
