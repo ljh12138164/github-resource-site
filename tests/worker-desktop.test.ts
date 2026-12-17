@@ -706,6 +706,14 @@ test("fetchSiteWithRetry retries Cloudflare 525 and transient timeouts, and does
   assert.equal(shouldPersistDiscoverRejection(new Error("模型未返回合法 JSON 对象")), true);
 });
 
+test("summary tolerates oversized model tags without losing the body", async () => {
+  const { parseLlmSummaryJson } = await import("@openpick/server-core/summarize");
+  const raw = JSON.stringify({ oneLineSummary: "启动器", tags: ["x-minecraft-launcher", "游戏工具"], aiSummary: "管理游戏版本" });
+  assert.deepEqual(parseLlmSummaryJson(raw).tags, ["游戏工具"]);
+  assert.deepEqual(parseLlmSummaryJson(raw.replace("游戏工具", "x-minecraft-launcher")).tags, []);
+  assert.deepEqual(parseLlmSummaryJson(raw.replace("x-minecraft-launcher", "x".repeat(25)), "de").tags, ["游戏工具"]);
+});
+
 test("remote wiki stage refreshes targets after summary mutations, falls back cleanly on 404, and skips 409 conflicts", async (t) => {
   const { runAiPipelineSweep, updateWikiStage } = await import("@openpick/worker-core/tasks");
   const prevEnv = {
@@ -777,15 +785,18 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
   const revOld = "33333333-3333-4333-8333-333333333333";
   const revFresh = "44444444-4444-4444-8444-444444444444";
   const ingestedWiki: Array<{ slug: string; revision: string }> = [];
+  const formats: unknown[] = [];
   const fetchMock2 = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
     if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
     if (url.origin === "http://127.0.0.1:18080") {
       if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "MiniCPM5-15B-A2.5B" }] });
-      const body = (await req.json()) as { messages?: Array<{ content?: string }> };
+      const body = (await req.json()) as { messages?: Array<{ content?: string }>; response_format?: unknown };
       const sys = body.messages?.[0]?.content ?? "";
-      return sse(sys.includes("中文用途短语") ? "终端快速跳转目录工具" : summaryJson);
+      if (sys.includes("中文用途短语")) return sse("终端快速跳转目录工具");
+      formats.push(body.response_format);
+      return sse(formats.length === 1 ? "invalid JSON" : summaryJson);
     }
     if (url.pathname === "/api/worker/state") {
       return Response.json({
@@ -830,6 +841,7 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
   });
   const sweepRes = await runAiPipelineSweep(baseConfig, () => false);
   fetchMock2.mock.restore();
+  assert.deepEqual(formats, [undefined, { type: "json_object" }]);
   assert.deepEqual(ingestedWiki, [{ slug: "zoxide", revision: revFresh }]);
   assert.equal(sweepRes.llmFailed, 0);
   assert.equal(sweepRes.summarized, 2);
