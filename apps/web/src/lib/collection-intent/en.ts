@@ -1,0 +1,80 @@
+export default {
+  "airdrop-alternatives": {
+    title: "AirDrop Alternatives for iPhone and Windows",
+    heading: "How to transfer files between iPhone and Windows",
+    intro: "For photos or documents, start with a local file transfer app that runs on both devices. If joining the same Wi-Fi network isn’t an option, compare tools that support a direct hotspot connection.",
+    tip: "If the devices can’t see each other, check the iPhone’s local network permission and try a network that doesn’t isolate guests.",
+  },
+  "spotlight-alfred-alternatives": {
+    title: "Alfred and Spotlight Alternatives",
+    heading: "Open-source app launchers and file search tools",
+    intro: "Want faster keyboard access to apps, commands, or documents? Choose a launcher for apps and shortcuts; choose indexed file search if finding documents by name is the main job.",
+    tip: "Search for a file you use often, outside your home folder if possible. Check whether the tool requires adding that folder to its index.",
+  },
+  "notepad-plus-alternatives": {
+    title: "Open-Source Notepad++ Alternatives",
+    heading: "Lightweight alternatives to Notepad++ and Sublime Text",
+    intro: "For logs and quick edits, look for a fast plain-text editor. If you write documentation or edit code across several files, prioritize Markdown preview or project-wide search.",
+    tip: "Try an example file before switching. Check how the editor handles its encoding, line endings, and size.",
+  },
+  "notion-alternatives": {
+    title: "Open-Source Notion Alternatives for Offline Use",
+    heading: "Notion alternatives for offline notes and shared workspaces",
+    intro: "A personal knowledge base you can open offline is a different job from a shared team workspace. Decide whether you need local files you control or a server your team can reach.",
+    tip: "Before migrating, import one page with attachments and links, then export it again. Check what survives the round trip.",
+  },
+  "teamviewer-alternatives": {
+    title: "Open-Source TeamViewer Alternatives",
+    heading: "TeamViewer alternatives for remote support",
+    intro: "For one-off remote help, look for a tool that lets the other person approve each session. If you manage enrolled devices regularly, compare access controls and whether you can run your own relay.",
+    tip: "Test a connection from a different network before relying on it. Confirm how to revoke access when support is finished.",
+  },
+  "1password-alternatives": {
+    title: "Open-Source 1Password Alternatives",
+    heading: "1Password alternatives for local vaults and sync",
+    intro: "Start by deciding whether you want a vault file you manage or a password manager that handles sync across devices. These setups differ in how you back up the vault, recover access, and share entries.",
+    tip: "Test autofill and recovery on a second device with sample entries first. If you export a vault as a CSV, treat the file as sensitive.",
+  },
+  "snipaste-obs-alternatives": {
+    title: "Free Screen Recorders and Screenshot Tools",
+    heading: "Free tools for screen recording and scrolling screenshots",
+    intro: "A recorder is the right choice for a tutorial or livestream. For a long web page, use a scrolling capture tool; to copy text out of an image, look specifically for OCR.",
+    tip: "Before you record a full tutorial, make a short sample to check microphone and system audio, and whether the exported video has a watermark.",
+  },
+  "fresh-pc-essentials": {
+    title: "Open-Source Essentials for a New PC",
+    heading: "What open-source software to install on a new PC",
+    intro: "Set up what you need to move in first: installation media if you’re reinstalling, a way to install and update apps, and a tool for bringing over files from your old device.",
+    tip: "Check the operating system and CPU architecture before downloading. Try a small test folder before transferring your full library.",
+  },
+  "developer-workbench": {
+    title: "Open-Source Desktop Tools for Developers",
+    heading: "Developer tools for terminals, APIs, databases, and Git",
+    intro: "Pick tools around your daily work: a terminal or SSH client for remote systems, an API client for request testing, and a database or Git GUI when you need to inspect state visually.",
+    tip: "If you switch computers, check where settings and credentials are stored, and whether the tools can export configuration without including secrets.",
+  },
+  "local-ai-desktop": {
+    title: "Open-Source Desktop Apps for Local AI",
+    heading: "Desktop AI apps for local models",
+    intro: "Choose a desktop client that can connect to the model runtime you use. If your priority is keeping documents on the device, check how the app handles document search, embeddings, and any cloud fallback.",
+    tip: "A desktop interface doesn’t necessarily run inference locally. Check the configured model endpoint, then try a test prompt with the network disconnected.",
+  },
+  "media-players-tools": {
+    title: "Open-Source Media Players and Video Tools",
+    heading: "Open-source tools to play, convert, and stream media",
+    intro: "Choose a player for opening local files, a transcoder for changing formats or reducing size, or a media server for streaming your library to other devices.",
+    tip: "Try one representative file with multiple audio tracks or subtitles before batch converting. Check the result on the device you’ll actually use.",
+  },
+  "android-screen-control": {
+    title: "Mirror and Control Your Android Phone on a PC",
+    heading: "How to mirror and control an Android phone on a computer",
+    intro: "If you want to use your computer’s keyboard and mouse on your phone, look for Android mirroring with input control rather than plain screen casting.",
+    tip: "Try USB first where supported: use a data-capable cable and approve the connection on the phone. Tools that use USB debugging require you to enable it first.",
+  },
+  "keyboard-mouse-sharing": {
+    title: "Share a Keyboard and Mouse Between Computers",
+    heading: "How to use one keyboard and mouse on multiple computers",
+    intro: "A software KVM lets you move between computers without swapping USB cables. It usually sends input over the network while each computer keeps its own display.",
+    tip: "Check support for both operating systems, then test screen arrangement, switching shortcuts, and clipboard sharing if you need it.",
+  },
+} as const;
