@@ -1,3 +1,4 @@
+import { getCollectionGuide } from "./collection-guides.ts";
 import { comparisonGuide } from "./compare-url.ts";
 import type {
   CollectionDetail,
@@ -34,7 +35,7 @@ export const PUBLISHER_ENTITY_ID = "https://ljhboard.cn/#publisher";
 export const THIN_CATEGORY_THRESHOLD = 5;
 
 export const SITE_DEFAULT_TITLE = `${SITE_BRAND_EN} - Free Open-Source Software Directory`;
-export const SITE_DEFAULT_TITLE_ZH = `${SITE_BRAND_NAME} - GitHub免费开源软件精选与国内高速下载`;
+export const SITE_DEFAULT_TITLE_ZH = `GitHub 开源软件推荐与官方下载 - ${SITE_BRAND_ZH}`;
 export const SITE_DEFAULT_DESC =
   "SoftRack curates actively maintained open-source desktop and cross-platform software from GitHub, with structured AI capability briefs and direct official releases.";
 export const SITE_DEFAULT_DESC_ZH =
@@ -1239,17 +1240,17 @@ export function buildCollectionDetailSeo(
     },
   };
   const ct = colText[locale] ?? colText.en;
+  const guide = getCollectionGuide(collection, locale);
   const baseDesc = collection.description || collection.subtitle || ct.fallbackDesc;
   const normalizedDesc = baseDesc.toLowerCase();
   const missingNames = topNames.filter((name) => !normalizedDesc.includes(name.toLowerCase()));
-  const desc = truncateMetaDescription(
-    missingNames.length > 0
-      ? `${ct.featuredPrefix(missingNames.join(isZh ? "、" : ", "))}${baseDesc}`
-      : baseDesc,
-    160,
-  );
-  const title =
-    halfWidthLength(ct.titleWithCount) <= 60
+  const catalogDesc = missingNames.length > 0
+    ? `${ct.featuredPrefix(missingNames.join(isZh ? "、" : ", "))}${baseDesc}`
+    : baseDesc;
+  const desc = truncateMetaDescription(guide?.intro ?? catalogDesc, 160);
+  const title = guide
+    ? truncateHalfWidth(`${guide.title} - ${SITE_BRAND_ZH}`, 60)
+    : halfWidthLength(ct.titleWithCount) <= 60
       ? ct.titleWithCount
       : truncateHalfWidth(`${collection.title} - ${isZh ? SITE_BRAND_ZH : SITE_BRAND_EN}`, 60);
 
@@ -1272,7 +1273,7 @@ export function buildCollectionDetailSeo(
       {
         "@context": "https://schema.org",
         "@type": "CollectionPage",
-        name: collection.title,
+        name: guide?.heading ?? collection.title,
         description: desc,
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
