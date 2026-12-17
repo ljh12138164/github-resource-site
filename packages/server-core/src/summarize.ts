@@ -414,10 +414,10 @@ export const llmSummaryPayloadSchema = z.object({
   shortRole: z.string().trim().min(1).max(64).optional().catch(undefined),
   category: z.string().trim().optional().catch(undefined),
   tags: z
-    .array(z.string().trim().min(2).max(12))
+    .array(z.string().trim().min(2))
     .min(1, "至少需要 1 个软件类型标签")
     .max(4)
-    .transform((list) => Array.from(new Set(list)).slice(0, 4)),
+    .transform((list) => Array.from(new Set(list.filter((tag) => tag.length <= 12)))),
   aiSummary: z.string().trim().min(1, "缺少项目概要正文").max(19_000),
 });
 
@@ -426,11 +426,11 @@ export const localizedSummaryPayloadSchema = z.object({
   shortRole: z.string().trim().min(1).max(64).optional().catch(undefined),
   category: z.string().trim().optional().catch(undefined),
   tags: z
-    .array(z.string().trim().min(1).max(24))
+    .array(z.string().trim().min(1))
     .max(4)
     .optional()
     .default([])
-    .transform((list) => Array.from(new Set(list)).slice(0, 4)),
+    .transform((list) => Array.from(new Set(list.filter((tag) => tag.length <= 24)))),
   aiSummary: z.string().trim().min(1, "Missing AI summary body").max(19_000),
 });
 
@@ -676,7 +676,7 @@ export function createLangChainModel(
   v1Base: string,
   modelName: string,
   apiKey = getLlmApiKey(),
-  options?: { temperature?: number },
+  options?: { temperature?: number; jsonObject?: boolean },
 ): ChatOpenAI {
   const trimmedKey = apiKey.trim();
   if (!trimmedKey && !isLoopbackUrl(v1Base)) {
@@ -693,6 +693,7 @@ export function createLangChainModel(
       baseURL: v1Base,
     },
     modelKwargs: {
+      ...(options?.jsonObject ? { response_format: { type: "json_object" } } : {}),
       // 显式关闭思考过程，直接生成面向用户的精简正文以提升吞吐
       chat_template_kwargs: { enable_thinking: false },
     },
@@ -773,6 +774,7 @@ export async function summarizeReadmeWithLocalModel(input: {
         async (ctx) => {
           const llm = createLangChainModel(v1Base, modelName, undefined, {
             temperature: attempt === 0 ? 0.2 : 0,
+            jsonObject: attempt > 0 && isLoopbackUrl(v1Base),
           });
           const chain = prompt.pipe(llm).pipe(new StringOutputParser());
 
