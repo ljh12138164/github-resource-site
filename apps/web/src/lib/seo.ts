@@ -1,4 +1,4 @@
-import { getCollectionGuide } from "./collection-guides.ts";
+import { getCollectionGuide, hasComparableCollectionItems } from "./collection-guides.ts";
 import { comparisonGuide } from "./compare-url.ts";
 import type {
   CollectionDetail,
@@ -1190,10 +1190,13 @@ export function buildCollectionsIndexSeo(
   };
 }
 
+type CollectionSeoCopy = { title: string; heading: string; intro: string };
+
 export function buildCollectionDetailSeo(
   collection: CollectionDetail,
   origin = "",
   locale: SupportedLocale = DEFAULT_LOCALE,
+  editorial?: CollectionSeoCopy,
 ): SeoMetadata {
   const isZh = isChineseLocale(locale);
   const canonicalUrl = `${origin}${localizePathname(`/collections/${encodeURIComponent(collection.slug)}`, locale)}`;
@@ -1240,25 +1243,23 @@ export function buildCollectionDetailSeo(
     },
   };
   const ct = colText[locale] ?? colText.en;
-  const guide = getCollectionGuide(collection, locale);
+  const copy = hasComparableCollectionItems(collection)
+    ? editorial ?? getCollectionGuide(collection, locale)
+    : undefined;
   const baseDesc = collection.description || collection.subtitle || ct.fallbackDesc;
   const normalizedDesc = baseDesc.toLowerCase();
   const missingNames = topNames.filter((name) => !normalizedDesc.includes(name.toLowerCase()));
   const catalogDesc = missingNames.length > 0
     ? `${ct.featuredPrefix(missingNames.join(isZh ? "、" : ", "))}${baseDesc}`
     : baseDesc;
-  const desc = truncateMetaDescription(guide?.intro ?? catalogDesc, 160);
-  const title = guide
-    ? truncateHalfWidth(`${guide.title} - ${SITE_BRAND_ZH}`, 60)
+  const desc = truncateMetaDescription(copy?.intro ?? catalogDesc, 160);
+  const title = copy
+    ? truncateHalfWidth(`${copy.title} - ${isZh ? SITE_BRAND_ZH : SITE_BRAND_EN}`, 60)
     : halfWidthLength(ct.titleWithCount) <= 60
       ? ct.titleWithCount
       : truncateHalfWidth(`${collection.title} - ${isZh ? SITE_BRAND_ZH : SITE_BRAND_EN}`, 60);
 
-  const isThinOrMismatched =
-    collection.items.length < 2 ||
-    (collection.slug === "1password-alternatives" &&
-      collection.items.every((entry) => entry.slug === "maigret"));
-  const robots = isThinOrMismatched ? "noindex, follow" : "index, follow";
+  const robots = hasComparableCollectionItems(collection) ? "index, follow" : "noindex, follow";
   const siteMeta = SITE_SEO_META[locale] ?? SITE_SEO_META.en;
 
   return {
@@ -1273,7 +1274,7 @@ export function buildCollectionDetailSeo(
       {
         "@context": "https://schema.org",
         "@type": "CollectionPage",
-        name: guide?.heading ?? collection.title,
+        name: copy?.heading ?? collection.title,
         description: desc,
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
@@ -1602,9 +1603,10 @@ export function applyCollectionsIndexSeo(
 export function applyCollectionDetailSeo(
   collection: CollectionDetail,
   locale: SupportedLocale = DEFAULT_LOCALE,
+  editorial?: CollectionSeoCopy,
 ) {
   if (typeof window === "undefined") return;
-  applySeoMetadata(buildCollectionDetailSeo(collection, window.location.origin, locale));
+  applySeoMetadata(buildCollectionDetailSeo(collection, window.location.origin, locale, editorial));
 }
 
 export function applyCompareSeo(

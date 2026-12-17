@@ -44,6 +44,7 @@ import { AppShell } from "./App.tsx";
 import { createSsrI18n } from "./i18n/index.ts";
 import { CompareProvider, buildCompareHref, parseComparePairParam } from "./lib/compare.tsx";
 import { LocaleProvider } from "./lib/locale.tsx";
+import { getCollectionIntent } from "./lib/collection-intent/index.ts";
 import {
   SITE_BRAND_EN,
   SITE_BRAND_NAME,
@@ -440,7 +441,7 @@ export default {
           collection: col,
           otherCollections: allCols.filter((c) => c.slug !== col.slug).slice(0, 6),
         };
-        seo = buildCollectionDetailSeo(col, origin, locale);
+        seo = buildCollectionDetailSeo(col, origin, locale, getCollectionIntent(col, locale));
       } else {
         status = 404;
       }

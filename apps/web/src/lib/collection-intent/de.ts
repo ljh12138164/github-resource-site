@@ -1,0 +1,80 @@
+export default {
+  "airdrop-alternatives": {
+    title: "iPhone-Dateien auf Windows-PC übertragen",
+    heading: "Dateien vom iPhone auf Windows übertragen – ohne AirDrop",
+    intro: "Vergleiche AirDrop-Alternativen für Fotos und Dateien zwischen Handy und Computer. Welche Methode passt, hängt unter anderem davon ab, ob beide Geräte im selben Netz sind.",
+    tip: "Wird das zweite Gerät bei einer Übertragung im lokalen Netz nicht gefunden, prüfe die Netzwerkberechtigungen und ob das Gast-WLAN die Geräte voneinander trennt.",
+  },
+  "spotlight-alfred-alternatives": {
+    title: "Alternativen zu Alfred und Spotlight",
+    heading: "Programme per Tastatur starten und lokale Dateien finden",
+    intro: "Vergleiche quelloffene App-Launcher und Suchwerkzeuge. Ein Programm per Tastenkürzel zu starten ist etwas anderes, als mehrere Ordner nach Dateien zu durchsuchen.",
+    tip: "Überlege, ob du nach Dateinamen oder auch nach Inhalten suchen willst. Wenn das Werkzeug einen Index erstellt, lege fest, welche Ordner es erfassen soll.",
+  },
+  "notepad-plus-alternatives": {
+    title: "Notepad++-Alternativen für Text und Code",
+    heading: "Welcher schlanke Texteditor ist eine Alternative zu Notepad++?",
+    intro: "Vergleiche Editoren für Protokolldateien, Quellcode und Markdown, wenn du dafür keine vollständige Entwicklungsumgebung installieren möchtest.",
+    tip: "Öffne vor dem Wechsel eine große Datei und eine mit Umlauten oder Sonderzeichen. So prüfst du Geschwindigkeit und Zeichenkodierung mit deinen eigenen Dateien.",
+  },
+  "notion-alternatives": {
+    title: "Notion-Alternativen für Offline-Notizen",
+    heading: "Notion ersetzen: lokale Notizen oder gemeinsamer Arbeitsbereich?",
+    intro: "Lokale Notizen und gemeinsames Bearbeiten stellen unterschiedliche Anforderungen. Entscheide zuerst, wie du arbeitest und wo die Daten gespeichert werden sollen.",
+    tip: "Probiere den Export mit einer Seite samt Anhängen und Links aus. Für die Arbeit im Team prüfst du zusätzlich Zugriffsrechte und Datensicherung.",
+  },
+  "teamviewer-alternatives": {
+    title: "TeamViewer-Alternativen für Fernzugriff",
+    heading: "Welches Fernwartungsprogramm passt zu deiner Aufgabe?",
+    intro: "Vergleiche quelloffene Werkzeuge für spontane Hilfe am anderen Rechner und für den Zugriff auf eigene Geräte. Die Einrichtung im Netzwerk kann sich unterscheiden.",
+    tip: "Für gelegentliche Hilfe sollte die andere Person die Sitzung annehmen und beenden können. Beim Selbsthosting prüfst du Serveranforderungen und Anmeldung auf beiden Seiten.",
+  },
+  "1password-alternatives": {
+    title: "Quelloffene Alternativen zu 1Password",
+    heading: "1Password ersetzen: lokaler Tresor oder synchronisierter Passwortmanager?",
+    intro: "Vergleiche Passwortmanager mit lokalem Tresor und mit Synchronisierung. Der Speicherort bestimmt, wie du zugreifst und wie du die Daten nach einem Geräteverlust wiederherstellst.",
+    tip: "Teste die Wiederherstellung aus einer Sicherung vor dem Umstieg. Prüfe, ob die Exportdatei verschlüsselt ist, und vermeide ungeschützte Kopien.",
+  },
+  "snipaste-obs-alternatives": {
+    title: "Bildschirm aufnehmen und Screenshots machen",
+    heading: "Welche Software für Bildschirmaufnahme oder Scroll-Screenshot?",
+    intro: "Ein Tutorial mit Ton aufzunehmen, live zu streamen oder eine lange Webseite als Bild zu sichern sind unterschiedliche Aufgaben. Wähle das Werkzeug nach dem Ergebnis.",
+    tip: "Teste bei Videos erst ein paar Sekunden Bild und Ton. Wenn du Text aus einem Screenshot brauchst, suche nach OCR und prüfe die unterstützten Sprachen.",
+  },
+  "fresh-pc-essentials": {
+    title: "Grundausstattung für einen neuen PC",
+    heading: "Welche Programme brauchst du auf einem neuen Computer?",
+    intro: "Wähle quelloffene Werkzeuge zur Einrichtung, zum Dateiumzug und für alltägliche Aufgaben. Installiere zuerst, was du tatsächlich brauchst.",
+    tip: "Sichere vorhandene Dateien, bevor du einen USB-Stick als Startmedium vorbereitest. Wähle anschließend die Programme für dein System aus den Originalquellen der Projekte.",
+  },
+  "developer-workbench": {
+    title: "Entwickler-Tools für den Desktop",
+    heading: "Entwicklungsumgebung mit Terminal, SSH und passenden Clients einrichten",
+    intro: "Vergleiche Desktop-Werkzeuge für Terminal, SSH, APIs, Datenbanken und Git. Die beste Ergänzung ist die, die einen häufigen Arbeitsschritt vereinfacht.",
+    tip: "Wenn du oft auf entfernten Rechnern arbeitest, prüfe zuerst Verbindungsverwaltung und Dateitransfer. Teste das Werkzeug mit einem Testprojekt, bevor du echte Zugangsdaten importierst.",
+  },
+  "local-ai-desktop": {
+    title: "Lokale KI auf dem PC: passende Programme",
+    heading: "Wie findest du eine Desktop-App für lokale KI-Modelle?",
+    intro: "Manche Desktop-Clients betreiben ein Modell lokal, andere verbinden sich mit einer externen API. Entscheide, wo deine Daten verarbeitet werden sollen.",
+    tip: "Wenn alles offline laufen soll, prüfe Modell, Dokumentensuche und Transkription einzeln. Teste zunächst ohne Netzwerkverbindung und mit einer unkritischen Datei.",
+  },
+  "media-players-tools": {
+    title: "Open-Source-Mediaplayer und Konverter",
+    heading: "Womit kannst du Audio und Video abspielen, umwandeln oder verwalten?",
+    intro: "Zum Abspielen einer Datei, zum Verkleinern eines Videos und zum Bereitstellen einer Mediathek brauchst du nicht das gleiche Werkzeug. Vergleiche nach Aufgabe und Betriebssystem.",
+    tip: "Prüfe zum Abspielen das Dateiformat und die Untertitel. Wenn du ein langes Video umwandeln willst, probiere die Einstellungen erst mit einem kurzen Ausschnitt.",
+  },
+  "android-screen-control": {
+    title: "Android am PC spiegeln und steuern",
+    heading: "Android-Bildschirm am Computer anzeigen und mit Maus und Tastatur bedienen",
+    intro: "Vergleiche Werkzeuge für den Zugriff auf ein Android-Handy vom Desktop aus. Manche Software zeigt nur den Bildschirm an, andere erlaubt auch Eingaben.",
+    tip: "Verwende für einen ersten USB-Test ein Datenkabel und prüfe, ob USB-Debugging erforderlich ist. Erteile die Freigabe nur einem vertrauenswürdigen Computer.",
+  },
+  "keyboard-mouse-sharing": {
+    title: "Eine Tastatur und Maus für mehrere PCs",
+    heading: "Mehrere Computer mit einer Tastatur und Maus bedienen",
+    intro: "Ein Software-KVM leitet Tastatur- und Mauseingaben an einen anderen Rechner weiter. Er ersetzt weder eine Bildschirmspiegelung noch einen Fernzugriff auf den Desktop.",
+    tip: "Prüfe, ob beide Betriebssysteme unterstützt werden, die Rechner sich im lokalen Netz erreichen müssen und sich auch die Zwischenablage teilen lässt.",
+  },
+} as const;
