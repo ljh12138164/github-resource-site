@@ -2430,3 +2430,63 @@ test("worker media sign endpoint signs a content-addressed R2 PUT without receiv
   delete process.env.R2_ACCOUNT_ID;
   assert.equal((await sign(input)).status, 503);
 });
+test("Chinese collection SEO maps real tasks to the existing canonical routes", async () => {
+  const { getCollectionGuide } = await import("../apps/web/src/lib/collection-guides.ts");
+  const { buildCollectionDetailSeo, getSiteDefaultTitle, halfWidthLength } = await import("../apps/web/src/lib/seo.ts");
+  const origin = "https://software.example.test";
+  const scenarios = [
+    ["airdrop-alternatives", ["localsend", "flyingcarpet"], /iPhone 和 Windows 互传文件/],
+    ["snipaste-obs-alternatives", ["obs-studio", "esearch", "recordly"], /免费开源录屏与截图软件/],
+    ["android-screen-control", ["scrcpy", "scrcpy-gui"], /安卓手机投屏到电脑/],
+  ] as const;
+  for (const [slug, available, query] of scenarios) {
+    const col = {
+      slug,
+      title: "原合集名称",
+      subtitle: "原合集副标题",
+      description: "原合集介绍。",
+      kind: "collection" as const,
+      replacesName: "",
+      filterCategory: "",
+      filterTags: [],
+      featuredSlugs: [...available],
+      itemCount: available.length,
+      previewItems: [],
+      updatedAt: "2026-12-17T00:00:00.000Z",
+      items: available.map((entry) => ({
+        slug: entry,
+        name: entry,
+        summary: "",
+        category: "",
+        tags: [],
+        repositoryUrl: `https://github.com/example/${entry}`,
+        license: "",
+        platform: "",
+        version: "",
+        stars: 0,
+        pushedAt: "",
+        previewImageUrl: "",
+        avatarUrl: "",
+        clickCount: 0,
+      })),
+    };
+    const guide = getCollectionGuide(col, "zh");
+    assert.ok(guide);
+    assert.deepEqual(guide.choices.map(({ slug: entry }) => entry), [...available]);
+    const zhSeo = buildCollectionDetailSeo(col, origin, "zh");
+    assert.match(zhSeo.title, query);
+    assert.ok(halfWidthLength(zhSeo.title) <= 60);
+    assert.equal(zhSeo.description, guide.intro);
+    assert.equal(zhSeo.jsonLd[0]?.name, guide.heading);
+    assert.equal(zhSeo.canonicalUrl, `${origin}/zh/collections/${slug}`);
+    assert.equal(zhSeo.robots, "index, follow");
+    const enSeo = buildCollectionDetailSeo({ ...col, title: "Existing collection" }, origin, "en");
+    assert.match(enSeo.title, /Existing collection/);
+    assert.equal(getCollectionGuide(col, "en"), undefined);
+    const incomplete = { ...col, items: col.items.slice(1) };
+    assert.equal(getCollectionGuide(incomplete, "zh"), undefined);
+    assert.match(buildCollectionDetailSeo(incomplete, origin, "zh").title, /原合集名称/);
+  }
+  assert.match(getSiteDefaultTitle("zh"), /开源软件推荐与官方下载/);
+  assert.doesNotMatch(getSiteDefaultTitle("zh"), /国内高速下载/);
+});
