@@ -1,0 +1,80 @@
+export default {
+  "airdrop-alternatives": {
+    title: "Pasar archivos de iPhone a Windows sin nube",
+    heading: "Cómo pasar archivos del iPhone al PC sin AirDrop",
+    intro: "Compara alternativas a AirDrop para enviar fotos y archivos entre el móvil y el ordenador. La mejor opción depende de si ambos equipos comparten red.",
+    tip: "Si usas una aplicación de red local y no aparece el otro equipo, comprueba los permisos de red y que el wifi de invitados no aísle los dispositivos.",
+  },
+  "spotlight-alfred-alternatives": {
+    title: "Alternativas a Alfred y Spotlight",
+    heading: "Abrir programas y buscar archivos con el teclado",
+    intro: "Compara lanzadores y buscadores locales de código abierto. Abrir una aplicación con un atajo no exige lo mismo que encontrar archivos en varias carpetas.",
+    tip: "Decide si necesitas buscar solo por nombre o también por contenido. Si la herramienta crea un índice, selecciona qué carpetas debe incluir.",
+  },
+  "notepad-plus-alternatives": {
+    title: "Alternativas a Notepad++ para texto y código",
+    heading: "Qué editor ligero elegir en lugar de Notepad++",
+    intro: "Compara editores de texto para abrir registros, modificar código o escribir Markdown sin instalar un entorno de desarrollo completo.",
+    tip: "Antes de migrar, abre un archivo grande y otro con tildes o caracteres especiales. Así puedes comprobar el rendimiento y la codificación con tus propios archivos.",
+  },
+  "notion-alternatives": {
+    title: "Alternativas a Notion para notas sin conexión",
+    heading: "Notas sin conexión o colaboración: qué alternativa a Notion elegir",
+    intro: "Una aplicación de notas local no resuelve el mismo problema que un espacio de trabajo en equipo. Compara las opciones según el uso y dónde quieras guardar los datos.",
+    tip: "Si ya tienes notas, prueba a exportar una página con adjuntos y enlaces. Si necesitas edición compartida, comprueba también los permisos y las copias de seguridad.",
+  },
+  "teamviewer-alternatives": {
+    title: "Alternativas a TeamViewer para acceso remoto",
+    heading: "Cómo elegir una herramienta de escritorio remoto",
+    intro: "Compara herramientas de código abierto para asistir a otra persona o acceder a tu propio equipo. No todas requieren la misma configuración de red.",
+    tip: "Para asistencia puntual, busca una sesión que la otra persona pueda aceptar y cerrar. Si quieres alojar tu propio servidor, comprueba los requisitos y cómo se autentican ambos equipos.",
+  },
+  "1password-alternatives": {
+    title: "Alternativas a 1Password de código abierto",
+    heading: "Qué gestor de contraseñas elegir en lugar de 1Password",
+    intro: "Compara bóvedas locales y gestores con sincronización. El lugar donde se guardan los datos cambia cómo accedes a la bóveda y cómo la recuperas.",
+    tip: "Antes de migrar, prueba cómo restaurar una copia de seguridad. Si exportas contraseñas, comprueba si el archivo está cifrado y evita dejar copias sin protección.",
+  },
+  "snipaste-obs-alternatives": {
+    title: "Grabar pantalla y hacer capturas gratis",
+    heading: "Qué usar para grabar la pantalla o hacer capturas largas",
+    intro: "Grabar un tutorial con audio, emitir en directo y capturar una página larga son tareas distintas. Compara herramientas según lo que quieras obtener.",
+    tip: "Para vídeo, graba unos segundos y comprueba el audio y la ventana capturada. Para extraer texto de una imagen, busca OCR y comprueba qué idiomas admite.",
+  },
+  "fresh-pc-essentials": {
+    title: "Programas básicos para un PC nuevo",
+    heading: "Qué instalar primero al configurar un PC nuevo",
+    intro: "Selecciona herramientas de código abierto para preparar la instalación, transferir archivos y resolver tareas diarias sin instalar programas que no vas a usar.",
+    tip: "Si vas a crear un USB de arranque, guarda antes una copia de lo que contiene. Para el resto, elige según tu sistema y descarga las versiones de los proyectos originales.",
+  },
+  "developer-workbench": {
+    title: "Herramientas de escritorio para programar",
+    heading: "Configura tu entorno con terminal, SSH y clientes de desarrollo",
+    intro: "Compara herramientas para trabajar con terminales, conexiones SSH, API, bases de datos y Git. Empieza por identificar dónde pierdes más tiempo cada día.",
+    tip: "Por ejemplo, si administras máquinas remotas, prueba primero cómo gestionas las conexiones y transfieres archivos. Usa un proyecto de prueba antes de importar credenciales reales.",
+  },
+  "local-ai-desktop": {
+    title: "IA local en PC: aplicaciones para tus modelos",
+    heading: "Cómo elegir una aplicación de IA local para el ordenador",
+    intro: "Un cliente de escritorio puede ejecutar modelos locales o conectarse a una API externa. Compara las opciones según dónde necesitas procesar tus datos.",
+    tip: "Si tu prioridad es trabajar sin conexión, comprueba por separado el modelo, la búsqueda en documentos y la transcripción. Prueba con un archivo no sensible y con la red desconectada.",
+  },
+  "media-players-tools": {
+    title: "Reproductores y conversores de código abierto",
+    heading: "Qué usar para reproducir, convertir u organizar audio y vídeo",
+    intro: "Abrir un archivo, reducir su tamaño y servir una biblioteca a otros dispositivos son tareas distintas. Compara las herramientas por tarea y sistema operativo.",
+    tip: "Si solo necesitas reproducir, comprueba primero el formato y los subtítulos. Si vas a convertir un vídeo largo, ensaya los ajustes con un fragmento.",
+  },
+  "android-screen-control": {
+    title: "Duplicar y controlar Android desde el PC",
+    heading: "Cómo ver y manejar la pantalla de Android desde el ordenador",
+    intro: "Compara las herramientas para usar el ratón y el teclado del ordenador con un móvil Android. Ver la imagen y controlar el teléfono no son la misma función.",
+    tip: "Para una primera prueba por USB, usa un cable de datos y comprueba si se requiere depuración USB. Autoriza solo un ordenador de confianza.",
+  },
+  "keyboard-mouse-sharing": {
+    title: "Compartir teclado y ratón entre dos PC",
+    heading: "Controla varios ordenadores con un solo teclado y ratón",
+    intro: "Un KVM por software cambia dónde actúan el teclado y el ratón. No es lo mismo que duplicar la pantalla o usar un escritorio remoto.",
+    tip: "Antes de elegir, comprueba si la herramienta admite ambos sistemas, si los equipos deben verse en la red local y si también comparte el portapapeles.",
+  },
+} as const;

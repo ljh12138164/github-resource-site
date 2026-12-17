@@ -10,6 +10,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { api } from "../lib/api.ts";
 import { getCollectionGuide } from "../lib/collection-guides.ts";
+import { getCollectionIntent } from "../lib/collection-intent/index.ts";
 import { buildCompareHref, MAX_COMPARE_ITEMS } from "../lib/compare-url.ts";
 import { detectSoftwareInterface } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
@@ -44,7 +45,7 @@ export default function CollectionDetail() {
     const currentKey = `${slug}:${locale}`;
     if (hydratedKeyRef.current === currentKey && matched) {
       hydratedKeyRef.current = "";
-      applyCollectionDetailSeo(matched.collection, locale);
+      applyCollectionDetailSeo(matched.collection, locale, getCollectionIntent(matched.collection, locale));
       return () => {
         document.title = getSiteDefaultTitle(locale);
       };
@@ -69,7 +70,7 @@ export default function CollectionDetail() {
         if (cancelled) return;
         setCollection(col);
         setOtherCollections(allCols.filter((c) => c.slug !== col.slug).slice(0, 6));
-        applyCollectionDetailSeo(col, locale);
+        applyCollectionDetailSeo(col, locale, getCollectionIntent(col, locale));
       })
       .catch((err) => {
         if (!cancelled) {
@@ -91,6 +92,7 @@ export default function CollectionDetail() {
   const featuredCompareItems = collection?.items.slice(0, MAX_COMPARE_ITEMS) ?? [];
   const description = collection?.description || collection?.subtitle;
   const guide = collection && getCollectionGuide(collection, locale);
+  const intent = collection && getCollectionIntent(collection, locale);
 
   const interfaceCounts = useMemo(() => {
     if (!collection) return { gui: 0, cli: 0 };
@@ -170,11 +172,16 @@ export default function CollectionDetail() {
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                 <div className="flex flex-col gap-2.5 min-w-0 flex-1">
                   <h1 className="m-0 text-balance text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-                    {guide?.heading ?? collection.title}
+                    {intent?.heading ?? collection.title}
                   </h1>
-                  {(guide || description) && (
+                  {(intent || description) && (
                     <p className="m-0 max-w-[74ch] text-sm sm:text-[15px] leading-[1.75] text-ink-muted">
-                      {guide?.intro ?? description}
+                      {intent?.intro ?? description}
+                    </p>
+                  )}
+                  {intent && !guide && (
+                    <p className="m-0 max-w-[74ch] text-sm leading-relaxed text-ink-muted">
+                      {intent.tip}
                     </p>
                   )}
                 </div>
