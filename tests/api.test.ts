@@ -2490,3 +2490,47 @@ test("Chinese collection SEO maps real tasks to the existing canonical routes", 
   assert.match(getSiteDefaultTitle("zh"), /开源软件推荐与官方下载/);
   assert.doesNotMatch(getSiteDefaultTitle("zh"), /国内高速下载/);
 });
+
+test("every seeded collection has task-led search copy in all six languages", async () => {
+  const { getCollectionIntent } = await import("../apps/web/src/lib/collection-intent/index.ts");
+  const { buildCollectionDetailSeo, halfWidthLength } = await import("../apps/web/src/lib/seo.ts");
+  const { LOCALE_CONFIGS, SUPPORTED_LOCALES, localizePathname } = await import("@openpick/shared/i18n");
+  const migration = await readFile(new URL("../db/024-i18n-translations.sql", import.meta.url), "utf8");
+  const localizedCollections = migration.slice(migration.indexOf("UPDATE collections"));
+  const slugs = [...new Set([...localizedCollections.matchAll(/WHERE slug = '([^']+)'/g)].map((m) => m[1]))];
+  assert.equal(slugs.length, 13);
+  const origin = "https://software.example.test";
+  for (const locale of SUPPORTED_LOCALES) {
+    const titles = new Set<string>();
+    for (const slug of slugs) {
+      const collection = {
+        slug, title: "Default collection", description: "Default introduction", items: [
+          { slug: "fixture-one", name: "Fixture one" },
+          { slug: "fixture-two", name: "Fixture two" },
+        ],
+        itemCount: 2,
+      } as Parameters<typeof buildCollectionDetailSeo>[0];
+      const intent = getCollectionIntent(collection, locale);
+      assert.ok(intent, `${locale}/${slug}`);
+      assert.ok(intent.title && intent.heading && intent.intro && intent.tip);
+      const seo = buildCollectionDetailSeo(collection, origin, locale, intent);
+      assert.ok(seo.title.startsWith(intent.title), seo.title);
+      assert.ok(halfWidthLength(seo.title) <= 60, seo.title);
+      assert.equal(seo.jsonLd[0]?.name, intent.heading);
+      assert.notEqual(seo.description, collection.description);
+      assert.equal(seo.canonicalUrl, origin + localizePathname(`/collections/${slug}`, locale));
+      assert.equal(seo.robots, "index, follow");
+      assert.ok(seo.alternates?.some((link) =>
+        link.hreflang === LOCALE_CONFIGS[locale].hreflang && link.href === seo.canonicalUrl));
+      titles.add(seo.title);
+
+      const thin = { ...collection, items: collection.items.slice(0, 1) };
+      assert.equal(getCollectionIntent(thin, locale), undefined);
+      const thinSeo = buildCollectionDetailSeo(thin, origin, locale, intent);
+      assert.equal(thinSeo.robots, "noindex, follow");
+      assert.ok(!thinSeo.title.startsWith(intent.title));
+    }
+    assert.equal(titles.size, slugs.length, locale);
+  }
+  assert.equal(getCollectionIntent({ slug: "constructor", items: [] }, "en"), undefined);
+});

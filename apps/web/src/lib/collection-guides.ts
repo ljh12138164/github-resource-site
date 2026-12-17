@@ -75,11 +75,19 @@ const chineseGuides: Readonly<Partial<Record<string, CollectionGuide>>> = {
   },
 };
 
+export function hasComparableCollectionItems(
+  collection: Pick<CollectionDetail, "slug" | "items">,
+): boolean {
+  return collection.items.length >= 2 &&
+    !(collection.slug === "1password-alternatives" &&
+      collection.items.every((entry) => entry.slug === "maigret"));
+}
+
 export function getCollectionGuide(
   collection: Pick<CollectionDetail, "slug" | "items">,
   locale: SupportedLocale,
 ): CollectionGuide | undefined {
-  if (locale !== "zh" || collection.items.length < 2) return;
+  if (locale !== "zh" || !hasComparableCollectionItems(collection)) return;
   const guide = Object.hasOwn(chineseGuides, collection.slug) ? chineseGuides[collection.slug] : undefined;
   if (!guide) return;
   const choices = guide.choices.filter(({ slug }) => collection.items.some((item) => item.slug === slug));
