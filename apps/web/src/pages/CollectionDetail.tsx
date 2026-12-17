@@ -9,6 +9,7 @@ import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { api } from "../lib/api.ts";
+import { getCollectionGuide } from "../lib/collection-guides.ts";
 import { buildCompareHref, MAX_COMPARE_ITEMS } from "../lib/compare-url.ts";
 import { detectSoftwareInterface } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
@@ -89,6 +90,7 @@ export default function CollectionDetail() {
 
   const featuredCompareItems = collection?.items.slice(0, MAX_COMPARE_ITEMS) ?? [];
   const description = collection?.description || collection?.subtitle;
+  const guide = collection && getCollectionGuide(collection, locale);
 
   const interfaceCounts = useMemo(() => {
     if (!collection) return { gui: 0, cli: 0 };
@@ -168,11 +170,11 @@ export default function CollectionDetail() {
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                 <div className="flex flex-col gap-2.5 min-w-0 flex-1">
                   <h1 className="m-0 text-balance text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-                    {collection.title}
+                    {guide?.heading ?? collection.title}
                   </h1>
-                  {description && (
+                  {(guide || description) && (
                     <p className="m-0 max-w-[74ch] text-sm sm:text-[15px] leading-[1.75] text-ink-muted">
-                      {description}
+                      {guide?.intro ?? description}
                     </p>
                   )}
                 </div>
@@ -205,6 +207,32 @@ export default function CollectionDetail() {
                 </div>
               )}
             </section>
+
+            {guide && (
+              <section className="surface-card rounded-2xl p-5 sm:p-6" aria-labelledby="collection-workflow-guide">
+                <h2 id="collection-workflow-guide" className="m-0 text-lg font-bold text-ink">
+                  按使用场景选工具
+                </h2>
+                <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                  {guide.choices.map(({ slug: softwareSlug, audience, advice }) => {
+                    const item = collection.items.find(({ slug }) => slug === softwareSlug);
+                    if (!item) return null;
+                    return (
+                      <li key={softwareSlug} className="border-t border-ink-faint pt-3">
+                        <h3 className="m-0 text-sm font-semibold text-ink">{audience}</h3>
+                        <p className="my-1 text-sm leading-relaxed text-ink-muted">{advice}</p>
+                        <Link
+                          className="text-sm font-medium text-ink underline underline-offset-2"
+                          to={localizePath(`/software/${encodeURIComponent(item.slug)}`)}
+                        >
+                          {item.displayName?.trim() || item.name} 的系统要求与下载
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
 
             {collection.items.length >= 2 && (
               <section
