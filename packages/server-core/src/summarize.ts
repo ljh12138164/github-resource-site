@@ -409,8 +409,11 @@ export function cleanReadmeForPrompt(rawReadme: string, maxChars = 6_000): strin
     .slice(0, maxChars);
 }
 
+const ZH_ONE_LINE_SUMMARY_LIMIT = 180;
+const LOCALIZED_ONE_LINE_SUMMARY_LIMIT = 200;
+
 export const llmSummaryPayloadSchema = z.object({
-  oneLineSummary: z.string().trim().min(1, "缺少一句话简介").max(180),
+  oneLineSummary: z.string().trim().min(1, "缺少一句话简介").max(ZH_ONE_LINE_SUMMARY_LIMIT),
   shortRole: z.string().trim().min(1).max(64).optional().catch(undefined),
   category: z.string().trim().optional().catch(undefined),
   tags: z
@@ -422,7 +425,7 @@ export const llmSummaryPayloadSchema = z.object({
 });
 
 export const localizedSummaryPayloadSchema = z.object({
-  oneLineSummary: z.string().trim().min(1, "Missing one-line summary").max(200),
+  oneLineSummary: z.string().trim().min(1, "Missing one-line summary").max(LOCALIZED_ONE_LINE_SUMMARY_LIMIT),
   shortRole: z.string().trim().min(1).max(64).optional().catch(undefined),
   category: z.string().trim().optional().catch(undefined),
   tags: z
@@ -439,9 +442,29 @@ export type LlmSummaryPayload = z.infer<typeof llmSummaryPayloadSchema>;
 /** 提取并校验模型返回的 JSON 概要（兼容偶发的 ```json 代码块包裹、裸换行与尾逗号） */
 export function parseLlmSummaryJson(rawText: string, locale: SupportedLocale = "zh"): LlmSummaryPayload {
   const parsedJson = parseJsonObjectFromLlmOutput(rawText, "模型未返回合法 JSON 对象");
-  return locale === "zh"
-    ? llmSummaryPayloadSchema.parse(parsedJson)
-    : localizedSummaryPayloadSchema.parse(parsedJson);
+  const limit = locale === "zh" ? ZH_ONE_LINE_SUMMARY_LIMIT : LOCALIZED_ONE_LINE_SUMMARY_LIMIT;
+  const schema = locale === "zh" ? llmSummaryPayloadSchema : localizedSummaryPayloadSchema;
+
+  if (
+    !parsedJson ||
+    typeof parsedJson !== "object" ||
+    !("oneLineSummary" in parsedJson) ||
+    typeof parsedJson.oneLineSummary !== "string"
+  ) {
+    return schema.parse(parsedJson);
+  }
+
+  const oneLineSummary = parsedJson.oneLineSummary.trim();
+  if (oneLineSummary.length <= limit) {
+    return schema.parse(parsedJson);
+  }
+
+  // Keep the other valid fields: shortening this generated display string needs no second model call.
+  // Leave one UTF-16 unit for the ellipsis and avoid cutting a supplementary character in half.
+  const prefix = oneLineSummary.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
+  const wordBoundary = prefix.search(/\s+\S*$/u);
+  const shortened = wordBoundary >= prefix.length - 20 ? prefix.slice(0, wordBoundary) : prefix;
+  return schema.parse({ ...parsedJson, oneLineSummary: shortened.trimEnd() + "…" });
 }
 
 export const llmSummaryResultSchema = z.object({
@@ -583,7 +606,7 @@ function buildNonZhSummaryPrompt(spec: NonZhPromptSpec) {
         "  <rule>Output ONLY one valid JSON object. Keep keys verbatim in camelCase (oneLineSummary, shortRole, aiSummary). Do not wrap in Markdown code fences or add extra commentary.</rule>",
         "  <schema>",
         "    {{",
-        `      "oneLineSummary": "${spec.oneLineLength}",`,
+        `      "oneLineSummary": "${spec.oneLineLength}; no more than ${LOCALIZED_ONE_LINE_SUMMARY_LIMIT} characters, including spaces",`,
         `      "shortRole": "${spec.shortRoleRule}",`,
         `      "aiSummary": "${spec.bodyLength}"`,
         "    }}",
