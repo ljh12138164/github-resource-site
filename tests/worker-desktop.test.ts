@@ -1014,3 +1014,24 @@ test("fetchLatestGithubReleaseTag uses manual redirects, cancels bodies, and enf
   );
   assert.equal(aborted, true);
 });
+
+test("an overlong generated one-line summary does not discard an otherwise valid README result", async () => {
+  const { parseLlmSummaryJson } = await import("@openpick/server-core/summarize");
+  const input = { oneLineSummary: "", shortRole: "MIDI Tutor", tags: ["MIDI"], aiSummary: "Practice MIDI files." };
+
+  // Localized README generation may produce a valid object with a sentence longer than 200 characters.
+  const longEnglish = "Orfeo turns MIDI files into interactive piano lessons. ".repeat(5);
+  const localized = parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: longEnglish }), "en");
+  assert.equal(localized.oneLineSummary.length <= 200, true);
+  assert.ok(localized.oneLineSummary.startsWith("Orfeo turns MIDI files"));
+  assert.ok(localized.oneLineSummary.endsWith("…"));
+  assert.deepEqual({ ...localized, oneLineSummary: "" }, input);
+  const exactLimit = "x".repeat(200);
+  assert.equal(parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: exactLimit }), "en").oneLineSummary, exactLimit);
+
+  const longChinese = "琴".repeat(178) + "🎹弹奏";
+  const zh = parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: longChinese }), "zh");
+  assert.equal(zh.oneLineSummary, "琴".repeat(178) + "…");
+  assert.throws(() => parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: 123 }), "en"));
+  assert.throws(() => parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: longEnglish, aiSummary: "" }), "en"));
+});
