@@ -185,12 +185,12 @@ export async function fetchLatestGithubReleaseTag(
       void res.body?.cancel().catch(() => {});
       if (res.status >= 300 && res.status < 400 && location) {
         const nextUrl = new URL(location, currentUrl).toString();
-        const m = nextUrl.match(/\/releases\/tag\/([^/?#]+)/);
+        const m = nextUrl.match(/\/releases\/tag\/([^?#]+)/);
         if (m) return decodeURIComponent(m[1]);
         currentUrl = nextUrl;
         continue;
       }
-      const m = res.url.match(/\/releases\/tag\/([^/?#]+)/);
+      const m = res.url.match(/\/releases\/tag\/([^?#]+)/);
       if (m) return decodeURIComponent(m[1]);
       break;
     }
@@ -213,7 +213,7 @@ export async function fetchRecentGithubReleaseTags(repositoryUrl: string, limit 
     }
     return res.text();
   });
-  const tagRegex = new RegExp(`/${owner}/${repo}/releases/tag/([^"'/?#<\\s]+)`, "gi");
+  const tagRegex = new RegExp(`/${owner}/${repo}/releases/tag/([^"'?#<\\s]+)`, "gi");
   const tags: string[] = [];
   for (const match of html.matchAll(tagRegex)) {
     const rawTag = decodeURIComponent(match[1]);
