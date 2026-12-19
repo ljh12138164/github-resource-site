@@ -11,10 +11,8 @@
     "dev": "pnpm setup && pnpm db:up && pnpm db:init && turbo run dev --filter=@openpick/web",
     "dev:web": "turbo run dev --filter=@openpick/web",
     "dev:all": "pnpm setup && pnpm db:up && pnpm db:init && turbo run dev",
-    "dev:worker": "pnpm --filter @openpick/worker-desktop start",
-    "desktop:dev": "pnpm --filter @openpick/worker-desktop start",
-    "desktop:package": "pnpm --filter @openpick/worker-desktop package",
-    "desktop:make": "pnpm --filter @openpick/worker-desktop make",
+    "dev:worker": "pnpm --filter @openpick/worker-desktop tauri:dev",
+    "desktop:dev": "pnpm --filter @openpick/worker-desktop tauri:dev",
     "desktop:tauri:dev": "pnpm --filter @openpick/worker-desktop tauri:dev",
     "desktop:tauri:build": "pnpm --filter @openpick/worker-desktop tauri:build",
     "db:up": "docker compose up -d --wait postgres",
@@ -47,6 +45,7 @@
     "@types/node": "24.19.2",
     "drizzle-orm": "^0.45.4",
     "hono": "4.13.18",
+    "sharp": "^0.35.6",
     "turbo": "^2.11.13",
     "typescript": "7.0.2"
   }

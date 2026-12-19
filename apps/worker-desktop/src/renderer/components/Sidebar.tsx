@@ -95,9 +95,9 @@ export function Sidebar({
           </span>
         </div>
         <div className="flex items-center justify-between">
-          <span>内置环境变量</span>
+          <span>本机环境变量</span>
           <span className="font-mono-code text-sky-300">
-            {state.env.bundledKeyCount} 项
+            {state.env.keyCount} 项
           </span>
         </div>
         <div className="flex items-center justify-between">

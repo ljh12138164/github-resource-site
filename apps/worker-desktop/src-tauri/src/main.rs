@@ -25,14 +25,16 @@ struct WorkerProcess {
     child: Child,
     input: Option<ChildStdin>,
     replies: ReplyRouter,
+    restart_mode: &'static str,
 }
 
 impl WorkerProcess {
-    fn spawn(executable: PathBuf, data_dir: PathBuf, app_version: &str) -> Result<Self, String> {
+    fn spawn(executable: PathBuf, data_dir: PathBuf, app_version: &str, restart_mode: &'static str) -> Result<Self, String> {
         let mut child = Command::new(executable)
             .arg(data_dir)
             .arg(if cfg!(debug_assertions) { "development" } else { "packaged" })
             .arg(app_version)
+            .arg(restart_mode)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -54,7 +56,7 @@ impl WorkerProcess {
                 pending.disconnect();
             };
         });
-        Ok(Self { child, input, replies })
+        Ok(Self { child, input, replies, restart_mode })
     }
 
     fn send(&mut self, method: &str, args: Vec<Value>) -> Result<(u64, Receiver<Value>), String> {
@@ -68,7 +70,55 @@ impl WorkerProcess {
             }
             return Err("Worker sidecar connection closed; verify any catalog change before retrying.".into());
         }
+        match method {
+            "startWorker" => self.restart_mode = "resume",
+            "stopWorker" | "runWorkerOnce" => self.restart_mode = "idle",
+            _ => {}
+        }
         Ok((id, receiver))
+    }
+}
+
+fn ensure_worker(
+    worker: &mut Option<WorkerProcess>,
+    spawn: impl FnOnce(&'static str) -> Result<WorkerProcess, String>,
+) -> Result<&mut WorkerProcess, String> {
+    let mode = match worker.as_mut() {
+        Some(process) => match process.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(_)) => Some(process.restart_mode),
+            Err(error) => return Err(error.to_string()),
+        },
+        None => Some("settings"),
+    };
+    if let Some(mode) = mode {
+        *worker = Some(spawn(mode)?);
+    }
+    worker.as_mut().ok_or("Worker unavailable".into())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn replaces_only_dead_children_and_preserves_stop_intent() {
+        let mut slot = None;
+        // Use a pipe reader that stays alive until its stdin closes.
+        let mut spawn_reader = |mode| {
+            let mut child = Command::new("/bin/cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            Ok(WorkerProcess { input: child.stdin.take(), child, replies: ReplyRouter::default(), restart_mode: mode })
+        };
+        let first = ensure_worker(&mut slot, &mut spawn_reader).unwrap();
+        let pid = first.child.id();
+        assert_eq!(ensure_worker(&mut slot, &mut spawn_reader).unwrap().child.id(), pid);
+        for (command, expected) in [("startWorker", "resume"), ("stopWorker", "idle"), ("runWorkerOnce", "idle")] {
+            let worker = slot.as_mut().unwrap();
+            let _ = worker.send(command, vec![]).unwrap();
+            worker.child.kill().unwrap();
+            worker.child.wait().unwrap();
+            assert_eq!(ensure_worker(&mut slot, &mut spawn_reader).unwrap().restart_mode, expected);
+        }
     }
 }
 
@@ -92,20 +142,17 @@ struct Runtime {
 }
 
 impl Runtime {
+    fn spawn(app: &AppHandle, mode: &'static str) -> Result<WorkerProcess, String> {
+        let exe = std::env::current_exe().map_err(|_| "App executable unavailable")?;
+        let data_dir = app.path().app_data_dir().map_err(|_| "App data directory unavailable")?;
+        WorkerProcess::spawn(exe.with_file_name("openpick-worker-sidecar"), data_dir,
+            &app.package_info().version.to_string(), mode)
+    }
+
     fn request(&self, app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Value, String> {
         let (id, response, replies) = {
             let mut worker = self.process.lock().map_err(|_| "Worker state unavailable")?;
-            if worker.as_mut().is_some_and(|p| matches!(p.child.try_wait(), Ok(Some(_)))) {
-                worker.take();
-            }
-            if worker.is_none() {
-                // Tauri externalBin installs the sidecar next to the app executable.
-                let exe = std::env::current_exe().map_err(|_| "App executable unavailable")?;
-                let executable = exe.with_file_name("openpick-worker-sidecar");
-                let data_dir = app.path().app_data_dir().map_err(|_| "App data directory unavailable")?;
-                *worker = Some(WorkerProcess::spawn(executable, data_dir, &app.package_info().version.to_string())?);
-            }
-            let process = worker.as_mut().ok_or("Worker unavailable")?;
+            let process = ensure_worker(&mut worker, |mode| Self::spawn(app, mode))?;
             let (id, response) = process.send(method, args)?;
             (id, response, Arc::clone(&process.replies))
         };
@@ -195,6 +242,19 @@ fn main() {
             });
             if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
             tray.build(app)?;
+            // WebView timers are suspended while the window is hidden.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let state = handle.state::<Runtime>();
+                if let Ok(mut worker) = state.process.try_lock() {
+                    if worker.is_some() {
+                        if let Err(error) = ensure_worker(&mut worker, |mode| Runtime::spawn(&handle, mode)) {
+                            eprintln!("Worker recovery failed: {error}");
+                        }
+                    }
+                };
+            });
             Ok(())
         })
         .on_window_event(move |window, event| {

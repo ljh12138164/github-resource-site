@@ -73,14 +73,18 @@ export class DesktopSettingsStore {
     const defaults = getDefaultDesktopSettings();
     this.current = defaults;
     try {
-      if (fs.existsSync(this.filePath)) {
+      const previous = path.join(path.dirname(userDataDir), 'OpenPick Worker', 'desktop-settings.json');
+      if (path.basename(userDataDir) === 'cn.openpick.worker' &&
+          !fs.existsSync(this.filePath) && fs.existsSync(previous)) {
+        this.update(JSON.parse(fs.readFileSync(previous, 'utf8')) as Partial<DesktopSettings>);
+      } else if (fs.existsSync(this.filePath)) {
         const parsed = JSON.parse(
           fs.readFileSync(this.filePath, 'utf8'),
         ) as Partial<DesktopSettings>;
         this.current = sanitizeDesktopSettings(parsed, defaults);
       }
     } catch {
-      this.current = defaults;
+      this.current = { ...defaults, autoStartWorker: false };
     }
   }
 

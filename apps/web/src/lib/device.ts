@@ -2,7 +2,7 @@ import type { SupportedLocale } from "@openpick/shared/i18n";
 import type { SoftwarePackage } from "@openpick/shared/software";
 
 export type DeviceOs = "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "Unknown";
-export type DeviceArch = "x64" | "arm64" | "arm32" | "x86" | "";
+type DeviceArch = "x64" | "arm64" | "arm32" | "x86" | "";
 
 export interface DetectedDevice {
   os: DeviceOs;

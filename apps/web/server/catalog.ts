@@ -13,7 +13,6 @@ import {
 import {
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  syncPackagesForSoftware,
   upsertPackagesList,
   verifyBearerToken,
 } from "@openpick/server-core/catalog-store";
@@ -36,7 +35,6 @@ import { handleMcpRequest } from "./mcp.ts";
 export {
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  syncPackagesForSoftware,
   upsertPackagesList,
   verifyBearerToken,
 };

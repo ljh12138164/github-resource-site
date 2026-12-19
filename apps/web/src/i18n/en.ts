@@ -1,4 +1,4 @@
-export type DeepStringRecord<T> = T extends string
+type DeepStringRecord<T> = T extends string
   ? string
   : T extends Record<string, unknown>
     ? { readonly [K in keyof T]: DeepStringRecord<T[K]> }

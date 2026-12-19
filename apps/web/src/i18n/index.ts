@@ -15,7 +15,7 @@ import { ja } from "./ja.ts";
 import { ko } from "./ko.ts";
 import { zh } from "./zh.ts";
 
-export const resources = {
+const resources = {
   en: { translation: en },
   zh: { translation: zh },
   ja: { translation: ja },
