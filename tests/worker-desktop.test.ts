@@ -1057,6 +1057,14 @@ test("fetchLatestGithubReleaseTag uses manual redirects, cancels bodies, and enf
   assert.equal(tag, "v2.3.4");
   assert.equal(redirectCalls, 2);
   assert.equal(cancelledCount, 2);
+  const nested = await fetchLatestGithubReleaseTag(
+    "https://github.com/UniClipboard/UniClipboard",
+    (async () => new Response(null, {
+      status: 302,
+      headers: { location: "/UniClipboard/UniClipboard/releases/tag/desktop/v2.5.2-build.1?ref=latest" },
+    })) as typeof fetch,
+  );
+  assert.equal(nested, "desktop/v2.5.2-build.1");
 
   // Even when a runtime's fetch ignores AbortSignal, the hard timeout still unblocks the slot.
   let aborted = false;
