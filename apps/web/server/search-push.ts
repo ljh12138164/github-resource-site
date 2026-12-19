@@ -73,13 +73,6 @@ async function purgeCloudflareFiles(
   }
 }
 
-export async function purgeSoftwareDetailCache(origin: string, slug: string): Promise<void> {
-  const result = await purgeCloudflareFiles(buildLocalizedPurgeUrls(origin, buildSoftwarePushUrls(origin, [slug])));
-  if (result && !result.ok) {
-    console.warn("[software-cache-purge] Cloudflare purge failed", { slug, status: result.status });
-  }
-}
-
 /**
  * 可选清理 Cloudflare 边缘缓存，并向百度搜索资源平台（普通收录 API）与 IndexNow（Bing / Copilot / Yandex / Naver）提交更新 URL。
  */

@@ -1,7 +1,7 @@
 import type { SupportedLocale } from "@openpick/shared/i18n";
 
-export const SUMMARY_SEEN_STORAGE_KEY = "openpick:ai-summary-seen:v1";
-export const SUMMARY_SEEN_MAX_ENTRIES = 500;
+const SUMMARY_SEEN_STORAGE_KEY = "openpick:ai-summary-seen:v1";
+const SUMMARY_SEEN_MAX_ENTRIES = 500;
 
 export function makeSummarySeenKey(slug: string, locale: SupportedLocale): string {
   return `${slug.trim().toLowerCase()}:${locale}`;

@@ -47,10 +47,6 @@ async function hasPgTrgmExtension(): Promise<boolean> {
   return pgTrgmAvailablePromise;
 }
 
-export function resetPgTrgmCache(): void {
-  pgTrgmAvailablePromise = null;
-}
-
 function isGithubHostedImageUrl(rawUrl: string): boolean {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
@@ -75,7 +71,7 @@ function attachImageProxyUrls<T extends { previewImageUrl: string; avatarUrl?: s
   };
 }
 
-export const CATALOG_PAGE_SIZE = 48;
+const CATALOG_PAGE_SIZE = 48;
 
 const META_CACHE_TTL_MS = 60_000;
 let metaCacheGen = 0;
@@ -125,7 +121,7 @@ export function getCatalogMetaGen(): number {
   return metaCacheGen;
 }
 
-export function escapeLike(value: string): string {
+function escapeLike(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 

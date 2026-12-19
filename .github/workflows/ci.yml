@@ -8,8 +8,6 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     services:
       postgres:
         image: postgres:18-alpine

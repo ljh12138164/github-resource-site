@@ -114,6 +114,19 @@ export class WorkerStateDb {
     return new WorkerStateDb(resolved, conn);
   }
 
+  /** Only the single-instance desktop app owns its default database. */
+  recoverInterruptedSweeps(): void {
+    this.conn.exec(`
+      BEGIN IMMEDIATE;
+      UPDATE worker_tasks SET status = 'skipped', detail = 'Worker 已退出，任务中断'
+        WHERE status = 'running';
+      UPDATE worker_sweeps SET status = 'stopped',
+        finished_at = COALESCE((SELECT MAX(updated_at) FROM worker_tasks WHERE sweep_id = worker_sweeps.id), started_at)
+        WHERE status = 'running';
+      COMMIT;
+    `);
+  }
+
   startSweep(opts: { startedAt: string; mode: string; siteUrl: string }): number {
     if (this.closed) return 0;
     const row = this.conn

@@ -1,5 +1,4 @@
 import type { ComponentType } from "react";
-import { extractLocaleFromPathname } from "@openpick/shared/i18n";
 import type { InitialPageData } from "./ssr-data.ts";
 
 // The order also sets the priority for background loading from the homepage.
@@ -17,19 +16,6 @@ export type LoadedPage = {
   route: (typeof deferredPages)[number]["route"];
   Component: ComponentType;
 };
-
-export function inferRouteFromPathname(pathname: string): InitialPageData["route"] {
-  const { strippedPathname } = extractLocaleFromPathname(pathname);
-  if (strippedPathname === "/") return "home";
-  if (strippedPathname === "/catalog" || strippedPathname.startsWith("/category/")) return "catalog";
-  if (strippedPathname.startsWith("/software/")) return "detail";
-  if (strippedPathname === "/collections") return "collections";
-  if (strippedPathname.startsWith("/collections/")) return "collection-detail";
-  if (strippedPathname === "/compare" || strippedPathname.startsWith("/compare/")) return "compare";
-  if (strippedPathname === "/chat") return "chat";
-  if (strippedPathname === "/about") return "about";
-  return "not-found";
-}
 
 export async function loadInitialPage(route: InitialPageData["route"] | undefined): Promise<LoadedPage | undefined> {
   const page = deferredPages.find((entry) => entry.route === route);

@@ -4,11 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  isAllowedBundledEnvKey,
-  loadBundledEnvForBuild,
+  isWorkerEnvKey,
   parseDotEnvContent,
 } from "../apps/worker-desktop/env-loader.mts";
-import { applyBundledEnv, applyLocalWorkerEnv, getBundledEnvSummary } from "../apps/worker-desktop/src/main/env.ts";
+import { applyLocalWorkerEnv, getWorkerEnvSummary } from "../apps/worker-desktop/src/main/env.ts";
 import {
   DesktopSettingsStore,
   getDefaultDesktopSettings,
@@ -36,23 +35,15 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
   assert.equal(parsed.BAIDU_COOKIE, 'sec"ret\nline');
   assert.equal("EMPTY_KEY" in parsed, false);
 
-  assert.equal(isAllowedBundledEnvKey("SITE_URL"), true);
-  assert.equal(isAllowedBundledEnvKey("XUNLEI_LOGIN_PASSWORD"), false);
-  assert.equal(isAllowedBundledEnvKey("BAIDU_COOKIE"), false);
-  assert.equal(isAllowedBundledEnvKey("AI_BAIDU_ENABLED"), false);
-  assert.equal(isAllowedBundledEnvKey("ADMIN_TOKEN"), false);
-  assert.equal(isAllowedBundledEnvKey("POSTGRES_PASSWORD"), false);
+  assert.equal(isWorkerEnvKey("SITE_URL"), true);
+  assert.equal(isWorkerEnvKey("XUNLEI_LOGIN_PASSWORD"), false);
+  assert.equal(isWorkerEnvKey("BAIDU_COOKIE"), false);
+  assert.equal(isWorkerEnvKey("AI_BAIDU_ENABLED"), false);
+  assert.equal(isWorkerEnvKey("ADMIN_TOKEN"), false);
+  assert.equal(isWorkerEnvKey("POSTGRES_PASSWORD"), false);
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-env-bundle-"));
-  const appDir = path.join(tmpRoot, "apps", "worker-desktop");
-  fs.mkdirSync(appDir, { recursive: true });
   try {
-    // Missing .env gracefully returns empty bundle (CI-safe)
-    const emptyBundle = loadBundledEnvForBuild(appDir);
-    assert.equal(emptyBundle.meta.sourceFound, false);
-    assert.deepEqual(emptyBundle.values, {});
-
-    // Present root .env bundles allowlisted keys only
     fs.writeFileSync(
       path.join(tmpRoot, ".env"),
       [
@@ -63,12 +54,6 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
         "XUNLEI_LOGIN_PASSWORD=xunlei-secret-pass",
       ].join("\n"),
     );
-    const loaded = loadBundledEnvForBuild(appDir);
-    assert.equal(loaded.meta.sourceFound, true);
-    assert.equal(loaded.values.SITE_URL, "https://software.ljhboard.cn");
-    assert.equal(loaded.values.WORKER_TOKEN, "super-secret-worker-token");
-    assert.equal("ADMIN_TOKEN" in loaded.values, false);
-    assert.equal("XUNLEI_LOGIN_PASSWORD" in loaded.values, false);
     const runtimeEnv: NodeJS.ProcessEnv = { SITE_URL: "https://override.example" };
     applyLocalWorkerEnv(path.join(tmpRoot, "missing.env"), runtimeEnv);
     applyLocalWorkerEnv(path.join(tmpRoot, ".env"), runtimeEnv);
@@ -80,30 +65,16 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
   }
 });
 
-test("worker-desktop applyBundledEnv preserves explicit overrides and summary masks all secrets", () => {
+test("worker-desktop runtime summary masks all secrets", () => {
   const targetEnv: NodeJS.ProcessEnv = {
     SITE_URL: "https://override.example",
   };
-  const applied = applyBundledEnv(
-    {
-      SITE_URL: "https://bundled.example",
-      LLM_URL: "https://llm.example/v1",
-      LLM_API_KEY: "sk-secret-key-9999",
-      WORKER_TOKEN: "worker-secret-token-8888",
-      XUNLEI_LOGIN_PHONE: "13812345678",
-      XUNLEI_LOGIN_PASSWORD: "xunlei-secret-password",
-      BAIDU_COOKIE: "BDUSS=secret-bduss-value",
-      GITHUB_TOKEN: "ghp_secret123456",
-    },
-    targetEnv,
-  );
-
-  assert.equal(targetEnv.SITE_URL, "https://override.example");
-  assert.equal(targetEnv.LLM_URL, "https://llm.example/v1");
-  assert.equal(applied.includes("SITE_URL"), false);
-  assert.equal(applied.includes("WORKER_TOKEN"), true);
-
-  const summary = getBundledEnvSummary(targetEnv);
+  Object.assign(targetEnv, {
+    LLM_API_KEY: "sk-secret-key-9999",
+    WORKER_TOKEN: "worker-secret-token-8888",
+    GITHUB_TOKEN: "ghp_secret123456",
+  });
+  const summary = getWorkerEnvSummary(targetEnv);
   const serialized = JSON.stringify(summary);
   assert.equal(summary.siteUrl, "https://override.example");
   assert.equal(summary.flags.workerToken, true);
@@ -112,8 +83,6 @@ test("worker-desktop applyBundledEnv preserves explicit overrides and summary ma
   // Plaintext secrets MUST NEVER appear in renderer summary payload
   assert.equal(serialized.includes("sk-secret-key-9999"), false);
   assert.equal(serialized.includes("worker-secret-token-8888"), false);
-  assert.equal(serialized.includes("xunlei-secret-password"), false);
-  assert.equal(serialized.includes("secret-bduss-value"), false);
   assert.equal(serialized.includes("ghp_secret123456"), false);
 });
 
@@ -144,6 +113,39 @@ test("DesktopSettingsStore clamps bounds, persists updates, and recovers from co
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("Tauri imports previous settings once without overwriting either profile", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "op-settings-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const old = new DesktopSettingsStore(path.join(root, "OpenPick Worker"));
+  old.update({ dryRun: true, autoStartWorker: false, intervalMs: 10_000 });
+  const target = path.join(root, "cn.openpick.worker");
+  const migrated = new DesktopSettingsStore(target);
+  assert.deepEqual(migrated.get(), old.get());
+  migrated.update({ intervalMs: 15_000 });
+  assert.equal(new DesktopSettingsStore(target).get().intervalMs, 15_000);
+  assert.equal(new DesktopSettingsStore(path.join(root, "OpenPick Worker")).get().intervalMs, 10_000);
+});
+
+test("Tauri recovers unfinished sweeps and keeps a history row per summary locale", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "op-sweeps-"));
+  const db = await WorkerStateDb.open(path.join(root, "worker.sqlite"));
+  t.after(() => {
+    workerStatus.closeStateDb();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  workerStatus.attachStateDb(db);
+  workerStatus.beginSweep();
+  workerStatus.upsertQueueItem("summarize", "orfeo", "running", "es", "es");
+  workerStatus.upsertQueueItem("summarize", "orfeo", "done", "es", "es");
+  workerStatus.upsertQueueItem("summarize", "orfeo", "running", "de", "de");
+  assert.equal(db.getRecentTasks().length, 2);
+  db.recoverInterruptedSweeps();
+  assert.equal(db.getRecentSweeps()[0]?.status, "stopped");
+  assert.deepEqual(db.getRecentTasks().map((row) => [row.stage, row.status]), [
+    ["summarize:de", "skipped"], ["summarize:es", "done"],
+  ]);
 });
 
 test("WorkerController runs embedded sweep with zero HTTP status port and emits state updates", async (t) => {
@@ -198,21 +200,6 @@ test("WorkerController runs embedded sweep with zero HTTP status port and emits 
   assert.equal(finalState.lastExitCode, 0);
   assert.equal(finalState.snapshot.phase, "stopped");
   assert.ok(seenPhases.has("starting") || seenPhases.has("stopped"));
-});
-
-test("tray PNG generator outputs valid 18x18 and 36x36 Retina RGBA PNG buffers", async () => {
-  const { createTrayIconPngBuffer } = await import("../apps/worker-desktop/src/main/tray-icon.ts");
-  for (const size of [18, 36]) {
-    const png = createTrayIconPngBuffer(size);
-    assert.deepEqual(
-      [...png.subarray(0, 8)],
-      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-    );
-    assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
-    assert.equal(png.readUInt32BE(16), size);
-    assert.equal(png.readUInt32BE(20), size);
-    assert.equal(png[25], 6); // RGBA
-  }
 });
 
 test("shared WorkerStateDb keeps SQLite history readable after worker stops", async (t) => {
@@ -414,7 +401,7 @@ test("desktop catalog client sends WORKER_TOKEN CRUD requests and surfaces clear
     /尚未部署最新的 \/api\/worker\/software 管理接口/,
   );
 
-  // When rehostMedia is enabled (Electron IPC path), snapshot & owner avatar are uploaded via /api/worker/media before saving
+  // When rehostMedia is enabled (Tauri IPC path), snapshot & owner avatar are uploaded via /api/worker/media before saving
   const rehostCalls: Array<{ url: string; method: string; body?: string }> = [];
   const fakePng = new Uint8Array([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -714,8 +701,7 @@ test("summary tolerates oversized model tags without losing the body", async () 
   assert.deepEqual(parseLlmSummaryJson(raw.replace("x-minecraft-launcher", "x".repeat(25)), "de").tags, ["游戏工具"]);
 });
 
-test("remote wiki stage refreshes targets after summary mutations, falls back cleanly on 404, and skips 409 conflicts", async (t) => {
-  const { runAiPipelineSweep, updateWikiStage } = await import("@openpick/worker-core/tasks");
+function summaryFixture(t: import("node:test").TestContext) {
   const prevEnv = {
     LLM_URL: process.env.LLM_URL,
     LLM_MODEL: process.env.LLM_MODEL,
@@ -754,6 +740,82 @@ test("remote wiki stage refreshes targets after summary mutations, falls back cl
     summarizeLimit: 5,
   };
 
+  return { sse, summaryJson, baseConfig };
+}
+
+test("bad summary output cools down only that revision and locale, service failures back off", async (t) => {
+  const { runAiPipelineSweep } = await import("@openpick/worker-core/tasks");
+  const { sse, summaryJson, baseConfig } = summaryFixture(t);
+  const config = { ...baseConfig, summarizeLimit: 2, siteUrl: "http://summary-test.local" };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let revision = "v1";
+  let locales = ["es"];
+  let slugs = ["orfeo", "next", "third"];
+  let mode = "invalid";
+  let calls = 0;
+  const writes: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (url.hostname === "tiktoken.pages.dev") return Response.json({ bpe_ranks: "", special_tokens: {}, pat_str: "." });
+    if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "MiniCPM5-15B-A2.5B" }] });
+    if (url.pathname.endsWith("/chat/completions")) {
+      calls++;
+      if (mode === "offline") return Response.json({ error: { message: "unauthorized" } }, { status: 401 });
+      return sse(mode === "invalid" && calls <= 2 ? "{}" : summaryJson);
+    }
+    if (url.pathname === "/api/worker/state") {
+      const offset = Number(url.searchParams.get("summaryOffset"));
+      const targets = slugs.map((slug, id) => ({
+        id, slug, name: slug, summary: slug, platform: "Desktop", readme: "# " + slug,
+        readmeUpdatedAt: revision, missingLocales: id === 0 ? locales : ["es"], tags: [],
+      }));
+      return Response.json({ tagPool: [], missingReadmeTargets: [], wikiTargets: [],
+        summarizeTargets: targets.slice(offset, offset + Number(url.searchParams.get("summarizeLimit"))) });
+    }
+    if (url.pathname === "/api/worker/wiki-targets") return Response.json({ items: [] });
+    if (url.pathname === "/api/worker/ingest") {
+      const { slug, locale } = await req.json();
+      if (mode === "reject") return Response.json({ error: "bad content" }, { status: 422 });
+      writes.push(slug + ":" + locale);
+      return Response.json({ ok: true });
+    }
+    throw new Error(req.url);
+  });
+  const sweep = () => runAiPipelineSweep(config, () => false);
+  assert.equal((await sweep()).llmFailed, 0);
+  assert.deepEqual(writes.splice(0), ["next:es"]);
+  locales = ["es", "de"];
+  await sweep();
+  assert.deepEqual(writes.splice(0), ["orfeo:de", "next:es"]);
+  locales = ["es"];
+  await sweep();
+  assert.deepEqual(writes.splice(0), ["next:es", "third:es"]);
+  revision = "v2";
+  mode = "offline";
+  assert.equal((await sweep()).llmFailed, 1);
+  assert.equal(writes.length, 0);
+  mode = "ok";
+  await sweep();
+  assert.deepEqual(writes.splice(0), ["orfeo:es", "next:es"]);
+  revision = "v1";
+  t.mock.timers.tick(30 * 60_000);
+  await sweep();
+  assert.deepEqual(writes.splice(0), ["orfeo:es", "next:es"]);
+
+  config.summarizeLimit = 20;
+  slugs = Array.from({ length: 21 }, (_, i) => "page-" + i);
+  mode = "reject";
+  await sweep();
+  mode = "ok";
+  await sweep();
+  assert.deepEqual(writes, ["page-20:es"]);
+  t.mock.timers.tick(30 * 60_000);
+});
+
+test("remote wiki stage refreshes targets after summary mutations, falls back cleanly on 404, and skips 409 conflicts", async (t) => {
+  const { runAiPipelineSweep, updateWikiStage } = await import("@openpick/worker-core/tasks");
+  const { sse, summaryJson, baseConfig } = summaryFixture(t);
   // 1. updateWikiStage: HTTP 409 should be skipped without counting as failed; other 4xx still fail.
   const revConflict = "11111111-1111-4111-8111-111111111111";
   const revBad = "22222222-2222-4222-8222-222222222222";

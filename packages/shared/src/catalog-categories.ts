@@ -1,7 +1,7 @@
 import type { SupportedLocale } from "./i18n.ts";
 
 // 一级分类只描述软件的主要用途。旧名称用于数据归并和目录链接 301 重定向。
-export const catalogCategoryGroups = {
+const catalogCategoryGroups = {
   开发工具: ["API 管理", "CI/CD", "命令行工具", "终端管理", "终端命令行", "版本管理", "代码管理", "测试工具", "调试工具"],
   "AI 工具": ["AI", "AI 智能体", "AI 编程工具", "个人智能体"],
   系统工具: ["桌面工具", "桌面工具箱", "桌面环境", "快捷启动", "应用启动器", "插件管理", "工具箱"],
@@ -35,7 +35,7 @@ const categoryByName = new Map(
   groups.flatMap(([category, aliases]) => [category, ...aliases].map((name) => [name, category] as const)),
 );
 
-export interface CatalogCategoryMeta {
+interface CatalogCategoryMeta {
   slug: string;
   labels: Record<SupportedLocale, string>;
   roleLabels: Record<SupportedLocale, string>;
