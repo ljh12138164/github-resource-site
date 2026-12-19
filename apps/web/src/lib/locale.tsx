@@ -22,7 +22,7 @@ export interface LocaleContextValue {
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
-export function persistLocalePreference(locale: SupportedLocale) {
+function persistLocalePreference(locale: SupportedLocale) {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
@@ -36,7 +36,7 @@ export function persistLocalePreference(locale: SupportedLocale) {
   }
 }
 
-export function hasRecordedLocalePreference(): boolean {
+function hasRecordedLocalePreference(): boolean {
   if (typeof window === "undefined") return false;
   try {
     if (window.localStorage.getItem(LOCALE_STORAGE_KEY)) return true;
@@ -46,7 +46,7 @@ export function hasRecordedLocalePreference(): boolean {
   return Boolean(parseLocaleCookie(document.cookie));
 }
 
-export function localizeHref(pathWithQueryOrHash: string, targetLocale: SupportedLocale): string {
+function localizeHref(pathWithQueryOrHash: string, targetLocale: SupportedLocale): string {
   const hashIdx = pathWithQueryOrHash.indexOf("#");
   const hash = hashIdx === -1 ? "" : pathWithQueryOrHash.slice(hashIdx);
   const withoutHash = hashIdx === -1 ? pathWithQueryOrHash : pathWithQueryOrHash.slice(0, hashIdx);

@@ -4,7 +4,6 @@ FROM oven/bun:1-alpine AS bun-bin
 # 构建阶段：使用 Node + pnpm 严格按 Turborepo monorepo + pnpm-lock.yaml 构建 @openpick/web SSR / Vite 产物
 FROM node:24-alpine AS builder
 WORKDIR /app
-ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 RUN npm install --global pnpm@12.18.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./

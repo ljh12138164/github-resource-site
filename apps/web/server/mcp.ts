@@ -24,7 +24,7 @@ function toolError(message: string) {
   return { isError: true as const, content: [{ type: "text" as const, text: message }] };
 }
 
-export function createCatalogMcpServer() {
+function createCatalogMcpServer() {
   const server = new McpServer({
     name: "github-resource-site",
     version: "1.0.0",

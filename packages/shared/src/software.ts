@@ -23,6 +23,7 @@ export interface SoftwareLocaleTranslation {
   aiSummary?: string;
   releaseNotesSummary?: string;
   releaseNotesVersion?: string;
+  releaseNotesUpdatedAt?: string;
   updatedAt?: string;
   model?: string;
 }
@@ -91,6 +92,7 @@ export const softwareInput = z.strictObject({
         aiSummary: z.string().max(19_000).optional(),
         releaseNotesSummary: z.string().max(8_000).optional(),
         releaseNotesVersion: z.string().max(80).optional(),
+        releaseNotesUpdatedAt: z.string().max(64).optional(),
         updatedAt: z.string().max(64).optional(),
         model: z.string().max(120).optional(),
       }),

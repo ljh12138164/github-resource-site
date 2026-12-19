@@ -148,7 +148,7 @@ function estimateTextWidthPx(text: string, fontSize: number): number {
   return Math.ceil(units * fontSize * 0.56);
 }
 
-export function buildOgCardSvg(payload: OgCardPayload): string {
+function buildOgCardSvg(payload: OgCardPayload): string {
   const fontFamily =
     "WenQuanYi Zen Hei, Hiragino Sans GB, STHeiti, Noto Sans CJK SC, DejaVu Sans, Liberation Sans, sans-serif";
   const titleLines = wrapTextLines(payload.title, 30, 1);

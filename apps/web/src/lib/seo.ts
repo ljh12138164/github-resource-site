@@ -31,14 +31,14 @@ export const SITE_BRAND_NAME = `${SITE_BRAND_ZH} ${SITE_BRAND_EN}`;
 export const SITE_SUBTITLE = "开源软件精选";
 export const SITE_SUBTITLE_EN = "Curated Open-Source Directory";
 export const SITE_ICON_URL = "/favicon.svg?v=2";
-export const PUBLISHER_ENTITY_ID = "https://ljhboard.cn/#publisher";
+const PUBLISHER_ENTITY_ID = "https://ljhboard.cn/#publisher";
 export const THIN_CATEGORY_THRESHOLD = 5;
 
 export const SITE_DEFAULT_TITLE = `${SITE_BRAND_EN} - Free Open-Source Software Directory`;
-export const SITE_DEFAULT_TITLE_ZH = `GitHub 开源软件推荐与官方下载 - ${SITE_BRAND_ZH}`;
-export const SITE_DEFAULT_DESC =
+const SITE_DEFAULT_TITLE_ZH = `GitHub 开源软件推荐与官方下载 - ${SITE_BRAND_ZH}`;
+const SITE_DEFAULT_DESC =
   "SoftRack curates actively maintained open-source desktop and cross-platform software from GitHub, with structured AI capability briefs and direct official releases.";
-export const SITE_DEFAULT_DESC_ZH =
+const SITE_DEFAULT_DESC_ZH =
   "软架 SoftRack 开源软件精选：收录 GitHub 持续维护的高质量开源桌面与跨平台软件，提供中文功能介绍、原版 README 与 GitHub 官方下载入口。";
 
 const SITE_SEO_META: Record<
@@ -124,7 +124,7 @@ export function getSiteDefaultTitle(locale: SupportedLocale = DEFAULT_LOCALE): s
   return (SITE_SEO_META[locale] ?? SITE_SEO_META.en).defaultTitle;
 }
 
-export function getSiteDefaultDesc(locale: SupportedLocale = DEFAULT_LOCALE): string {
+function getSiteDefaultDesc(locale: SupportedLocale = DEFAULT_LOCALE): string {
   return (SITE_SEO_META[locale] ?? SITE_SEO_META.en).defaultDesc;
 }
 
@@ -137,7 +137,7 @@ export function halfWidthLength(text: string): number {
   return width;
 }
 
-export function truncateHalfWidth(text: string, maxWidth = 60): string {
+function truncateHalfWidth(text: string, maxWidth = 60): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (halfWidthLength(normalized) <= maxWidth) return normalized;
 
@@ -170,7 +170,7 @@ export function truncateHalfWidth(text: string, maxWidth = 60): string {
   return `${trimmed}${ellipsis}`;
 }
 
-export function truncateMetaDescription(text: string, limit = 160): string {
+function truncateMetaDescription(text: string, limit = 160): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (normalized.length <= limit) return normalized;
 

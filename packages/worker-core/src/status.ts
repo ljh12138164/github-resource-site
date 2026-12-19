@@ -211,7 +211,7 @@ class WorkerStatusTracker {
     this.notify();
   }
 
-  upsertQueueItem(name: QueueName, slug: string, status: QueueItemStatus, detail?: string) {
+  upsertQueueItem(name: QueueName, slug: string, status: QueueItemStatus, detail?: string, locale?: string) {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
     const list = this.queues[name];
@@ -224,7 +224,8 @@ class WorkerStatusTracker {
       list.push({ slug, status, detail, updatedAt: now });
     }
 
-    const key = `${name}:${slug}`;
+    const stage = locale ? `${name}:${locale}` : name;
+    const key = `${stage}:${slug}`;
     if (status === "running" && !this.taskStartMs.has(key)) {
       this.taskStartMs.set(key, { ms: nowMs, iso: now });
     }
@@ -233,7 +234,7 @@ class WorkerStatusTracker {
       try {
         this.stateDb.upsertTask({
           sweepId: this.currentSweepId,
-          stage: name,
+          stage,
           slug,
           status,
           detail: detail ?? existing?.detail ?? "",

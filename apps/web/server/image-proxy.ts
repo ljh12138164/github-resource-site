@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
-export const IMAGE_PROXY_PRESETS = {
+const IMAGE_PROXY_PRESETS = {
   snapshot: "rs:fit:960:600/q:82/f:webp",
   avatar: "rs:fill:128:128/q:82/f:webp",
 } as const;
@@ -29,7 +29,7 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   );
 }
 
-export function isImageProxyPreset(value: string): value is ImageProxyPreset {
+function isImageProxyPreset(value: string): value is ImageProxyPreset {
   return value === "snapshot" || value === "avatar";
 }
 
@@ -66,7 +66,7 @@ export function isSafeExternalImageUrl(rawUrl: string): boolean {
   return true;
 }
 
-export function getImageProxySigningSecret(): string {
+function getImageProxySigningSecret(): string {
   return (
     process.env.IMGPROXY_SIGNING_SECRET?.trim() ||
     process.env.ADMIN_TOKEN?.trim() ||
@@ -75,14 +75,14 @@ export function getImageProxySigningSecret(): string {
   );
 }
 
-export function signImageProxyParams(url: string, preset: ImageProxyPreset, secret: string): string {
+function signImageProxyParams(url: string, preset: ImageProxyPreset, secret: string): string {
   return createHmac("sha256", secret)
     .update(`openpick-img:${preset}:${url}`)
     .digest("base64url")
     .slice(0, 22);
 }
 
-export function verifyImageProxySignature(
+function verifyImageProxySignature(
   url: string,
   preset: ImageProxyPreset,
   signature: string,
@@ -119,7 +119,7 @@ export function createImageProxyUrl(rawUrl: string | null | undefined, preset: I
   return `/api/img?u=${encodeURIComponent(encoded)}&p=${preset}&s=${encodeURIComponent(sig)}`;
 }
 
-export function decodeBase64UrlParam(encoded: string): string | null {
+function decodeBase64UrlParam(encoded: string): string | null {
   if (!encoded || encoded.length > 3000 || !/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
   try {
     return Buffer.from(encoded, "base64url").toString("utf8");
@@ -128,7 +128,7 @@ export function decodeBase64UrlParam(encoded: string): string | null {
   }
 }
 
-export function buildImgproxyRequestUrl(
+function buildImgproxyRequestUrl(
   imgproxyBase: string,
   targetUrl: string,
   preset: ImageProxyPreset,

@@ -8,7 +8,6 @@ import {
   buildR2MediaKey,
   detectRasterImageType,
   MAX_UPLOAD_IMAGE_BYTES,
-  sanitizeMediaKeyHint,
   type DetectedImageType,
   WORKER_MEDIA_EXT_BY_CONTENT_TYPE,
   type R2MediaKind,
@@ -20,7 +19,6 @@ import { asFetchBody } from "@openpick/shared/worker";
 export {
   detectRasterImageType,
   MAX_UPLOAD_IMAGE_BYTES,
-  sanitizeMediaKeyHint,
   type DetectedImageType,
   type R2MediaKind,
 };
@@ -92,7 +90,7 @@ export async function readWorkerMediaBody(body: ReadableStream<Uint8Array> | nul
 export const R2_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 /** Cloudflare R2 免费额度按十进制 10 GB-month 计费，默认在 9.5 GB 硬熔断留出 500 MB 余量 */
 export const DEFAULT_R2_MAX_STORAGE_BYTES = 9_500_000_000;
-export const R2_USAGE_CACHE_TTL_MS = 5 * 60 * 1000;
+const R2_USAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function parseR2MaxStorageBytes(raw: string | undefined): number {
   const trimmed = raw?.trim();
@@ -240,7 +238,7 @@ async function fetchBucketsSumBytes(
 }
 
 /** 查询账号级 R2 总存储字节数：同时取 /r2/metrics 与全部桶 /usage 的较大值，兼顾实时性与全账号口径 */
-export async function fetchAccountR2UsedBytes(
+async function fetchAccountR2UsedBytes(
   accountId: string,
   usageApiToken: string,
   fetchImpl: typeof fetch = fetch,
@@ -253,7 +251,7 @@ export async function fetchAccountR2UsedBytes(
   return Math.max(metricsBytes ?? 0, bucketsBytes ?? 0);
 }
 
-export async function getEstimatedR2UsedBytes(options: {
+async function getEstimatedR2UsedBytes(options: {
   accountId: string;
   usageApiToken: string;
   fetchImpl?: typeof fetch;
@@ -386,7 +384,7 @@ export function buildVipsThumbnailArgs(inPath: string, outPath: string, kind: R2
   return [inPath, "-s", "1280x800>", "-o", `${outPath}[Q=82,strip]`];
 }
 
-export async function transcodeImageToWebp(
+async function transcodeImageToWebp(
   input: Buffer,
   detected: DetectedImageType,
   kind: R2MediaKind,

@@ -51,6 +51,7 @@ const stateQuery = z.object({
   slug: z.string().trim().max(80).optional(),
   scope: z.enum(["all", "ai", "maintenance"]).optional().default("all"),
   summarizeLimit: z.coerce.number().int().min(1).max(20).optional(),
+  summaryOffset: z.coerce.number().int().nonnegative().default(0),
   summaryLocales: z.string().trim().max(100).optional(),
 });
 
@@ -124,10 +125,6 @@ let activeMediaUploads = 0;
 const WORKER_STATE_CACHE_TTL_MS = 15_000;
 const WORKER_STATE_CACHE_MAX_ENTRIES = 8;
 const workerStateCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
-
-export function invalidateWorkerStateCache() {
-  workerStateCache.clear();
-}
 
 export const workerApi = new Hono()
   .use("*", workerAuth)
@@ -226,12 +223,13 @@ export const workerApi = new Hono()
       slug,
       scope,
       summarizeLimit = 5,
+      summaryOffset,
       summaryLocales: rawSummaryLocales,
     } = c.req.valid("query");
     const requestedSummaryLocales = parseSummaryLocales(rawSummaryLocales);
     const nonZhLocales = requestedSummaryLocales.filter((loc) => loc !== "zh");
 
-    const canUseStateCache = !slug && process.env.NODE_ENV !== "test";
+    const canUseStateCache = !slug && !summaryOffset && process.env.NODE_ENV !== "test";
     const cacheKey = `${scope}|${summarizeLimit}|${requestedSummaryLocales.join(",")}`;
     if (canUseStateCache) {
       const hit = workerStateCache.get(cacheKey);
@@ -301,6 +299,7 @@ export const workerApi = new Hono()
           .from(software)
           .where(slug ? and(needsSummaryCond, eq(software.slug, slug)) : needsSummaryCond)
           .orderBy(sql`(${software.aiSummary} = '') DESC`, desc(software.stars), asc(software.id))
+          .offset(summaryOffset)
           .limit(summarizeLimit)
       : [];
 
@@ -702,7 +701,7 @@ export const workerApi = new Hono()
         const notePatch = {
           releaseNotesSummary: payload.releaseNotesSummary,
           releaseNotesVersion: payload.version,
-          updatedAt: nowIso,
+          releaseNotesUpdatedAt: nowIso,
         };
         const mergedTranslationSql = sql`jsonb_set(
           coalesce(${software.translations}, '{}'::jsonb),

@@ -17,7 +17,7 @@ function stripPort(hostHeader: string): string {
   return colon === -1 ? value : value.slice(0, colon);
 }
 
-export function isLocalHostName(host: string | null | undefined): boolean {
+function isLocalHostName(host: string | null | undefined): boolean {
   if (!host) return false;
   return LOCAL_HOSTS.has(stripPort(host));
 }
@@ -47,7 +47,7 @@ export function isLocalSocketAddress(addr: string | null | undefined): boolean {
 }
 
 /** 从 Nitro/srvx（Bun 或 Node）请求对象提取真实 TCP 对端地址，不可用时返回 undefined */
-export function extractPeerAddress(req: Request): string | undefined {
+function extractPeerAddress(req: Request): string | undefined {
   const serverReq = req as RuntimeServerRequest;
   if (typeof serverReq.ip === "string" && serverReq.ip.trim()) {
     return serverReq.ip.trim();
@@ -91,17 +91,4 @@ export function isLocalDirectRequest(
   const hostHeader = req.headers.get("host");
   if (hostHeader && !isLocalHostName(hostHeader)) return false;
   return true;
-}
-
-export function isLocalNodeIncoming(
-  headers: Record<string, string | string[] | undefined>,
-  remoteAddress?: string,
-): boolean {
-  if (process.env.ADMIN_ALLOW_REMOTE === "true") return true;
-  for (const header of PROXY_HEADERS) {
-    if (headers[header]) return false;
-  }
-  if (!isLocalSocketAddress(remoteAddress)) return false;
-  const rawHost = Array.isArray(headers.host) ? headers.host[0] : headers.host;
-  return !rawHost || isLocalHostName(rawHost);
 }

@@ -18,11 +18,8 @@ export interface DesktopSettings {
   versionCheckIntervalMs: number;
 }
 
-export interface BundledEnvSummary {
-  bundledAt: string;
-  sourceFound: boolean;
-  bundledKeyCount: number;
-  bundledKeys: string[];
+export interface WorkerEnvSummary {
+  keyCount: number;
   siteUrl: string;
   llmUrl: string;
   flags: {
@@ -44,7 +41,7 @@ export interface DesktopStateSnapshot {
   platform: string;
   worker: WorkerRuntimeState;
   settings: DesktopSettings;
-  env: BundledEnvSummary;
+  env: WorkerEnvSummary;
   paths: DesktopPathsInfo;
 }
 

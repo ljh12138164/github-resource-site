@@ -36,19 +36,19 @@ export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
     {
       label: 'Worker 鉴权 (WORKER_TOKEN)',
       ok: state.env.flags.workerToken,
-      value: state.env.flags.workerToken ? '已内置' : '未配置',
+      value: state.env.flags.workerToken ? '已配置' : '未配置',
     },
     {
       label: '模型密钥 (LLM_API_KEY)',
       ok: state.env.flags.llmApiKey,
       value: state.env.flags.llmApiKey
-        ? '已内置'
+        ? '已配置'
         : '未配置（仅本地模型可留空）',
     },
     {
       label: 'GitHub Token',
       ok: state.env.flags.githubToken,
-      value: state.env.flags.githubToken ? '已内置' : '未配置（匿名限流）',
+      value: state.env.flags.githubToken ? '已配置' : '未配置（匿名限流）',
     },
   ];
 
@@ -69,10 +69,10 @@ export function SettingsPage({ state, onPatchSettings }: SettingsPageProps) {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-white">
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            构建期内置环境变量（0 配置开箱状态 · 敏感凭据仅留存主进程并已脱敏）
+            本机环境变量（从启动环境和 ~/.config/openpick/worker.env 读取）
           </div>
           <span className="font-mono-code text-[11px] text-slate-400">
-            已内置 {state.env.bundledKeyCount} 项 ·{' '}
+            已配置 {state.env.keyCount} 项 ·{' '}
             {state.paths.isPackaged ? '打包版本' : '开发模式'} v
             {state.appVersion}
           </span>

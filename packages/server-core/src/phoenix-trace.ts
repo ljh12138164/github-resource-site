@@ -1,7 +1,7 @@
 import { SpanStatusCode, type Tracer } from "@opentelemetry/api";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { resourceFromAttributes } from "@opentelemetry/resources";
-import { BasicTracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { TracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace";
 
 const MAX_TEXT_CHARS = 16_000;
 const PROJECT_NAME = "github-resource-site";
@@ -41,7 +41,7 @@ const noopContext: PhoenixTraceContext = {
 
 interface TracerState {
   key: string;
-  provider: BasicTracerProvider;
+  provider: TracerProvider;
   tracer: Tracer;
 }
 
@@ -83,13 +83,14 @@ function getTracerState(): TracerState | null {
       headers: { Authorization: `Bearer ${apiKey}` },
       timeoutMillis: 5_000,
     });
-    const processor = new BatchSpanProcessor(exporter, {
+    const processor = new BatchSpanProcessor({
+      exporter,
       maxQueueSize: 512,
       maxExportBatchSize: 64,
       scheduledDelayMillis: 3_000,
       exportTimeoutMillis: 5_000,
     });
-    const provider = new BasicTracerProvider({
+    const provider = new TracerProvider({
       resource: resourceFromAttributes({
         "service.name": PROJECT_NAME,
         "openinference.project.name": PROJECT_NAME,

@@ -5,7 +5,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*", "../../.env*"],
-      "outputs": [".output/**", ".vite/renderer/**", "dist/**"]
+      "outputs": [".output/**", "dist-tauri/**", "dist/**"]
     },
     "typecheck": {
       "dependsOn": ["^typecheck"]
