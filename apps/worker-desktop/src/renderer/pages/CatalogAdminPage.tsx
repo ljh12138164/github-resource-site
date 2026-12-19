@@ -122,7 +122,7 @@ export function CatalogAdminPage({
               )}
             </div>
             <p className="mt-1 text-xs text-slate-400">
-              复用内置 WORKER_TOKEN 直连线上 `/api/worker/software`
+              复用本机 WORKER_TOKEN 直连线上 `/api/worker/software`
               接口管理软件、上架状态、标签和官方安装包。
             </p>
           </div>

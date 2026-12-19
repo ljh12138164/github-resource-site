@@ -18,6 +18,8 @@ import {
 import {
   generateWikiScenario,
   isLlmConfigured,
+  LlmSafetyRefusalError,
+  SummaryContentError,
   summarizeReadmeWithLocalModel,
   summarizeReleaseNotesWithLocalModel,
 } from "@openpick/server-core/summarize";
@@ -81,6 +83,7 @@ const discoverSlugCooldown = new Map<string, number>();
 const discoverRepoCooldown = new Map<string, number>();
 const metaSyncCooldown = new Map<string, number>();
 const packageNoReleaseCooldown = new Map<string, number>();
+const summaryCooldown = new Map<string, number>();
 let nextDiscoverAllowedAt = 0;
 
 export function isInCooldown(map: Map<string, number>, key: string, now = Date.now()): boolean {
@@ -518,10 +521,22 @@ export async function syncMetaStage(
   return synced;
 }
 
-/**
- * 阶段 4：通过 LangChain 串行调用 Mac 本地模型，为缺少 AI 概要、缺少类型标签或 README 已更新的项目生成总结与标签。
- * 为保护单卡/统一内存的本地模型并发上限（--parallel 1），本阶段严格串行且遇到连续失败立即中止本轮。
- */
+function summaryKey(config: WorkerConfig, item: { slug: string; readmeUpdatedAt?: string | null }, locale: SupportedLocale) {
+  return JSON.stringify([config.siteUrl, item.slug, item.readmeUpdatedAt, locale]);
+}
+
+function summaryFetchLimit(config: WorkerConfig) {
+  return config.summarizeLimit + collectActiveCooldownKeys(summaryCooldown).length;
+}
+
+function coolDownInvalidSummary(key: string, error: unknown): boolean {
+  if (!(error instanceof SummaryContentError || error instanceof LlmSafetyRefusalError ||
+    (error instanceof RemoteIngestError && [400, 422].includes(error.status)))) return false;
+  markCooldown(summaryCooldown, key, 30 * 60_000);
+  return true;
+}
+
+/** 串行生成 README 摘要。内容错误只冷却当前语言，服务异常才中止本轮摘要。 */
 export async function summarizeWithLangChainStage(
   config: WorkerConfig,
   isStopping: () => boolean,
@@ -533,10 +548,12 @@ export async function summarizeWithLangChainStage(
 
   const nonZhLocales = config.summaryLocales.filter((loc) => loc !== "zh");
   const needsWork = or(
-    eq(software.aiSummary, ""),
-    sql`cardinality(${software.tags}) = 0`,
-    isNull(software.aiSummaryUpdatedAt),
-    lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
+    ...(config.summaryLocales.includes("zh") ? [
+      eq(software.aiSummary, ""),
+      sql`cardinality(${software.tags}) = 0`,
+      isNull(software.aiSummaryUpdatedAt),
+      lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
+    ] : []),
     ...nonZhLocales.map(
       (loc) => sql`(
         coalesce(${software.translations} -> ${loc} ->> 'aiSummary', '') = ''
@@ -556,10 +573,11 @@ export async function summarizeWithLangChainStage(
     .from(software)
     .where(whereClause)
     .orderBy(asc(software.id))
-    .limit(config.summarizeLimit);
+    .limit(summaryFetchLimit(config));
 
   let summarized = 0;
   let failed = 0;
+  let attempted = 0;
 
   for (const item of pending) {
     if (isStopping()) break;
@@ -582,7 +600,9 @@ export async function summarizeWithLangChainStage(
       const stale = Number.isFinite(readmeMs) && (!Number.isFinite(entryMs) || entryMs < readmeMs);
       return !entry?.aiSummary?.trim() || !entry?.updatedAt || stale;
     });
-    const targetLocales = missingLocales.length > 0 ? missingLocales : config.summaryLocales;
+    const targetLocales = missingLocales.filter((loc) => !isInCooldown(summaryCooldown, summaryKey(config, item, loc)));
+    if (!targetLocales.length) continue;
+    if (attempted++ >= config.summarizeLimit) break;
 
     for (const targetLocale of targetLocales) {
       if (isStopping()) break;
@@ -643,10 +663,11 @@ export async function summarizeWithLangChainStage(
           chars: aiSummary.length,
         });
       } catch (error) {
-        failed++;
         workerLogger.warn("langchain", `summarization failed for ${item.slug} (${targetLocale})`, {
           error: error instanceof Error ? error.message : String(error),
         });
+        if (coolDownInvalidSummary(summaryKey(config, item, targetLocale), error)) continue;
+        failed++;
         return { summarized, failed };
       }
     }
@@ -756,12 +777,28 @@ async function fetchRemoteState(
 ): Promise<RemoteWorkerState> {
   const url = new URL(`${config.siteUrl}/api/worker/state`);
   if (scope !== "all") url.searchParams.set("scope", scope);
-  url.searchParams.set("summarizeLimit", String(config.summarizeLimit));
+  const wanted = scope === "maintenance" || config.targetSlug ? config.summarizeLimit : summaryFetchLimit(config);
+  const limit = Math.min(20, wanted);
+  url.searchParams.set("summarizeLimit", String(limit));
   url.searchParams.set("summaryLocales", config.summaryLocales.join(","));
   if (config.targetSlug) {
     url.searchParams.set("slug", config.targetSlug);
   }
-  return fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
+  const state = await fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
+  // Older servers ignore summaryOffset. Stop if the next page repeats.
+  for (let offset = limit; offset < wanted && state.summarizeTargets.length === offset; offset += limit) {
+    url.searchParams.set("scope", "ai");
+    url.searchParams.set("summaryOffset", String(offset));
+    const page = await fetchRemoteWorkerJson<RemoteWorkerState>(config, url, true);
+    const seen = new Set(state.summarizeTargets.map((item) => item.slug));
+    state.summarizeTargets.push(...page.summarizeTargets.filter((item) => !seen.has(item.slug)));
+  }
+  if (limit > config.summarizeLimit) {
+    state.releaseNotesTargets = state.releaseNotesTargets?.slice(0, config.summarizeLimit);
+    state.wikiTargets = state.wikiTargets?.slice(0, config.summarizeLimit);
+    state.wikiEmbeddingTargets = state.wikiEmbeddingTargets?.slice(0, config.summarizeLimit);
+  }
+  return state;
 }
 
 class RemoteIngestError extends Error {
@@ -913,10 +950,12 @@ async function runRemoteAiStages(
     "readmes",
     state.missingReadmeTargets.map((i) => i.slug),
   );
-  workerStatus.setQueue(
-    "summarize",
-    state.summarizeTargets.map((i) => i.slug),
-  );
+  const targets = state.summarizeTargets.flatMap((item) => {
+    const locales: SupportedLocale[] = item.missingLocales?.length ? item.missingLocales : ["zh"];
+    const pending = locales.filter((loc) => !isInCooldown(summaryCooldown, summaryKey(config, item, loc)));
+    return pending.length ? [{ ...item, locales: pending }] : [];
+  }).slice(0, config.summarizeLimit);
+  workerStatus.setQueue("summarize", targets.map((i) => i.slug));
 
   if (shouldRunDiscoverStage(config)) {
     workerStatus.setPhase("discover");
@@ -1139,7 +1178,7 @@ async function runRemoteAiStages(
 
   if (isLlmConfigured()) {
     workerStatus.setPhase("summarize");
-    for (const item of state.summarizeTargets) {
+    for (const item of targets) {
       if (isStopping()) break;
       if (!item.readme.trim()) {
         workerStatus.upsertQueueItem("summarize", item.slug, "skipped", "无 README");
@@ -1150,12 +1189,9 @@ async function runRemoteAiStages(
         workerLogger.info("langchain", "dry-run would summarize & tag", { slug: item.slug });
         continue;
       }
-      const targetLocales: readonly SupportedLocale[] =
-        item.missingLocales?.length ? item.missingLocales : ["zh"];
-      let abortedOnLlm = false;
-      for (const targetLocale of targetLocales) {
+      for (const targetLocale of item.locales) {
         if (isStopping()) break;
-        workerStatus.upsertQueueItem("summarize", item.slug, "running", `本地模型推理中 (${targetLocale})`);
+        workerStatus.upsertQueueItem("summarize", item.slug, "running", `本地模型推理中 (${targetLocale})`, targetLocale);
         workerStatus.setCurrentTask(
           "summarize",
           item.slug,
@@ -1180,20 +1216,24 @@ async function runRemoteAiStages(
           });
           mutatedWikiSlugs.add(item.slug);
           summarized++;
-          workerStatus.upsertQueueItem("summarize", item.slug, "done", `${targetLocale} · ${model} · ${tags.join("/")}`);
+          workerStatus.upsertQueueItem("summarize", item.slug, "done", `${targetLocale} · ${model} · ${tags.join("/")}`, targetLocale);
           workerLogger.info("langchain", `remote summarized & tagged ${item.slug} (${targetLocale})`, { model, tags });
         } catch (error) {
-          llmFailed++;
-          abortedOnLlm = true;
           const msg = error instanceof Error ? error.message : String(error);
-          workerStatus.upsertQueueItem("summarize", item.slug, "failed", msg);
+          if (error instanceof RemoteIngestError && error.status === 409) {
+            workerStatus.upsertQueueItem("summarize", item.slug, "skipped", msg, targetLocale);
+            break;
+          }
+          const invalid = coolDownInvalidSummary(summaryKey(config, item, targetLocale), error);
+          const reason = invalid ? "内容校验失败，冷却 30 分钟" : "服务异常";
+          workerStatus.upsertQueueItem("summarize", item.slug, "failed", `${targetLocale} · ${reason} · ${msg}`, targetLocale);
           workerLogger.warn("langchain", `summarization failed for ${item.slug} (${targetLocale})`, { error: msg });
+          if (!invalid) return { discovered, readmesSynced, summarized, llmFailed: llmFailed + 1 };
           break;
         } finally {
           workerStatus.clearCurrentTask("summarize");
         }
       }
-      if (abortedOnLlm) break;
     }
 
     for (const item of state.releaseNotesTargets ?? []) {
@@ -1584,7 +1624,7 @@ export async function syncReleaseNotesStage(
         const mergedSql = mergeTranslationPatchSql(targetLocale, {
           releaseNotesSummary: res.summary,
           releaseNotesVersion: item.version,
-          updatedAt: new Date().toISOString(),
+          releaseNotesUpdatedAt: new Date().toISOString(),
         });
         await db()
           .update(software)

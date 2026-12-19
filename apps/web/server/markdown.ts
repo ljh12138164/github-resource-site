@@ -49,7 +49,7 @@ export function resolveGithubAsset(
   }
 }
 
-export function resolveGithubSrcSet(
+function resolveGithubSrcSet(
   srcSet: string | undefined,
   repositoryUrl: string,
 ): string | undefined {

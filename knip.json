@@ -1,0 +1,14 @@
+{
+  "workspaces": {
+    ".": {
+      "entry": ["ecosystem*.cjs", "scripts/*.{mjs,ts}", "tests/*.{mjs,ts}"],
+      "ignoreBinaries": ["pm2"]
+    },
+    "apps/web": {
+      "entry": ["src/entry-{client,server}.tsx", "server/{middleware,routes}/**/*.ts"]
+    },
+    "apps/worker-desktop": {
+      "entry": ["src/main/tauri-sidecar.ts", "scripts/*.mjs"]
+    }
+  }
+}

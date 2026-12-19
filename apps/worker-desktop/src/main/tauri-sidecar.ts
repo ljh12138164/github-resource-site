@@ -10,7 +10,7 @@ import { WorkerStateDb } from '@openpick/worker-core/state-db';
 import { workerStatus } from '@openpick/worker-core/status';
 import type { DesktopApi, DesktopPathsInfo, DesktopStateSnapshot } from '../shared/ipc.ts';
 import { createCatalogSoftware, deleteCatalogSoftware, deleteCatalogSoftwarePackage, getCatalogSoftware, inspectGithubRepositoryForAdmin, listCatalogSoftware, updateCatalogSoftware } from './catalog-client.ts';
-import { applyLocalWorkerEnv, enrichMacOsPath, getBundledEnvSummary } from './env.ts';
+import { applyLocalWorkerEnv, enrichMacOsPath, getWorkerEnvSummary } from './env.ts';
 import { DesktopSettingsStore } from './settings.ts';
 
 const userDataDir = process.argv[2];
@@ -33,10 +33,13 @@ const paths: DesktopPathsInfo = {
 const settings = new DesktopSettingsStore(paths.userDataDir);
 const controller = new WorkerController();
 const sharedDb = await WorkerStateDb.open(paths.stateDbPath).catch(() => null);
-if (sharedDb) workerStatus.attachStateDb(sharedDb);
+if (sharedDb) {
+  if (paths.stateDbPath === path.join(userDataDir, 'worker-state.sqlite')) sharedDb.recoverInterruptedSweeps();
+  workerStatus.attachStateDb(sharedDb);
+}
 
 function snapshot(): DesktopStateSnapshot {
-  return { appVersion, platform: process.platform, worker: controller.getState(), settings: settings.get(), env: getBundledEnvSummary(), paths };
+  return { appVersion, platform: process.platform, worker: controller.getState(), settings: settings.get(), env: getWorkerEnvSummary(), paths };
 }
 
 async function start(once: boolean) {
@@ -92,12 +95,15 @@ function requiredId(id: number): number {
   return id;
 }
 
-if (settings.get().autoStartWorker && (process.env.SITE_URL || process.env.DATABASE_URL)) await start(false);
+const restartMode = process.argv[5] ?? 'settings';
+const autoStart = restartMode === 'resume' || (restartMode === 'settings' && settings.get().autoStartWorker);
+if (autoStart && (process.env.SITE_URL || process.env.DATABASE_URL)) await start(false);
 
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  workerStatus.markActiveSweepStopped();
   const timeout = setTimeout(() => process.exit(1), 8_000);
   timeout.unref();
   try {

@@ -285,7 +285,7 @@ export function SoftwareEditorModal({
                 : `编辑软件 · ${form.name || `#${softwareId}`}`}
             </h3>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              直连线上 `/api/worker/software` 接口（复用内置 WORKER_TOKEN 鉴权）
+              直连线上 `/api/worker/software` 接口（复用本机 WORKER_TOKEN 鉴权）
             </p>
           </div>
           <button

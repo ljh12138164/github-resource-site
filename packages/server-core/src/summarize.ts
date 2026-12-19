@@ -97,6 +97,8 @@ function stripReasoningBlocks(text: string): string {
   return cleaned.trim();
 }
 
+export class SummaryContentError extends Error {}
+
 export class LlmSafetyRefusalError extends Error {
   constructor(message: string) {
     super(message);
@@ -821,7 +823,7 @@ export async function summarizeReadmeWithLocalModel(input: {
           ctx.setOutput(rawContent);
           const content = stripReasoningBlocks(rawContent);
           if (!content) {
-            throw new Error("本地模型未返回有效文本内容");
+            throw new SummaryContentError("本地模型未返回有效文本内容");
           }
 
           try {
@@ -845,8 +847,9 @@ export async function summarizeReadmeWithLocalModel(input: {
           } catch (error) {
             if (error instanceof LlmSafetyRefusalError) {
               ctx.setMetadata({ safetyRefusal: true });
+              throw error;
             }
-            throw error;
+            throw new SummaryContentError(error instanceof Error ? error.message : String(error), { cause: error });
           }
         },
       );

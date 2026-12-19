@@ -5,7 +5,7 @@ import { imageReferrerPolicy } from "../lib/format.ts";
 export { imageReferrerPolicy };
 
 /** Derives the GitHub owner avatar URL directly from a canonical repository URL. */
-export function githubAvatarUrl(repositoryUrl: string): string | null {
+function githubAvatarUrl(repositoryUrl: string): string | null {
   try {
     const parsed = new URL(repositoryUrl);
     if (parsed.hostname !== "github.com") return null;

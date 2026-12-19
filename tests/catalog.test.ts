@@ -291,6 +291,15 @@ test("remote worker accepts long READMEs, skips stale summaries and keeps offici
   const newState = await state();
   assert.equal(newState.summarizeTargets[0].readme, "new README");
   assert.equal((await post({ ...summary, readmeUpdatedAt: newState.summarizeTargets[0].readmeUpdatedAt })).status, 200);
+  assert.equal((await post({ ...summary, locale: "de", readmeUpdatedAt: newState.summarizeTargets[0].readmeUpdatedAt })).status, 200);
+  const translation = async () => (await db().select().from(software).where(eq(software.slug, slug)))[0]!.translations?.de;
+  const beforeNotes = await translation();
+  assert.equal((await post({
+    action: "release-notes", slug, locale: "de", version: "v2", releaseNotes: "changes", releaseNotesSummary: "Neu",
+  })).status, 200);
+  const afterNotes = await translation();
+  assert.ok(afterNotes?.releaseNotesUpdatedAt);
+  assert.equal(afterNotes.updatedAt, beforeNotes?.updatedAt);
 
   const pkg = {
     softwareId: item.id, os: "Windows", fileName: "test.exe",
@@ -375,6 +384,14 @@ test("local and remote workers check releases beyond the first 50 records", asyn
   })));
 
   const last = records[records.length - 1]!;
+  const summaryPage = async (offset: number) => {
+    const res = await app.request(`/api/worker/state?scope=ai&summaryLocales=es&summarizeLimit=20&summaryOffset=${offset}`, {
+      headers: { Authorization: "Bearer test-worker-token" },
+    });
+    assert.equal(res.status, 200);
+    return (await res.json()).summarizeTargets.map((row: { slug: string }) => row.slug);
+  };
+  assert.equal(new Set([...await summaryPage(0), ...await summaryPage(20)]).size, 40);
   const state = await app.request(`/api/worker/state?slug=${last.slug}`, {
     headers: { Authorization: "Bearer test-worker-token" },
   });

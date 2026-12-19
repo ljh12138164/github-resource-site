@@ -17,7 +17,7 @@ pnpm dev
 
 ## macOS 桌面 Worker
 
-Tauri 版本是可选入口。它使用系统 WebView，Worker 通过应用附带的 Bun 可执行文件运行，不会在本机开放控制端口。原 Electron 命令暂时保留作为回退；请勿让两套桌面 Worker 同时处理同一批任务。实际内存差异取决于负载，不能用打包体积代替进程内存。
+桌面应用仅使用 Tauri 和系统 WebView。Worker 在应用附带的 Bun 子进程中运行，不开放本机控制端口。
 
 在目标架构的 Mac 上准备 Node.js 24、pnpm、Bun 1.4.5、Rust 和 Xcode Command Line Tools，然后运行：
 
@@ -28,7 +28,7 @@ pnpm desktop:tauri:dev
 pnpm desktop:tauri:build
 ```
 
-Tauri 不会把访问凭证编进应用。从 Finder 使用时，可在本机 `~/.config/openpick/worker.env` 配置现有 Worker 所需环境变量，不要把该文件提交到 Git。构建本身不需要生产配置；本地测试请使用隔离的应用数据与测试端点。新应用使用自己的数据目录，不会主动迁移或清除 Electron 的历史文件。工具链见 [Tauri 官方前置条件](https://v2.tauri.app/start/prerequisites/)。
+Tauri 不会把访问凭证编进应用。从 Finder 使用时，可在本机 `~/.config/openpick/worker.env` 配置现有 Worker 所需环境变量，不要把该文件提交到 Git。构建本身不需要生产配置；本地测试请使用隔离的应用数据与测试端点。首次启动且没有现有设置时，导入旧版 OpenPick Worker 的桌面设置，保留旧版历史文件。工具链见 [Tauri 官方前置条件](https://v2.tauri.app/start/prerequisites/)。
 
 ## 模板来源
 
@@ -101,7 +101,7 @@ API：
 
 ## 软件版本和存储清理
 
-GitHub 新版安装包入库后，官网入口继续按官方发布更新。消费者网盘镜像的入口、同步和校验任务已移除；此次改动不会删除旧网盘文件，也不需要清除历史数据库记录。 升级服务端前或同时，请先停止或更新旧 Worker（包括旧 Electron 版和命令行版）；旧版仍可能定时请求已移除的网盘接口并重试。
+GitHub 新版安装包入库后，官网入口继续按官方发布更新。消费者网盘镜像的入口、同步和校验任务已移除；此次改动不会删除旧网盘文件，也不需要清除历史数据库记录。 升级服务端前或同时，请先停止或更新旧 Worker（包括旧桌面版和命令行版）；旧版仍可能定时请求已移除的网盘接口并重试。
 
 Cloudflare R2 仍用于软件图片等站内资源，不属于安装包镜像。授权 Worker 可通过 `POST /api/worker/storage-cleanup/preview` 盘点候选图片，通过 `GET /api/worker/storage-cleanup` 查看汇总。自动盘点不删除对象；只有显式运行 `pnpm media:cleanup --apply` 才会执行清理，且仅清理连续七天无站内引用、对象已存在至少七天的图片。
 
@@ -121,7 +121,7 @@ SELECT count(*) AS published,
 FROM software WHERE published;
 ```
 
-Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。让该入口和 Electron worker 的 `LLM_URL` 共用一个聊天实例，以 `MiniCPM5-15B-A2.5B` 发布。Web 和 Electron worker 根据 `/v1/models` 优先使用 `MiniCPM5-15B-A2.5B`。切换实例后重启 Electron worker，重新读取模型列表。Web 在切换期间也接受 `qwen3.5-9b`，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。Worker 会为缺失或源资料更新的条目生成 Wiki 卡片，现有卡片可继续参与混合检索。
+Mac 的公网模型入口为 `https://llm.ljhboard.cn/v1`。让该入口和 Tauri Worker 的 `LLM_URL` 共用一个聊天实例，以 `MiniCPM5-15B-A2.5B` 发布。Web 和 Tauri Worker 根据 `/v1/models` 优先使用 `MiniCPM5-15B-A2.5B`。切换实例后重启 Tauri Worker，重新读取模型列表。Web 在切换期间也接受 `qwen3.5-9b`，模型可用时 `GET /api/software-chat` 返回 `{"available":true}`。Worker 会为缺失或源资料更新的条目生成 Wiki 卡片，现有卡片可继续参与混合检索。
 
 ## 官方参考
 
