@@ -8,9 +8,25 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { queryPublishedSoftwareItem } from "./catalog-queries.ts";
 import { resolveGithubAsset } from "./markdown.ts";
+import { indexedLicenseName, publicGitHubRepository } from "../src/lib/software-provenance.ts";
 
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkStringify);
 const fragments = new Map<string, string>();
+
+const factsCopy = {
+  zh: { heading: "技术信息", version: "收录版本", platform: "系统", license: "许可证", upstream: "上游源码", readme: "README 同步日期" },
+  en: { heading: "Technical facts", version: "Indexed version", platform: "Platforms", license: "License", upstream: "Upstream source", readme: "README synchronized" },
+  ja: { heading: "技術情報", version: "掲載バージョン", platform: "対応 OS", license: "ライセンス", upstream: "上流ソース", readme: "README 同期日" },
+  ko: { heading: "기술 정보", version: "수록 버전", platform: "지원 운영체제", license: "라이선스", upstream: "업스트림 소스", readme: "README 동기화" },
+  es: { heading: "Datos técnicos", version: "Versión indexada", platform: "Plataformas", license: "Licencia", upstream: "Código original", readme: "Sincronización del README" },
+  de: { heading: "Technische Daten", version: "Erfasste Version", platform: "Plattformen", license: "Lizenz", upstream: "Originalquellcode", readme: "README synchronisiert" },
+} satisfies Record<SupportedLocale, Record<string, string>>;
+
+function isoDay(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : undefined;
+}
 
 // Cache only normalized public snippets, never publication state, response headers or host names.
 export function publicMarkdown(content: string, repository: string, locale: SupportedLocale) {
@@ -73,12 +89,22 @@ export async function softwareMarkdown(request: Request, origin: string, path: s
     if (request.method === "HEAD") return new Response(null, { headers });
     const zh = locale === "zh";
     const format = (value: string) => publicMarkdown(value, item.repositoryUrl, locale);
+    const copy = factsCopy[locale];
+    const license = indexedLicenseName(item.license);
+    const repository = publicGitHubRepository(item.repositoryUrl);
+    const readmeDate = item.readme && isoDay(item.readmeUpdatedAt);
+    const facts = [
+      item.version.trim() && `- ${copy.version}: ${plain(item.version)}`,
+      item.platform.trim() && `- ${copy.platform}: ${plain(formatPlatformText(item.platform, locale))}`,
+      license && `- ${copy.license}: ${plain(formatLicenseText(license, locale))}`,
+      repository && `- ${copy.upstream}: <${repository}>`,
+      readmeDate && `- ${copy.readme}: ${readmeDate}`,
+    ].filter(Boolean);
     const text = [
       `# ${plain(item.name)}`,
       plain(item.summary),
-      [item.version, formatPlatformText(item.platform, locale), formatLicenseText(item.license, locale)].filter(Boolean).map(plain).join(" · "),
+      facts.length > 0 && [`## ${copy.heading}`, "", ...facts].join("\n"),
       `[${zh ? "详情" : "Details"}](${canonical}) · [${zh ? "下载" : "Downloads"}](${canonical}#downloads)`,
-      /^https?:\/\//i.test(item.repositoryUrl) && `GitHub: <${new URL(item.repositoryUrl).href}>`,
       item.aiSummary && "## AI " + (zh ? "摘要" : "summary"),
       format(item.aiSummary),
       "## README",

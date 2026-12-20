@@ -10,6 +10,10 @@ const SECURITY_HEADERS = {
 export default defineConfig({
   serverDir: "./server",
   preset: "bun",
+  handlers: [
+    { route: "/.well-known/mcp/server-card.json", method: "GET", handler: "./server/mcp-server-card.ts" },
+    { route: "/.well-known/ai-catalog.json", method: "GET", handler: "./server/ai-catalog.ts" },
+  ],
   compressPublicAssets: {
     gzip: true,
     brotli: true,

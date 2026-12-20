@@ -16,6 +16,7 @@ import { detectSoftwareInterface } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
 import { applyCollectionDetailSeo, getSiteDefaultTitle } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
+import { publicGitHubRepository } from "../lib/software-provenance.ts";
 
 export default function CollectionDetail() {
   const { slug = "" } = useParams();
@@ -275,6 +276,7 @@ export default function CollectionDetail() {
                     <tbody>
                       {collection.items.slice(0, 8).map((item) => {
                         const displayName = item.displayName?.trim() || item.name;
+                        const repository = publicGitHubRepository(item.repositoryUrl);
                         return (
                           <tr key={item.slug} className="border-b border-ink-faint/60 last:border-b-0">
                             <td className="px-5 py-3 font-semibold whitespace-nowrap">
@@ -284,6 +286,16 @@ export default function CollectionDetail() {
                               >
                                 {displayName}
                               </Link>
+                              {repository && (
+                                <a
+                                  href={repository}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="mt-1 block w-fit text-[11px] font-normal text-ink-muted underline underline-offset-2 hover:text-signal-hover"
+                                >
+                                  {t("detail.sourceRepo")}
+                                </a>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-ink-muted leading-relaxed min-w-[220px]">
                               {item.summary}

@@ -304,6 +304,8 @@ export default defineHandler(async (event) => {
     `- [${copy.rssLabel}](${origin}${getFeedHref("rss", locale)}): ${copy.rssDesc}`,
     `- [${copy.atomLabel}](${origin}${getFeedHref("atom", locale)}): ${copy.atomDesc}`,
     `- [${copy.sitemapLabel}](${origin}/sitemap.xml): ${copy.sitemapDesc}`,
+    `- [OpenPick MCP](${origin}/mcp-guide.html): Public read-only catalog connection guide`,
+    `- [MCP Server Card](${origin}/mcp/server-card): Machine-readable connection metadata`,
     "",
     ...(collectionItems.length > 0
       ? [

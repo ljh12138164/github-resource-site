@@ -12,8 +12,9 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const port = probe.address().port;
   await new Promise((resolve) => probe.close(resolve));
 
+  const origin = `http://127.0.0.1:${port}`;
   const server = spawn("bun", ["run", "apps/web/.output/server/index.mjs"], {
-    env: { ...process.env, NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port) },
+    env: { ...process.env, PUBLIC_URL: origin, NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = once(server, "exit");
@@ -30,7 +31,6 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     }
     await exited;
   });
-  const origin = `http://127.0.0.1:${port}`;
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) break;
@@ -48,6 +48,59 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const detail = await fetch(`${origin}/api/software/localsend`);
   assert.equal(detail.status, 200);
   assert.equal((await detail.json()).item.name, "LocalSend");
+  const serverCard = await fetch(`${origin}/mcp/server-card`);
+  assert.equal(serverCard.status, 200);
+  assert.match(serverCard.headers.get("content-type") ?? "", /application\/mcp-server-card\+json/);
+  const card = await serverCard.json();
+  const wellKnownCard = await fetch(`${origin}/.well-known/mcp/server-card.json`);
+  assert.equal(wellKnownCard.status, 200);
+  assert.deepEqual(await wellKnownCard.json(), card);
+  const aiCatalog = await fetch(`${origin}/.well-known/ai-catalog.json`);
+  assert.equal(aiCatalog.status, 200);
+  assert.equal((await aiCatalog.json()).entries[0].url, card.remotes[0].url + "/server-card");
+  const guide = await fetch(`${origin}/mcp-guide.html`);
+  assert.equal(guide.status, 200);
+  assert.match(await guide.text(), /OpenPick MCP/);
+  const remote = await fetch(`${origin}/mcp`, {
+    method: "POST",
+    headers: {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  assert.equal(remote.status, 200);
+  const remoteBody = await remote.text();
+  assert.match(remoteBody, /"name":"search_software"/);
+  assert.doesNotMatch(remoteBody, /upsert_software/);
+  const audit = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["apps/web/scripts/geo-mcp.mjs"], {
+      env: { ...process.env, OPENPICK_GEO_ORIGIN: origin },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let output = "";
+    let stderr = "";
+    const timer = globalThis.setTimeout(() => child.kill(), 15_000);
+    child.on("error", reject);
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.stdout.on("data", (chunk) => {
+      output += String(chunk);
+      if (output.includes('"ssr"') || output.includes('"isError":true')) child.stdin.end();
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(stderr || "GEO stdio process failed"));
+      try {
+        const messages = output.trim().split(/\r?\n/).map((line) => JSON.parse(line));
+        resolve(messages.find((message) => message.id === 2));
+      } catch (error) { reject(error); }
+    });
+    const write = (request) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...request }) + "\n");
+    write({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+    write({ method: "notifications/initialized" });
+    write({ id: 2, method: "tools/call", params: { name: "audit_technical_geo", arguments: { locale: "zh" } } });
+  });
+  assert.deepEqual(audit?.result?.structuredContent?.pages?.[0]?.checks, ["ssr", "canonical", "source-schema", "markdown"]);
   const legacyMirrorField = /^(?:baidu|xunlei|pan123|mirror)/i;
   for (const lang of ["zh", "en"]) {
     const catalogLocale = await fetch(`${origin}/api/software?lang=${lang}`);
@@ -140,6 +193,19 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const detailHtml = await detailHtmlRes.text();
   assert.match(detailHtml, /<title>LocalSend\b/);
   assert.match(detailHtml, /application\/ld\+json/);
+  const detailGraph = JSON.parse(
+    detailHtml.match(/<script id="seo-jsonld" type="application\/ld\+json">([^<]+)<\/script>/)?.[1] ?? "null",
+  );
+  const applicationNode = detailGraph.find((node) => node["@type"] === "SoftwareApplication");
+  const sourceNode = detailGraph.find((node) => node["@type"] === "SoftwareSourceCode");
+  assert.equal(sourceNode?.codeRepository, "https://github.com/localsend/localsend");
+  assert.deepEqual(sourceNode?.targetProduct, { "@id": applicationNode?.["@id"] });
+  assert.equal(applicationNode?.["@id"], origin + "/software/localsend#software-application");
+  const noScripts = detailHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  const detailHero = noScripts.match(/<section\b[^>]*aria-labelledby="detail-heading"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.match(detailHero, /<h1\b[^>]*>LocalSend<\/h1>/);
+  assert.match(detailHero, /href="https:\/\/github\.com\/localsend\/localsend"/);
+  assert.match(detailHero, /Apache-2\.0/);
   assert.match(detailHtml, /<link rel="modulepreload" href="\/assets\/Detail-[^"]+\.js"/);
   assert.match(detailHtml, /id="panel-summary"/);
   assert.match(detailHtml, /id="panel-readme"/);
@@ -157,6 +223,8 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     assert.equal(md.headers.get("link"), "<" + origin + path + '>; rel="canonical"');
     const expected = await md.text();
     assert.match(expected, /^# LocalSend/);
+    assert.match(expected, /https:\/\/github\.com\/localsend\/localsend/);
+    assert.match(expected, /Apache-2\.0/);
     assert.ok(expected.includes(origin + path + "#downloads"));
     assert.doesNotMatch(expected, /__INITIAL_DATA__|<script|baiduUrl|mirrorFolders|xunleiUrl/i);
     const headers = { accept: "text/html;q=0.2,TEXT/MARKDOWN", "accept-language": "zh", cookie: "locale=zh" };
@@ -241,6 +309,9 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal(robotsRes.status, 200);
   const robotsTxt = await robotsRes.text();
   assert.match(robotsTxt, /Disallow: \/api\/mcp/);
+  for (const bot of ["OAI-SearchBot", "Claude-SearchBot", "PerplexityBot"]) {
+    assert.ok(robotsTxt.includes(`User-agent: ${bot}\nAllow: /\nDisallow: /api/`));
+  }
   assert.match(robotsTxt, /Sitemap: .*\/sitemap\.xml/);
 
   const sitemapRes = await fetch(`${origin}/sitemap.xml`);

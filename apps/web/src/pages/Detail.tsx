@@ -54,6 +54,7 @@ import {
 import { useLocale } from "../lib/locale.tsx";
 import { applyDetailSeo, buildCatalogUrl, buildDetailFaqItems, getSiteDefaultTitle } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
+import { indexedLicenseName, publicGitHubRepository } from "../lib/software-provenance.ts";
 
 type DetailResponse = InferResponseType<(typeof api.api.software)[":slug"]["$get"], 200>;
 type Item = DetailResponse["item"];
@@ -323,6 +324,8 @@ export default function Detail() {
   const hasSnapshot = Boolean(snapshotSrc && !snapshotBroken);
   const primaryRecommendedPkg = recommendedPackages[0] ?? null;
   const displayName = item?.displayName?.trim() || item?.name || "";
+  const license = item && indexedLicenseName(item.license);
+  const repository = item && publicGitHubRepository(item.repositoryUrl);
 
   return (
     <div className="bg-paper">
@@ -505,7 +508,7 @@ export default function Detail() {
                             {item.summary}
                           </p>
 
-                          {parsedPlatforms.length > 0 && (
+                          {(parsedPlatforms.length > 0 || license || repository || verifiedDate) && (
                             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                               {parsedPlatforms.map((plat) => (
                                 <Link
@@ -516,6 +519,22 @@ export default function Detail() {
                                   {plat.key}
                                 </Link>
                               ))}
+                              {license && (
+                                <span className="px-2 py-0.5 rounded-md border border-ink-faint bg-well font-mono text-[11px] text-ink-muted">
+                                  {formatLicenseText(license, locale)}
+                                </span>
+                              )}
+                              {repository && (
+                                <a
+                                  href={repository}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 font-mono text-[11px] text-ink-muted hover:text-signal-hover"
+                                >
+                                  {t("detail.sourceRepo")}
+                                  <ArrowUpRight size={12} aria-hidden="true" />
+                                </a>
+                              )}
                               {verifiedDate && (
                                 <span className="ml-1 inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted">
                                   <ShieldCheck size={12} className="text-verified-text shrink-0" aria-hidden="true" />

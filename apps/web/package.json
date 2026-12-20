@@ -18,6 +18,7 @@
     "@langchain/core": "^1.4.2",
     "@langchain/openai": "^1.8.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "2.6.0",
     "@openpick/server-core": "workspace:*",
     "@openpick/shared": "workspace:*",
     "@radix-ui/react-select": "^2.4.1",
