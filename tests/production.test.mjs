@@ -250,6 +250,33 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     assert.equal(negotiated.headers.get("x-robots-tag"), null);
     assert.equal(await negotiated.text(), expected);
   }
+  for (const locale of ["en", "zh", "ja", "ko", "es", "de"]) {
+    const prefix = locale === "en" ? "" : "/" + locale;
+    for (const route of ["/collections", "/collections/fresh-pc-essentials", "/collections/airdrop-alternatives",
+      "/compare", "/compare/localsend-vs-notepad4", "/compare/flow-launcher-vs-localsend-vs-notepad4"]) {
+      const path = prefix + route;
+      const url = origin + "/md" + path + ".md";
+      const md = await fetch(url);
+      assert.equal(md.status, 200, url);
+      assert.equal(md.headers.get("content-language"), locale);
+      assert.match(md.headers.get("content-type"), /^text\/markdown/);
+      assert.match(md.headers.get("x-robots-tag"), /noindex/);
+      assert.equal(md.headers.get("link"), "<" + origin + path + '>; rel="canonical"');
+      const text = await md.text();
+      assert.match(text, /^# .+/);
+      assert.ok(text.includes(origin + prefix + (route === "/collections" ? "/collections/airdrop-alternatives" : "/software/localsend")));
+      if (route.startsWith("/compare/")) assert.match(text, /LocalSend vs Notepad4/);
+      const negotiated = await fetch(origin + path, { headers: { accept: "text/markdown", "accept-language": "de" } });
+      assert.equal(negotiated.headers.get("content-location"), url);
+      assert.equal(await negotiated.text(), text);
+      const html = await fetch(origin + path, { method: "HEAD" });
+      assert.ok(html.headers.get("link")?.includes(`</md${path}.md>; rel="alternate"; type="text/markdown"`));
+      assert.match(html.headers.get("vary"), /Accept/i);
+    }
+  }
+  const reversedMd = await fetch(origin + "/md/zh/compare/notepad4-vs-localsend.md", { redirect: "manual" });
+  assert.equal(reversedMd.status, 301);
+  assert.equal(reversedMd.headers.get("location"), origin + "/md/zh/compare/localsend-vs-notepad4.md");
   const head = await fetch(origin + "/software/localsend", { method: "HEAD", headers: { accept: "text/markdown" } });
   assert.match(head.headers.get("content-type"), /^text\/markdown/);
   assert.equal(await head.text(), "");
@@ -258,7 +285,9 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
     assert.match(normal.headers.get("content-type"), /^text\/html/);
     assert.match(await normal.text(), /application\/ld\+json/);
   }
-  for (const path of ["/md/software/missing.md", "/md/software/a%2Fb.md", "/md/catalog.md", "/software/missing"]) {
+  for (const path of ["/md/software/missing.md", "/md/software/a%2Fb.md", "/md/catalog.md", "/software/missing",
+    "/md/collections/missing.md", "/md/collections/a%2Fb.md", "/md/compare/localsend-vs-missing.md",
+    "/md/compare/localsend-vs-localsend.md", "/md/compare/a-vs-b-vs-c-vs-d.md"]) {
     const missing = await fetch(origin + path, { headers: { accept: "text/markdown" } });
     assert.equal(missing.status, 404);
     assert.match(missing.headers.get("cache-control"), /no-store/);
@@ -350,6 +379,11 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const llmsFullRes = await fetch(`${origin}/llms-full.txt`);
   assert.equal(llmsFullRes.status, 200);
   assert.match(await llmsFullRes.text(), /LocalSend/);
+  for (const index of ["/llms.txt", "/llms-full.txt"]) {
+    const text = await (await fetch(origin + index + "?lang=ja")).text();
+    assert.ok(text.includes("/md/ja/collections/{slug}.md"));
+    assert.ok(text.includes("/md/ja/compare/{a}-vs-{b}.md"));
+  }
 
   const rssRes = await fetch(`${origin}/rss.xml`);
   assert.equal(rssRes.status, 200);

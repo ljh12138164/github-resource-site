@@ -5,6 +5,7 @@ import { collections, db, software, softwareDailyClicks, softwarePackages } from
 import { localizePathname, type SupportedLocale } from "@openpick/shared/i18n";
 import { findCatalogCategory, localeParamSchema, slugSchema } from "@openpick/shared/software";
 import { localizedSummaryProjection, resolveLocalizedSummary } from "./catalog-queries.ts";
+import { buildCompareHref, MAX_COMPARE_ITEMS } from "../src/lib/compare-url.ts";
 
 type ReadTx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 const locale = localeParamSchema.default("en");
@@ -178,12 +179,14 @@ export function registerPublicTools(server: McpServer, origin: string) {
       if (!rows.length) continue;
       const loc = group.translations[lang];
       const en = lang !== "zh" ? group.translations.en : undefined;
+      const path = localizePathname("/collections/" + encodeURIComponent(group.slug), lang);
       found.push({
         slug: group.slug, kind: group.kind === "alternative" ? "alternative" : "collection",
         title: cap(loc?.title || en?.title || group.title, 160),
         subtitle: cap(loc?.subtitle || en?.subtitle || group.subtitle, 240),
         replacesName: cap(loc?.replacesName || en?.replacesName || group.replacesName, 100),
-        canonicalUrl: new URL(localizePathname("/collections/" + encodeURIComponent(group.slug), lang), origin).href,
+        canonicalUrl: origin + path,
+        markdownUrl: origin + "/md" + path + ".md",
         items: rows.map((row) => present(row, lang, origin)),
       });
     }
@@ -244,7 +247,14 @@ export function registerPublicTools(server: McpServer, origin: string) {
     const rows = await tx.select(selectFields(lang)).from(software)
       .where(and(published, inArray(software.slug, slugs))).limit(4);
     const index = new Map(rows.map((row) => [row.slug, present(row, lang, origin)]));
-    return { items: slugs.flatMap((slug) => index.get(slug) ?? []), missingSlugs: slugs.filter((slug) => !index.has(slug)) };
+    const missingSlugs = slugs.filter((slug) => !index.has(slug));
+    const path = buildCompareHref(slugs, lang);
+    const hasPage = !missingSlugs.length && slugs.length <= MAX_COMPARE_ITEMS &&
+      !slugs.some((slug) => slug.includes("-vs-"));
+    return {
+      items: slugs.flatMap((slug) => index.get(slug) ?? []), missingSlugs,
+      ...(hasPage ? { canonicalUrl: origin + path, markdownUrl: origin + "/md" + path + ".md" } : {}),
+    };
   }));
 
   server.registerTool("list_trending_or_categories", {

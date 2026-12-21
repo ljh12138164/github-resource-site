@@ -263,7 +263,8 @@ export default {
     const { locale, hasPrefix, strippedPathname } = extractLocaleFromPathname(pathname);
     const standalone = pathname.startsWith("/md/") && pathname.endsWith(".md");
     if ((request.method === "GET" || request.method === "HEAD") &&
-        (standalone || (strippedPathname.startsWith("/software/") && prefersMarkdown(request.headers.get("accept"))))) {
+        (standalone || (/^\/(?:software\/|(?:collections|compare)(?:\/|$))/.test(strippedPathname) &&
+          prefersMarkdown(request.headers.get("accept"))))) {
       const target = extractLocaleFromPathname(standalone ? pathname.slice(3, -3) : pathname);
       const { softwareMarkdown } = await import("../server/software-markdown.ts");
       return softwareMarkdown(request, origin, target.strippedPathname, target.locale, standalone);
@@ -598,8 +599,8 @@ export default {
     if (status === 200 && assetTags.earlyHintsLink) {
       responseHeaders.link = assetTags.earlyHintsLink;
     }
-    if (status === 200 && initialData.route === "detail") {
-      const detailPath = localizePathname("/software/" + encodeURIComponent(initialData.item.slug), locale);
+    if (status === 200 && ["detail", "collections", "collection-detail", "compare"].includes(initialData.route)) {
+      const detailPath = new URL(seo.canonicalUrl).pathname;
       const alternate = '</md' + detailPath + '.md>; rel="alternate"; type="text/markdown"';
       responseHeaders.link = [responseHeaders.link, alternate].filter(Boolean).join(", ");
       responseHeaders.vary = [responseHeaders.vary, "Accept"].filter(Boolean).join(", ");

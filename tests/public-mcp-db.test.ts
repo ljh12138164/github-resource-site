@@ -87,6 +87,7 @@ test("public MCP tools return only published catalog data and bound upstream pac
 
   const alternatives = await call("find_alternatives", { q: run });
   assert.deepEqual(alternatives.collections.map((entry: { slug: string }) => entry.slug), [group]);
+  assert.equal(alternatives.collections[0].markdownUrl, `https://software.example.test/md/collections/${group}.md`);
   assert.deepEqual(alternatives.collections[0].items.map((item: { slug: string }) => item.slug), [live]);
 
   const download = await call("get_download_package", { slug: live, os: "Windows", arch: "x64" });
@@ -106,6 +107,9 @@ test("public MCP tools return only published catalog data and bound upstream pac
   const compared = await call("compare_software", { slugs: [other, hidden, live] });
   assert.deepEqual(compared.items.map((item: { slug: string }) => item.slug), [other, live]);
   assert.deepEqual(compared.missingSlugs, [hidden]);
+  assert.ok(!("markdownUrl" in compared));
+  const pair = await call("compare_software", { slugs: [live, other], locale: "ja" });
+  assert.equal(pair.markdownUrl, `https://software.example.test/md/ja/compare/${other}-vs-${live}.md`);
   const categories = await call("list_trending_or_categories", { view: "categories", limit: 20 });
   assert.ok(categories.categories.length <= 20);
   const foundCategory = categories.categories.find((entry: { category: string }) => entry.category === "Test Category");
