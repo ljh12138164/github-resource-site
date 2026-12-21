@@ -46,6 +46,19 @@ function prefix(locale) {
   return locale === "en" ? "" : "/" + locale;
 }
 
+export function hasMarkdownSource(markdown, locale) {
+  const [heading, label] = {
+    en: ["Technical facts", "Upstream source"],
+    zh: ["技术信息", "上游源码"],
+    ja: ["技術情報", "上流ソース"],
+    ko: ["기술 정보", "업스트림 소스"],
+    es: ["Datos técnicos", "Código original"],
+    de: ["Technische Daten", "Originalquellcode"],
+  }[locale];
+  const facts = markdown.split(/^## /m, 2)[1]?.split(/\r?\n/);
+  return facts?.[0] === heading && facts.includes(`- ${label}: <${upstream}>`);
+}
+
 async function auditLocale(origin, locale) {
   const path = prefix(locale) + "/software/localsend";
   const canonical = origin + path;
@@ -67,7 +80,7 @@ async function auditLocale(origin, locale) {
   assert.equal(md.headers.get("link"), "<" + canonical + '>; rel="canonical"');
   assert.match(md.headers.get("x-robots-tag") ?? "", /noindex/);
   assert.match(md.text, /^# LocalSend\b/);
-  assert.ok(md.text.includes(upstream), locale + " Markdown upstream");
+  assert.ok(hasMarkdownSource(md.text, locale), locale + " Markdown upstream");
   return { locale, canonical, upstream, checks: ["ssr", "canonical", "source-schema", "markdown"] };
 }
 

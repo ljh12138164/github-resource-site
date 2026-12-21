@@ -67,6 +67,11 @@ export function isProjectReleaseAsset(repositoryUrl: string, assetUrl: string): 
   }
 }
 
+function hasUniversalMarker(fileName: string) {
+  return /(?:^|[-_. ])(?:universal2?|all-arch)(?=$|[-_. ])/i.test(fileName) &&
+    !/(?:^|[-_. ])(?:x64|amd64|x86|i[3-6]86|win32|win64|arm(?:[-_]?(?:32|64)|v[67]|hf|el)?|armeabi|aarch64|apple-silicon|riscv64|ia32|avx2|avx512)(?=$|[-_. ])/i.test(fileName);
+}
+
 function present(row: PublicRow, lang: SupportedLocale, origin: string) {
   const repo = githubRepo(row.repositoryUrl);
   return {
@@ -129,7 +134,7 @@ export function registerPublicTools(server: McpServer, origin: string) {
       minStars === undefined ? undefined : sql`${software.stars} >= ${minStars}`,
       term ? or(ilike(software.name, term), ilike(software.displayName, term), ilike(software.slug, term),
         ilike(software.summary, term), ilike(software.description, term),
-        sql`${projection.localizedSummary} ILIKE ${term}`,
+        sql`coalesce(nullif(trim(${projection.localizedSummary}), ''), ${projection.enSummary}) ILIKE ${term}`,
         sql`array_to_string(${software.tags}, ' ') ILIKE ${term}`) : undefined,
     )).orderBy(...exact, ...popular).limit(args.limit);
     return { items: rows.map((row) => present(row, lang, origin)) };
@@ -147,8 +152,12 @@ export function registerPublicTools(server: McpServer, origin: string) {
     }).from(collections).where(and(eq(collections.published, true), or(
       ilike(collections.slug, term), ilike(collections.title, term), ilike(collections.subtitle, term),
       ilike(collections.replacesName, term),
-      sql`${collections.translations}->${lang}->>'title' ILIKE ${term}`,
-      sql`${collections.translations}->${lang}->>'replacesName' ILIKE ${term}`,
+      ...["title", "subtitle", "replacesName"].map((field) => {
+        const local = sql`${collections.translations}->${lang}->>${field}`;
+        return lang === "zh" || lang === "en"
+          ? sql`${local} ILIKE ${term}`
+          : sql`coalesce(nullif(${local}, ''), ${collections.translations}->'en'->>${field}) ILIKE ${term}`;
+      }),
     ))).orderBy(asc(collections.sortOrder), asc(collections.id)).limit(n);
     const found = [];
     for (const group of matches) {
@@ -211,13 +220,13 @@ export function registerPublicTools(server: McpServer, origin: string) {
       if (!isProjectReleaseAsset(row.repositoryUrl, candidate.officialUrl)) return false;
       // Import can use "universal" for unnamed macOS DMGs; that is not compatibility evidence.
       return !arch || candidate.arch !== "universal" ||
-        ((arch === "universal" || arch === "x64" || arch === "arm64") && /universal|all-arch/i.test(candidate.fileName));
+        ((arch === "universal" || arch === "x64" || arch === "arm64") && hasUniversalMarker(candidate.fileName));
     })
       .slice(0, 8).map((candidate) => ({
         version: cap(candidate.version, 80), os: candidate.os, arch: cap(candidate.arch, 24),
         format: cap(candidate.format, 40), fileName: cap(candidate.fileName, 256),
         size: cap(candidate.sizeLabel, 40), url: candidate.officialUrl,
-        architectureEvidence: !candidate.arch || (candidate.arch === "universal" && !/universal|all-arch/i.test(candidate.fileName))
+        architectureEvidence: !candidate.arch || (candidate.arch === "universal" && !hasUniversalMarker(candidate.fileName))
           ? "unknown" : "catalog-metadata",
         sha256: /^[a-f0-9]{64}$/i.test(candidate.sha256) ? candidate.sha256.toLowerCase() : null,
       }));

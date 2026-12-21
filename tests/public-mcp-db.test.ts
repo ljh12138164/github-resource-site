@@ -31,7 +31,7 @@ test("public MCP tools return only published catalog data and bound upstream pac
     readme: "must not be returned", aiSummaryModel: "model must not be returned", stars: 42,
   };
   const [row] = await db().insert(software).values([
-    { ...base, slug: live, name: "Test Software", published: true },
+    { ...base, slug: live, name: "Test Software", published: true, translations: { en: { summary: "English-" + run } } },
     { ...base, slug: other, name: "Other Test Software", stars: 3, license: "BSD-3-Clause", published: true },
     { ...base, slug: hidden, name: "Hidden Test Software", stars: 5000, published: false },
   ]).returning({ id: software.id });
@@ -51,7 +51,8 @@ test("public MCP tools return only published catalog data and bound upstream pac
   ]);
 
   await db().insert(collections).values([
-    { slug: group, kind: "alternative", title: "Alternatives", replacesName: run, published: true, featuredSlugs: [hidden, live] },
+    { slug: group, kind: "alternative", title: "Alternatives", replacesName: run, published: true, featuredSlugs: [hidden, live],
+      translations: { en: { title: "English-" + run, subtitle: "Subtitle-" + run, replacesName: "Product-" + run } } },
     { slug: draftGroup, kind: "alternative", title: "Hidden Alternatives", replacesName: run, published: false, featuredSlugs: [live] },
   ]);
 
@@ -113,6 +114,29 @@ test("public MCP tools return only published catalog data and bound upstream pac
   assert.equal(trending.items.length, 1);
   assert.notEqual(trending.items[0].slug, hidden);
 
+  await t.test("Japanese search finds the displayed English summary", async () => {
+    const q = "English-" + run;
+    const result = await call("search_software", { q, locale: "ja" });
+    assert.equal(result.items[0]?.summary, q);
+    assert.deepEqual((await call("search_software", { q, locale: "zh" })).items, []);
+  });
+  await t.test("Japanese alternatives match English fallback fields", async () => {
+    for (const prefix of ["English-", "Subtitle-", "Product-"]) {
+      const result = await call("find_alternatives", { q: prefix + run, locale: "ja" });
+      assert.equal(result.collections[0]?.slug, group);
+    }
+  });
+  await t.test("product names and conflicting CPU markers do not prove universal support", async () => {
+    const files = ["UniversalViewer-macOS-x64.dmg", "App-universal-x64.dmg", "App-universal.dmg"];
+    await db().insert(softwarePackages).values(files.map((fileName) => ({
+      ...asset, fileName, os: "macOS", arch: "universal", format: "DMG",
+      officialUrl: repositoryUrl + "/releases/download/v2.0.0/" + fileName,
+    })));
+    const result = await call("get_download_package", { slug: live, os: "macOS", arch: "arm64" });
+    assert.deepEqual(result.packages.map((pkg: { fileName: string }) => pkg.fileName), [files[2]]);
+    const all = await call("get_download_package", { slug: live, os: "macOS" });
+    assert.equal(all.packages.find((pkg: { fileName: string }) => pkg.fileName === files[0]).architectureEvidence, "unknown");
+  });
   await db().update(software).set({ published: false }).where(eq(software.slug, live));
   assert.equal((await call("get_software_detail", { slug: live })).item, null);
 });

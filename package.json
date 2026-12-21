@@ -28,7 +28,7 @@
     "pm2:logs": "pm2 logs",
     "test:db": "node --env-file=.env --test tests/catalog.test.ts tests/public-mcp-db.test.ts",
     "typecheck": "turbo run typecheck && tsc --noEmit",
-    "test": "node --test tests/api.test.ts tests/mcp.test.ts tests/public-mcp.test.ts tests/geo.test.ts tests/worker-desktop.test.ts",
+    "test": "node --test tests/api.test.ts tests/mcp.test.ts tests/public-mcp.test.ts tests/geo.test.ts tests/audit-geo.test.mjs tests/worker-desktop.test.ts",
     "test:production": "node --env-file-if-exists=.env --test tests/production.test.mjs",
     "media:cleanup": "bun --env-file=.env scripts/cleanup-r2-media.ts",
     "build": "turbo run build",
