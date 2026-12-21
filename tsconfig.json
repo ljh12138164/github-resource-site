@@ -6,5 +6,5 @@
     "noUncheckedIndexedAccess": false,
     "types": ["node"]
   },
-  "include": ["tests/api.test.ts", "tests/catalog.test.ts", "tests/mcp.test.ts", "tests/rpc.types.ts", "tests/worker-desktop.test.ts"]
+  "include": ["tests/api.test.ts", "tests/catalog.test.ts", "tests/mcp.test.ts", "tests/public-mcp.test.ts", "tests/public-mcp-db.test.ts", "tests/geo.test.ts", "tests/rpc.types.ts", "tests/worker-desktop.test.ts"]
 }

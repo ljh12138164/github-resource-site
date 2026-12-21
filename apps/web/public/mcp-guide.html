@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPick MCP | SoftRack</title>
+<meta name="description" content="Connect an MCP client to the public, read-only OpenPick software catalog.">
+<link rel="canonical" href="https://software.ljhboard.cn/mcp-guide.html">
+<style>body{font:1rem/1.6 system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;color-scheme:light dark}pre{overflow:auto;padding:1rem;border:1px solid #7776;border-radius:.5rem}a{color:LinkText}</style>
+</head>
+<body>
+<main>
+<p><a href="/">SoftRack</a> · <a href="/zh">中文首页</a></p>
+<h1>OpenPick MCP</h1>
+<p>Connect your MCP client to the public OpenPick catalog. Search or compare open-source software, find curated alternatives, and get links to official GitHub release assets. No account or API key is required. This endpoint cannot publish, edit or install software.</p>
+<p>Endpoint: <code>https://software.ljhboard.cn/mcp</code> · Transport: Streamable HTTP · <a href="/mcp/server-card">Server Card</a></p>
+<h2>Connect a client</h2>
+<ul>
+<li>For an MCP client with a remote server settings UI, select <strong>Streamable HTTP</strong> and paste the endpoint above. In Cherry Studio this transport may be shown as <code>streamableHttp</code>.</li>
+<li>In Claude Code, add the endpoint with the command below.</li>
+</ul>
+<pre><code>claude mcp add --transport http openpick https://software.ljhboard.cn/mcp</code></pre>
+<p>Cursor and compatible clients that accept an <code>mcpServers</code> JSON file can use:</p>
+<pre><code>{
+  "mcpServers": {
+    "openpick": { "url": "https://software.ljhboard.cn/mcp" }
+  }
+}</code></pre>
+<p>For VS Code, the project configuration is <code>.vscode/mcp.json</code>:</p>
+<pre><code>{
+  "servers": {
+    "openpick": { "type": "http", "url": "https://software.ljhboard.cn/mcp" }
+  }
+}</code></pre>
+<h2 lang="zh-CN">中文接入说明</h2>
+<p lang="zh-CN">在支持远程 MCP 的客户端中选择 Streamable HTTP，填入上方地址，不用配置密钥。可以试问「有哪些支持 macOS ARM64 的开源文件互传工具？」返回的是目录记录和官方链接。只有上游明确提供校验值时才会显示，不会自动下载或安装。</p>
+<p>See the <a href="/catalog">software catalog</a>, <a href="/collections">curated collections</a>, or the <a href="/llms.txt">plain-text citation index</a>.</p>
+</main>
+</body>
+</html>

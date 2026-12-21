@@ -1,5 +1,6 @@
 import { getCollectionGuide, hasComparableCollectionItems } from "./collection-guides.ts";
 import { comparisonGuide } from "./compare-url.ts";
+import { indexedLicenseName, publicGitHubRepository } from "./software-provenance.ts";
 import type {
   CollectionDetail,
   CollectionSummary,
@@ -1021,9 +1022,15 @@ export function buildDetailSeo(
       : undefined;
 
   const localizedCategory = getCategoryLabel(item.category, locale);
+  const appId = `${canonicalUrl}#software-application`;
+  const repository = publicGitHubRepository(item.repositoryUrl);
+  const sourceId = repository && `${repository}#source-code`;
+  const licenseName = indexedLicenseName(item.license);
+  const license = licenseName && { "@type": "CreativeWork", name: licenseName };
   const softwareAppSchema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
+    "@id": appId,
     name: appName,
     description: item.summary,
     applicationCategory: CATEGORY_SCHEMA_MAP[item.category] ?? "UtilitiesApplication",
@@ -1031,11 +1038,11 @@ export function buildDetailSeo(
     keywords: (item.tags ?? []).map((tag) => getTagLabel(tag, locale)).join(", "),
     operatingSystem: formatPlatformText(item.platform, locale),
     softwareVersion: item.version,
-    license: formatLicenseText(item.license, locale),
+    ...(license ? { license } : {}),
     isAccessibleForFree: true,
     inLanguage: LOCALE_CONFIGS[locale].htmlLang,
     url: canonicalUrl,
-    sameAs: [item.repositoryUrl],
+    ...(repository ? { sameAs: [repository], subjectOf: { "@id": sourceId } } : {}),
     offers: {
       "@type": "Offer",
       price: "0",
@@ -1105,6 +1112,18 @@ export function buildDetailSeo(
           },
         })),
       },
+      ...(repository
+        ? [{
+            "@context": "https://schema.org",
+            "@type": "SoftwareSourceCode",
+            "@id": sourceId,
+            name: appName,
+            url: repository,
+            codeRepository: repository,
+            targetProduct: { "@id": appId },
+            ...(license ? { license } : {}),
+          }]
+        : []),
     ],
   };
 }

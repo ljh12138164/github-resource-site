@@ -280,6 +280,8 @@ export default defineHandler(async (event) => {
     copy.title,
     "",
     "Markdown: /md" + localizePathname("/software/{slug}", locale) + ".md · Accept: text/markdown",
+    "Markdown: " + ["/collections", "/collections/{slug}", "/compare", "/compare/{a}-vs-{b}", "/compare/{a}-vs-{b}-vs-{c}"]
+      .map((path) => "/md" + localizePathname(path, locale) + ".md").join(" · "),
     "",
     copy.intro,
     "",
@@ -304,6 +306,8 @@ export default defineHandler(async (event) => {
     `- [${copy.rssLabel}](${origin}${getFeedHref("rss", locale)}): ${copy.rssDesc}`,
     `- [${copy.atomLabel}](${origin}${getFeedHref("atom", locale)}): ${copy.atomDesc}`,
     `- [${copy.sitemapLabel}](${origin}/sitemap.xml): ${copy.sitemapDesc}`,
+    `- [OpenPick MCP](${origin}/mcp-guide.html): Public read-only catalog connection guide`,
+    `- [MCP Server Card](${origin}/mcp/server-card): Machine-readable connection metadata`,
     "",
     ...(collectionItems.length > 0
       ? [
