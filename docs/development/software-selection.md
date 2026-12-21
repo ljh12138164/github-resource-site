@@ -57,7 +57,7 @@
 | `software` | `supported_os text[]`、`ui_modes text[]`、`ui_source text` | 首轮按明确平台、已核实的当前版本包和人工确认值填充。界面类型优先保留人工标注，审核的 `cli / web_app` 可提供 CLI / Web 证据，`desktop / self_hosted` 单独出现不推断 GUI |
 | `software_packages` | `verified_repo_url text`、`verified_arch text` | 校验通过时保存对应的软件仓库地址和可确认的架构。历史未处理、证据冲突时相应字段为空 |
 
-另在 `software` 加 `packages_checked_version text` 和 `packages_checked_at timestamptz`，仅完整同步当前版本、未截断且解析成功时更新。清单过期、部分失败或手动删包后不能据此断言不支持
+另在 `software` 加 `packages_checked_version text` 和 `packages_checked_at timestamptz`，仅完整同步当前版本、未截断且解析成功时更新。清单过期、部分失败或手动删包后不能据此断言不支持。上述采集时间用于调度与新鲜度，公开日期按[内容修改时间](seo-geo-discovery.md#内容修改时间)单独判断
 
 这些字段均为可空增量迁移，更新 [Drizzle 定义](../../packages/server-core/src/db.ts) 和 [共享类型](../../packages/shared/src/software.ts)。先补采再启用筛选。平台集合只接受明确列出的 Windows、macOS、Linux、Android、iOS，`跨平台` 不展开为五项。刷新平台时从原始声明和本次全部有效包重算，移除旧版本贡献的证据
 
@@ -101,6 +101,14 @@
 
 不同组同时满足。列表为单个逗号分隔值，拒绝重复参数、空元素和未知枚举，限制长度和项数，去重并按固定枚举顺序输出。清空 `os` 时同时移除架构、格式。`platforms` 是最低支持范围，`os` 可以再要求其他目标系统
 
+### 筛选页索引规则
+
+[buildCatalogSeo](../../apps/web/src/lib/seo.ts) 的 `isMultiFacet` 目前只计分类、标签和旧 `platform`。首个新条件上线时就要把解析后的高级条件传给 SSR 和客户端共用的 SEO 函数
+
+- 在 `/catalog` 或 `/category/{slug}` 上，只要有效查询含 `platforms / minStars / license / pushedWithin / ui / os / arch / formats / official / sha256` 任一项，就输出 `noindex, follow`，不输出 hreflang，不进 Sitemap。按参数是否存在判断，覆盖 `minStars=0`、组合条件、分页和零结果
+- 分享、翻页和语言切换保留条件。canonical 沿用本语言分类或目录入口，去掉高级条件和筛选页码。移除最后一项后重新按原有关键词、单条件、多条件、薄分类和普通分页规则计算，不能沿用上一次的 robots
+- 筛选控件按需更新地址，不预生成所有组合的链接。保留爬虫读取 [noindex](https://developers.google.com/search/docs/crawling-indexing/block-indexing) 的路径，避免再用 robots.txt 封禁同一批 URL。非法值走参数错误流程，不降级成可索引的无条件列表
+
 ### 查询、缓存与交互
 
 把条件加入 [buildCatalogConditions](../../apps/web/server/catalog-queries.ts)，复用 `queryPublishedSoftwarePage` 的总数、页码钳制和稳定排序。列表值在服务端映射为库内大小写。下例为带目标包的参数化查询片段，实际用 Drizzle 逐项拼装，仅生成存在的条件
@@ -136,7 +144,8 @@ WHERE s.published
 [选中列表](../../apps/web/src/lib/compare.tsx)继续只保存软件标识和展示信息。[对比 URL](../../apps/web/src/lib/compare-url.ts)维持排序去重的 2–3 个 slug，`/api/compare` 和 MCP 原有上限保持不变。四项 MCP 对比不生成网页链接
 
 - 进入对比时带入第 3 节的结构化约束。用途从规范分类、标签或页面上的用途选项取得。输入的自由文本不自动进入分享或 AI 文本。`diff=1` 表示仅看差异。示例为 `/zh/compare/a-vs-b?os=windows&arch=arm64&diff=1`
-- 新增、移除软件、纠正顺序、切换语言都保留条件。分享网页包含视图参数。规范地址、独立 Markdown、MCP 的 `markdownUrl` 仍用无查询参数的路径
+- 新增、移除软件、纠正顺序、切换语言都保留条件。分享网页包含视图参数。`diff=1` 和设备条件只改变展示，canonical 始终由 [buildCompareHref](../../apps/web/src/lib/compare-url.ts) 生成同语言、排序去重、无查询串的完整对比地址。独立 Markdown、MCP 的 `markdownUrl` 也从该地址生成
+- [buildCompareSeo](../../apps/web/src/lib/seo.ts) 仍按有效精选指南判断索引资格。精选组合只提交规范页，临时组合始终 `noindex, follow`。Sitemap 和 hreflang 不列个人视图。带条件的 SSR 响应绕过共享缓存，避免下一位用户只看到差异行
 - [queryCompareSoftware](../../apps/web/server/catalog-queries.ts) 在精简安装包列表前新增 `packageFacts`，按当前版本返回去重的 `{os, arch, format, hasSha256}` 证据及清单完整状态。保留原 `packages` 供推荐展示。返回 `asOf` 和各项检查时间。SSR 和 API 用同一读模型，缺项沿用网页 404 与 API 已有缺项语义
 
 ### 判断和输出
@@ -160,8 +169,8 @@ WHERE s.published
 | --- | --- | --- |
 | S1 | 纯前端复制菜单、六语言键、路径函数 | 6 种语言 × 详情、合集、替代品、双项、三项。比对原始正文及末尾换行。覆盖拒绝剪贴板、HTML 伪成功、离线、下架、切换语言时慢响应 |
 | S2 | 仓库身份迁移后补维护字段和安装包证据，先启用只读展示 | 固定时钟，30 / 90 / 365 天恰好边界与超出 1 ms、归档、缺值、过期、近期推送但长期未发版。实测旧 Worker 上报不会抹掉新字段 |
-| S3 | 先上线多平台、Star、许可证、推送条件，再开放界面和下载筛选 | Windows x64 + macOS ARM64 不命中 Windows ARM64。旧版本、外仓、假通用包和跨包校验值不命中。同架构同时有 EXE 和 MSI 时筛 MSI 命中一次。SSR、API、切语言、分页总数一致 |
-| S4 | 共享判定、条件传递、差异视图与导出 | 双项和三项全排列、已知与未知、全部相同、冲突证据、表格特殊字符。比较导出列和屏幕列，并确认公开文档不受 `diff` 影响 |
+| S3 | 先上线多平台、Star、许可证、推送条件，再开放界面和下载筛选 | Windows x64 + macOS ARM64 不命中 Windows ARM64。旧版本、外仓、假通用包和跨包校验值不命中。同架构同时有 EXE 和 MSI 时筛 MSI 命中一次。SSR、API、切语言、分页总数一致。六语言逐项测十组合法查询（架构和格式带系统），核对首屏、站内切换和清空条件后的 robots、canonical、hreflang |
+| S4 | 共享判定、条件传递、差异视图与导出 | 双项和三项全排列、已知与未知、全部相同、冲突证据、表格特殊字符。比较导出列和屏幕列。精选与临时组合分别带 `diff=1` 和设备条件，反序重定向及切语言保留视图，规范地址和公开文档不带参数 |
 
 在 [API 测试](../../tests/api.test.ts) 与 [MCP 测试](../../tests/public-mcp.test.ts) 放规则表，[隔离库测试](../../tests/catalog.test.ts) 和 [MCP 数据库测试](../../tests/public-mcp-db.test.ts) 复用同一批软件与包。逐例断言 SQL 命中集合等于共享判定的 `match` 集合。在[生产构建测试](../../tests/production.test.mjs)验证 SSR、语言、响应头与文档。剪贴板授权、窄屏、焦点和历史导航另用真实浏览器验证
 

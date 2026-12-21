@@ -11,10 +11,10 @@
 | 抓榜 | 自建 RSSHub 的 daily/any | 同一次响应的时间、顺序和仓库路径 | Worker 请求、解析，服务端校验后入库 |
 | 核实与跟踪 | 仓库路径、[GitHub 仓库 API](https://docs.github.com/en/rest/repos/repos#get-a-repository) | 稳定仓库 ID、当前路径、每日累计 Star | Worker 请求，PostgreSQL 去重 |
 | 收录 | 已核验候选、旧体积原因拒绝记录 | 复用已有条目、待审、拒绝或首次公开 | 与宽搜共用审核和写入规则 |
-| 结算 | 上周一至周日全部有效日榜、两次定点采样、首次公开时间 | 一份有序名单、数字和六语言文案快照 | Worker 合并去重并写稿，服务端校验后事务发布 |
+| 结算 | 上周一至周日全部有效日榜、两次定点采样、首次公开时间 | 一份有序名单和数字，六种语言各自的文案 | Worker 合并去重、冻结事实并分批写稿，服务端按语言校验和发布 |
 | 阅读 | 已保存的榜单或已发布期号 | 全球榜、单期、归档、订阅 | Web 只读库并检查当前公开状态，访问页面不触发采集 |
 
-`sort=trending` 保留[站内点击统计](../../apps/web/server/catalog-queries.ts)。[已有 Star 趋势图](../../apps/web/src/components/StarTrend.tsx)独立保留，不从图表反推数字。周刊只从本站存储的 GitHub 结构化观测计算净增
+[导航](../../apps/web/src/App.tsx)、[首页](../../apps/web/src/pages/Home.tsx)和[快捷搜索](../../apps/web/src/components/CommandSearch.tsx)将 `/catalog?sort=trending` 标为「站内近 7 日热门」，保留[点击统计](../../apps/web/server/catalog-queries.ts)。新增的 `/trending` 标为「GitHub 全球日榜」，链接到 `/weekly`，与站内热门不互相重定向。六语言使用相同区分。[已有 Star 趋势图](../../apps/web/src/components/StarTrend.tsx)独立保留，周刊只从本站存储的 GitHub 结构化观测计算净增
 
 ## 仓库身份与首次公开时间
 
@@ -48,7 +48,7 @@
 
 建列时旧记录先设为未知，再把新记录默认值改为已知。给非空首次时间建索引。绑定、发布和删除时在同一事务同步仓库表的首次时间或未知标记，重建时优先继承历史。资料 `updatedAt`、导入时间与 Release 时间都不能作为首次公开时间
 
-## PostgreSQL 调度，Worker 执行
+## Worker 触发，PostgreSQL 判定到期和分派任务
 
 ### 参考实现和职责
 
@@ -56,7 +56,7 @@
 
 | 参考位置 | OpenPick 采用的做法 |
 | --- | --- |
-| `deploy/postgres/migrations/001-business-cron.sql` 和 `deploy/server/business-jobs.json` | PostgreSQL 定时调度，任务先验证再启用。调度函数只向本库写任务，网络访问留给 Worker，无需 `pg_net` |
+| `deploy/postgres/migrations/001-business-cron.sql` 和 `deploy/server/business-jobs.json` | 保留数据库判定时间窗口和唯一任务键的做法。由现有 Worker 唤醒，调度函数只向本库写任务 |
 | `apps/web/lib/daily-repository.ts` 和 `apps/web/lib/internal-service.ts` | 唯一业务键、抢占、租约、心跳、冻结输入、事务发布、失败后人工重排 |
 | 日报配套 `ai-base` 的 `daily-report.runner.ts` 和 `daily-report.provider.ts` | 单次超时、有限重试、失去租约时取消、结果按引用校验。OpenPick 优先本地模型，再用 Gemini |
 
@@ -64,7 +64,7 @@ PostgreSQL 持有时间表、任务、输入和最终结果。Worker 从 [runner
 
 ```mermaid
 flowchart TD
-  A["pg_cron 每分钟检查到期任务"] --> B[("PostgreSQL 任务表")]
+  A["常驻 Worker 启动和轮询"] --> B[("PostgreSQL 检查到期、去重入队")]
   B -->|"每日抓榜"| C["Worker 读取 RSSHub 全球日榜"]
   C --> D["核实仓库 ID，进入软件审核"]
   B -->|"每日定点采样"| E["Worker 读取 GitHub 累计 Star"]
@@ -76,22 +76,22 @@ flowchart TD
   H -->|"可恢复失败"| I["Gemini 回退"]
   I -->|"重试仍失败"| J["PG 延迟重排失败批次"]
   J -->|"仍有次数，复用冻结输入"| H
-  J -->|"次数耗尽"| N["保留上一期，人工处理"]
-  H -->|"通过校验"| K["Worker 组装六语言周刊"]
+  J -->|"次数耗尽"| N["仅该语言延迟，保留该语言上期"]
+  H -->|"通过校验"| K["该语言全部批次齐备"]
   I -->|"通过校验"| K
-  K --> L[("同一事务保存整期")]
-  L --> M["网页、归档、RSS 和 Atom"]
+  K --> L[("按语言事务发布，共用冻结事实")]
+  L --> M["网页、Markdown、归档、RSS 和 Atom"]
 ```
 
-[桌面 sidecar](../../apps/worker-desktop/src/main/tauri-sidecar.ts) 与 [CLI](../../packages/worker-core/src/index.ts) 复用同一实现。生产要有常驻消费者，桌面离线时可由常驻 CLI 接管。所有消费者离线时任务仍留在 PG，不能靠 Gemini 代替离线的进程。普通 `--once`、`--slug`、`--dry-run` 不隐式领取生产任务
+[桌面 sidecar](../../apps/worker-desktop/src/main/tauri-sidecar.ts) 与 [CLI](../../packages/worker-core/src/index.ts) 复用同一实现。至少一台现有 Worker 常驻，桌面离线时可由常驻 CLI 接管。全部离线时已入队的任务保留，新窗口等恢复后核对。普通 `--once`、`--slug`、`--dry-run` 不隐式触发或领取生产任务
 
-### 数据库前提与时间表
+### 资源限制与时间表
 
-[生产 Compose](../../deploy/compose.yaml)、[本地 Compose](../../compose.yaml) 和 CI 的 PostgreSQL 基线为 `postgres:18-alpine`。本地 `pg_available_extensions` 未列出 `pg_cron`。先构建包含兼容 PostgreSQL 18 的 [pg_cron](https://github.com/citusdata/pg_cron) 的固定版本镜像，保留原数据目录、用户、主版本和资源限制，在隔离库验证已有卷启动与备份恢复。配置 `shared_preload_libraries=pg_cron`、`cron.database_name=resource_site`、`cron.timezone=UTC`、`cron.use_background_workers=on`。启用前校验可用后台进程槽位，首版只需一个短调度任务
+[生产 Compose](../../deploy/compose.yaml) 限制 Web 512 MiB、PostgreSQL 192 MiB，数据库配置为 `max_connections=20`、`shared_buffers=32MB`、`work_mem=2MB`。生产、[本地](../../compose.yaml)和 [CI](../../.github/workflows/ci.yml) 沿用 `postgres:18-alpine`，首版不安装 `pg_cron`，不在共享主机新增常驻进程或模型。远端 Worker 经私有 API 复用[现有连接池](../../packages/server-core/src/db.ts)（每进程最多 5 个连接），不按语言另建连接池
 
-建议安装一个名为 `openpick-weekly-enqueue` 的 `* * * * *` 任务。每分钟只执行一次私有 SQL 函数 `enqueue_due_weekly_jobs(now())`，按北京时间计算业务日期并用唯一键补齐到期任务。业务表迁移与扩展安装、启用调度分开。首次安装先禁用自动执行，验证后启用。重复部署按名称更新，不重复注册或重置暂停状态
-
-[发布流程](../../.github/workflows/ci.yml)目前只打包应用镜像。[部署脚本](../../deploy/server/deploy-openpick)切换 Compose 前要确保新数据库镜像和旧的回退镜像已在目标机就绪。建议独立预装按摘要固定的数据库镜像，避免修改现有应用发布包。扩展由运维角色安装，业务角色只负责入队和领取，调度 SQL 不携带模型密钥
+1. 常驻 Worker 启动和每次完成任务后立即调用 `claim`，仅队列为空时等 30 秒再查。执行中每 30 秒用 `heartbeat` 续租。两条路径都由服务端触发 `enqueue_due_weekly_jobs(now())`，本地直连走同一仓储。由数据库时间换算北京时间，抓榜、采样与出刊可独立暂停
+2. 用数据库中的调度进度行串行推进窗口，同一分钟只做一次到期检查，不影响继续领取或续租。推进进度和按唯一键 `ON CONFLICT DO NOTHING` 入队在同一短事务完成，进程中断可安全重试。长时间离线分批核对缺口，先处理仍在时限内的任务
+3. 首版只启用一个常驻周刊消费者，每次领取一条，写稿按语言逐批执行。抓榜、GitHub 和模型请求均在事务外，等待时不占数据库连接。定点采样优先于写稿和历史复审，先测 30 分钟内的覆盖率再调整并发
 
 | 北京时间，建议值 | 唯一任务键 | 窗口与恢复 |
 | --- | --- | --- |
@@ -100,13 +100,13 @@ flowchart TD
 | 每日 00:00–00:30，右端不含 | `stars/{D}/{repoId}` | 采集已跟踪仓库的累计 Star，窗口外只记录缺样 |
 | 每周一 09:00 | `issue/{上周一日期}` | 合并上一自然周的日榜。错过调度可从留存数据恢复，超过一天转人工确认 |
 
-数据库重启后按上次调度进度检查缺项，过期的日榜和 Star 标记 `missed`，不能用当前响应回填。已存在的成功任务不再派发。抓榜与出刊独立开关，首版不同时启用 Worker 自带的定时生产者
+Worker 或数据库恢复后，已过窗口的日榜和 Star 标记 `missed`，不能用当前响应回填。已成功的任务不再派发。周刊只从留存的上周数据恢复。若无法保证 Worker 常驻，再评估外部定时唤醒同一消费者，仍由 PG 校验窗口和唯一键
 
 ### 任务状态和接口
 
-`weekly_jobs` 以 `job_key` 为主键，含 `kind / status / due_at / deadline / next_attempt_at / attempt_count / attempt_limit / run_token / lease_until / last_error_code / metrics`。出刊任务另存 `window_start / window_end / input_snapshot / input_hash / prompt_version / snapshot_at`。给待执行记录的 `next_attempt_at` 和运行中记录的 `lease_until` 建部分索引
+`weekly_jobs` 以 `job_key` 为主键，含 `kind / status / due_at / deadline / next_attempt_at / attempt_count / attempt_limit / run_token / lease_until / last_error_code / metrics`。写稿和发布任务只引用期号、输入摘要、语言及相应批次，不复制整期素材。给待执行记录的 `next_attempt_at` 和运行中记录的 `lease_until` 建部分索引
 
-1. `queued / retry_wait → running`。消费者空闲时每 30 秒轮询。短事务用 [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html) 按到期时间领取一条，增加次数，分配 UUID 和 5 分钟租约。采样按并发余量领取，模型请求和网络等待始终在事务外
+1. `queued / retry_wait → running`。短事务用 [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html) 按截止时间优先领取一条，增加次数，分配 UUID 和 5 分钟租约
 2. 每 30 秒续租。心跳、冻结、保存进度、完成都校验任务键、`running`、同一 `run_token` 和未过期租约。更新零行立即中止请求并丢弃旧结果。进程退出可主动释放，崩溃后其他实例换令牌接管。次数已耗尽的过期任务转 `failed`
 3. 正常终态为 `succeeded` 或 `published`。失败按原因进入 `retry_wait / failed / no_material / missed`。默认 3 次任务尝试，首次失败等 2 分钟，第二次等 10 分钟。上游要求更久则延后，不越过采样期限。人工重试只为可恢复的终态增加一次机会，成功任务不可重置
 
@@ -136,10 +136,10 @@ RETURNING j.job_key, j.run_token, j.lease_until, j.attempt_count
 
 | 操作 | 载荷和约束 |
 | --- | --- |
-| `claim / heartbeat` | 领取传 `kinds, limit`，返回服务器时间和任务列表。续租只返回到期时间。无待办返回空数组 |
+| `claim / heartbeat` | 领取传 `kinds`，返回服务器时间和至多一条任务。续租只返回到期时间。无待办返回空数组 |
 | `result / fail` | 回写带观测时间的榜单、仓库事实、Star 或错误类别。服务器核验日期、目标 ID、次数和窗口 |
 | `materials / freeze` | 首次按期号读原始日榜、采样和已公开资料，Worker 聚合后提交有序输入、版本和摘要。仅当输入为空才冻结，重试直接读取原快照 |
-| `checkpoint / publish` | 分批存通过校验的文案。发布提交生成结果、输入摘要和版本。服务端校验成员、统计来源与当前公开状态，原子保存，不能直接提交 HTML |
+| `checkpoint / publish` | 分批存通过校验的文案。发布提交期号、输入摘要、语言和版本。服务端读取该语言全部已验证批次，校验成员、统计来源与当前公开状态，按语言原子保存，不能直接提交 HTML |
 
 参数非法 400，未授权 401，过期令牌、输入冲突或修订变化 409。完成后同一结果重放幂等返回，内容不同拒绝。旧服务端缺接口时只停用新增任务并告警，日常巡检继续。不要将令牌、提示词全文、密钥或上游错误页写入日志
 
@@ -283,8 +283,8 @@ ORDER BY w.days_on_board DESC, w.first_day, w.first_pos, w.repo_id
 
 - 接口只返回公开所需字段。每张卡片冻结软件 ID、仓库 ID、可见性修订、用途、平台、最近推送、上榜日、Star 两端观测及可信来源。未公开候选不进入模型输入
 - 先通过 [resolveLocalizedSummary](../../apps/web/server/catalog-queries.ts) 的相同规则获得六语言素材。中文回退原摘要，其他语言顺序为目标译文、英文、可用的非中日韩原文、分类与平台短句。将这段逻辑提到 Worker 和 Web 均可引用的纯函数，不能让 Worker 导入 Web 页面
-- 生成任务按 `write/{weekStart}/{inputHash}/{locale}/{batch}` 拆分。每批建议不超过 8 张卡片，按稳定顺序切分并限制上下文长度。每个语言的首批另生成导语。冻结事务内写出各批任务并将父任务转为 `waiting_parts`，释放父租约。各批独立计次、心跳和断点续跑
-- 所有批次齐备后，事务内仅创建一次 `publish/{weekStart}/{inputHash}`。Worker 读取已验证片段并组装完整周刊。六种语言全部就绪才提交，单语言失败不覆盖其他成功批次。父任务与实际发布结果同时更新，不在等待模型期间长期占连接
+- 生成任务按 `write/{weekStart}/{inputHash}/{locale}/{batch}` 拆分。每批建议不超过 8 张卡片，按稳定顺序切分并限制上下文长度。每种语言的首批另生成导语。冻结事务保存一份事实和素材，创建六语言批次任务并完成 `issue`。此时本期尚未公开，写稿按需读取本批素材
+- 保存批次时锁定对应期号，核对该语言已完成的批次编号。全部齐备即在同一事务幂等创建 `publish/{weekStart}/{inputHash}/{locale}`，无需等待其余语言。若某批成员全部下架，记录空批次并跳过模型，避免阻塞其他有效卡片
 
 ### 输入输出边界
 
@@ -316,34 +316,36 @@ ORDER BY w.days_on_board DESC, w.first_day, w.first_pos, w.repo_id
 - 租约丢失、进程关闭时终止全部待执行调用。安全拒绝、材料不合规直接转人工，不能换模型绕过。鉴权或配置错误停止对该服务的无效重试并告警。上游要求的等待超过本轮剩余时间时提前归还任务，`next_attempt_at` 不早于允许重试的时间
 - 本地模型服务不可用和 Worker 进程离线分别监控。抓榜失败只重试数据源，GitHub 失败只重试核验，写库响应丢失先查询进度。Gemini 只接手文案生成，绝不补造缺失日榜或 Star
 - 建议 Worker 单独配置 `GEMINI_EDGE_URL`、专用网关令牌和 `WEEKLY_GEMINI_MODEL`，以实际授权的模型名单为准。使用固定 HTTPS 网关和最小权限，不复用其他项目的密钥。生产启用前做一次非敏感样本演练。只在 Worker 的受保护配置中注入，不进入 Web、桌面构建产物或前端环境变量
-- 任何必须的批次耗尽重试，期号标记 `failed`，保留上期并显示延迟。重试只重建失败部分。语言资料缺失适用站内回退，整批生成失败不能伪装成六语言已完成
+- 某语言的批次耗尽重试，仅该批标记 `failed`，该语言归档保留上期并显示延迟。恢复时只重排失败批次，发布失败只重试发布。素材允许按既有规则回退，不能把其他语言的成稿当作该语言已发布
 
 ## 发布、订阅与下架
 
-### 一次事务发布六种语言
+### 冻结一份事实，按语言发布
 
 | 拟新增结构 | 约束和内容 |
 | --- | --- |
-| `weekly_issues` | `week_start date PRIMARY KEY`，附 `week_end`（不含）、`input_hash`、`published_at`、`covered_days`、`missing_days`、`source_run_ids`、三个区段的有序软件 ID |
-| `weekly_issue_items` | 主键 `(week_start, software_id)`，冻结仓库 ID、`visibility_revision`、上榜日期、起止值、采样时间、来源和平台。删除软件时允许保留内部快照，读取必须关联仍公开的软件 |
-| `weekly_issue_locales` | 主键 `(week_start, locale)`，冻结标题、导语和按软件 ID 索引的纯文本，不复制一套独立排序和统计 |
+| `weekly_issues` | `week_start date PRIMARY KEY`，附 `week_end`（不含）、`input_hash`、`snapshot_at`、提示词与模板版本、覆盖日、缺失日、来源批次和三个区段的有序软件 ID |
+| `weekly_issue_items` | 主键 `(week_start, software_id)`，冻结仓库 ID、审核依据、`visibility_revision`、上榜日期、起止值、采样时间、来源、平台与写稿所需短摘要。删除软件时允许保留内部快照 |
+| `weekly_issue_locales` | 主键 `(week_start, locale)`，发布时写入 `input_hash`、本语言的 `published_at`、标题、导语和按软件 ID 索引的纯文本，复用同一份排序和数字 |
 
-1. Worker 将组装结果交给 `publish`。服务端锁定任务，核验租约、快照摘要和各批次版本，验证所有引用在冻结集合内、无越界数字、六语言齐全。按 ID 顺序锁定相关记录，确保软件仍公开、审核仍通过、无人工禁令且仓库身份与修订一致
-2. 一次事务写入整期、全部卡片和六份文案，再完成父任务与发布任务。相同期号和摘要重放直接返回已保存结果，`published_at` 不变。不同摘要不能覆盖。发布前出现下架或换仓，取消旧批次并剔除失效对象，重建受影响文案，不能夹带旧导语
-3. 任意一日有有效榜即可按实际覆盖范围出刊，缺失日不从跨期榜单补齐。整周失败时 `no_material`，保留上一期并提示延迟。合法空榜属于有效观测，若整期没有任何可公开项目则记录空期原因，不调用模型、不发空订阅。首期缺 7 日基线仅隐藏增量区段
-4. 发布后从同一读函数服务 SSR、JSON、RSS 和 Atom。读取时按 `software.id`、`published`、仓库 ID、当前审核、人工禁令和 `visibility_revision` 过滤，再生成可见列表、计数与链接。下架、删除或换仓后隐藏整张卡片及所有区段引用，受影响导语替换为无项目名的通用文案。已发布数字不随最新 Star 漂移，链接用当前公开 slug 生成
-5. 初期 HTML、JSON 与订阅响应设 `no-store`，覆盖现有 SSR 通用缓存头。下架后重新请求必须立即不可见。已经被外部订阅器保存的副本无法主动撤回
+1. 任意一日有有效榜即可按实际覆盖范围结算，缺失日不从跨期榜单补齐。整周失败时 `no_material`，保留上一期并提示延迟。合法空榜属于有效观测，若整期没有可公开项目则记录空期原因，不调用模型、不发空订阅。首期缺 7 日基线仅隐藏增量区段
+2. Worker 按语言调用 `publish`。短事务锁定发布任务和期号，校验租约、输入摘要、批次版本和引用完整性。按 ID 顺序核对并锁定相关记录。该语言文案与发布任务完成状态一同提交，失败只回滚该语言。相同 `(week_start, input_hash, locale)` 重放返回原结果，保留首次发布时间，其他摘要不得覆盖
+3. 公开查询只认匹配当前快照的已发布语言行。首个语言成功即可访问，管理端按已发布语言数和失败批次显示进度。例如德语失败、其余五语成功时显示 5/6。德语补发沿用原快照，其他五语不重新生成或推送
+4. 写稿前、发布时和公开读取时统一检查 `software.id`、`published`、仓库 ID、当前审核、人工禁令和 `visibility_revision`。下架、删除或换仓后从所有语言移除该卡片及区段引用，重算可见数量，受影响导语改用无项目名的通用文案。延迟批次只发布仍可见的成员，不能恢复旧引用。若全部失效则隐藏整期。剩余顺序和数字沿用快照，链接用当前公开 slug 生成
+5. SSR、JSON、Markdown、结构化数据、RSS、Atom 和站点地图共用公开判断。首版日榜、周刊、订阅及错误响应统一 `no-store`，覆盖 [SSR 通用缓存头](../../apps/web/src/entry-server.tsx)，Nginx 和 CDN 均绕过缓存读写。发布、补发和撤稿后同步失效[相关 Sitemap 分片](seo-geo-discovery.md#按语言拆分站点地图)。撤稿后重新请求必须立即不可见，外部订阅器已保存的副本无法主动撤回
 
 ### 公开读取接口和页面
 
 | 页面或接口 | 行为 |
 | --- | --- |
-| `/trending`、`GET /api/trending?lang=zh` | 最近一份有效全球日榜中审核通过且已公开的软件，显示抓取时间、缺失提示、来源、详情与加入对比入口。已确认空榜展示空状态 |
-| `/weekly`、`GET /api/weekly?page=1&lang=zh` | 最新一期和历史归档，按周开始日倒序，每页 12 期。未生成首期时展示可订阅的空状态 |
-| `/weekly/2026-12-14`、`GET /api/weekly/2026-12-14?lang=zh` | 单期导语、实际覆盖日、去重卡片、新收录和净增索引。API 参数非法返回 400，未发布或不存在返回 404 |
-| `/weekly/rss.xml?lang=zh`、`/weekly/atom.xml?lang=zh` | 最近 20 个已发布期号，每期一个条目，稳定 ID 为本地化单期绝对地址。两种协议共用发布时间和摘要 |
+| `/trending`、`GET /api/trending?lang=zh` | 最近一份有效全球日榜中审核通过且已公开的软件，显示抓取时间、缺失提示、来源、详情与加入对比入口。已确认空榜展示空状态。实时页首版 `noindex, follow` |
+| `/weekly`、`GET /api/weekly?page=1&lang=zh` | 仅列本语言已发布且仍可读的期次，按周开始日倒序，每页 12 期。首期前的可订阅空页不索引。非空分页各自使用本语言规范地址 |
+| `/weekly/2026-12-14`、`GET /api/weekly/2026-12-14?lang=zh` | 单期导语、实际覆盖日、去重卡片、新收录和净增索引。API 参数非法返回 400，本语言未发布、已撤稿或不存在返回 404 |
+| `/md/zh/weekly/2026-12-14.md` | 已发布单期提供独立 Markdown 与原地址内容协商。保留统计窗口、覆盖及缺失日、指标口径、来源、软件和网页链接。独立地址 `noindex`，canonical 指向同语言单期 HTML |
+| `/weekly/rss.xml?lang=zh`、`/weekly/atom.xml?lang=zh` | 本语言最近 20 个可读期号，每期一个条目，稳定 ID 为本地化单期绝对地址。两种协议共用该语言发布时间和摘要 |
 
-- 用 [localizePathname](../../packages/shared/src/i18n.ts) 生成路径，英文无前缀，其余 `/zh /ja /ko /es /de`。API 显式传语言，订阅省略 `lang` 时为英文。语言切换保留期号和页码，缺译不删除项目
+- 用 [localizePathname](../../packages/shared/src/i18n.ts) 生成路径，英文无前缀，其余 `/zh /ja /ko /es /de`。API 显式传语言，订阅省略 `lang` 时为英文。单期只链接可读语言，未发布语言提示延迟并提供该语言归档入口。规范地址、hreflang、结构化数据和 Sitemap 按[页面索引规则](seo-geo-discovery.md#新增页面的索引规则)同步更新
+- 归档和订阅只查目标语言当前页的标题、导语、时间和公开状态，批量核实成员可见性。单期才读该语言卡片。避免每次访问都把多期、六语言正文和原始采集材料载入 Web 内存
 - 在 [App](../../apps/web/src/App.tsx)、[SSR 入口](../../apps/web/src/entry-server.tsx)、[初始数据](../../apps/web/src/lib/ssr-data.ts) 和 [Hono API](../../apps/web/server/app.ts) 接入同一查询。首页与目录提供周刊入口。窄屏顺序为标题、覆盖日期、用途、平台和来源，缺失指标显示原因
 - 沿用 [feeds.ts](../../apps/web/server/feeds.ts) 的 XML 转义和公开域名解析，增加独立周刊构造器，在 `apps/web/server/routes/weekly/` 新增两个 `.xml.get.ts` 文件。按 [Nitro v3](https://nitro.build/raw/docs/utils.md) 显式导入 `defineHandler`。原 `/rss.xml`、`/atom.xml` 继续只输出软件更新。订阅为用户主动拉取，重跑不创建第二个条目
 
@@ -351,17 +353,17 @@ ORDER BY w.days_on_board DESC, w.first_day, w.first_pos, w.repo_id
 
 | 批次 | 可上线的最小变化 | 开启条件与回退 |
 | --- | --- | --- |
-| W1 | 数据库任务表、身份、首次公开和观察表。新增服务端协议，升级 CLI 和桌面 Worker | 先在普通 PG 验证业务表和队列，再在带扩展的 PG 验证命名任务。禁用调度仍能运行目录与宽搜 |
+| W1 | 数据库任务表、身份、首次公开和观察表。新增服务端协议，升级 CLI 和桌面 Worker | 在标准 PG 18 上验证触发、去重、暂停与离线恢复。禁用新增任务后目录与宽搜照常运行 |
 | W2 | 仅开抓榜和定点采样。大包复审与趋势候选先试跑 | 记录日期、来源、有效数、重复 ID、待核验、拒因和实际配额。榜单错误暂停采集，保留历史观测。复审异常单独关闭自动入库 |
 | W3 | 启用出刊预览和模型切换，暂不公开 | 用固定两周样本回放，核对审核报告和六语言名单。模拟本地超时、Gemini 恢复与旧租约提交，不能生成两期或跳过审核 |
-| W4 | 启用周一出刊、页面与订阅 | 抽查首期来源和读权限。失败时仅停出刊或撤下问题期，保留上期和采样，原软件订阅不受影响 |
+| W4 | 启用周一出刊、页面、Markdown 与订阅 | 抽查来源、语言状态和公开权限。故障时暂停对应任务或撤下问题期，保留已发布语言与采样，原软件订阅不受影响 |
 
 **运维检查**
 
-- PG 层记录调度最近成功时间、到期未领数、最老等待时长、过期租约、各状态任务数。建议健康消费者连续 10 分钟无心跳、日榜至 23:00 仍未成功、周一 10:00 仍未出刊时告警。日榜、定点采样、模型和发布分别展示失败原因
+- PG 层记录最近轮询或续租时间、到期未领数、最老等待时长、过期租约、各状态任务数。建议连续 10 分钟无消费者信号、日榜至 23:00 仍未成功、周一 10:00 仍有语言未发布时分别告警。区分停机、缺样、无素材和单语失败
 - 采集层记录有效天数、缺样率、ID 核验失败和剩余配额。生成层按模型统计调用次数、耗时、回退率、无效输出和用量，按期号、语言、批次定位问题。建议首版单 Worker 同时处理一个写稿批次，限制每期并发与费用，超出预算暂停待处理
 - 发布前预览显示 `weekStart / daysCovered / uniqueRepos / publishedItems / missingSamples / failedBatches`。管理操作只允许受保护的 Worker 或本地 CLI，手动补跑必须指定任务键并记录原因。先查发布记录和租约，再重排失败任务
-- 数据库升级先做可恢复备份，验证扩展预加载、时区、健康检查和重复部署。现有 Web 回滚不会自动恢复数据库镜像。回退扩展前先停用并取消命名调度，确认无执行中的作业，恢复原镜像及启动参数，重验连接和 `/api/ready`。不删除周刊业务表或历史事实
+- 迁移前验证备份恢复。按[共享主机发布检查](../roadmaps/software-selection-and-weekly.md#发布检查)记录内存、换页、连接数和延迟。压力上升先暂停历史补录和写稿，保留租约续期并等在途任务结束。必要时停领全部新增任务，核对 `/api/ready` 和目录响应，保留业务表和已采事实
 
 ### 回归清单
 
@@ -369,9 +371,9 @@ ORDER BY w.days_on_board DESC, w.first_day, w.first_pos, w.repo_id
 | --- | --- |
 | 解析与规则 | 正常 RSS、空榜、200 HTML、截断、无效链接、429 和超时。采集成功后同日重复唤醒不会再次发请求。跨年、同日重复、跨天改名、仅周一上榜、缺样、0、负增量 |
 | 软件与实用性 | 高 Star 的 SDK、模型权重和资源清单被拒，只有官网或启动步骤不全的项目待审，有实际任务和结果的低 Star CLI 可通过。审核撤回、旧版批准、错误仓库引用均不能进入公开集合 |
-| 隔离 PostgreSQL | 两实例并发领取只有一个成功。过期接管后旧令牌更新零行。冻结只写一次，写入半途异常整期回滚，重复发布只有一份。旧软件重新上架、周日末秒及周一零点首次公开归属正确 |
+| 隔离 PostgreSQL | 两实例同分钟触发只入队一次，同一任务只被领取一次。宕机跨窗口恢复不补造观测。过期接管后旧令牌更新零行。冻结只写一次，单语发布中断不回滚已发布语言，重复发布只有一份。旧软件重新上架、周日末秒及周一零点首次公开归属正确 |
 | Worker 与模型 | 两条入库路径、同名冲突、人工禁令、主动停止。模拟本地成功、超时转 Gemini、无效引用后恢复、鉴权失败、拒绝、三轮耗尽、单语言重试和提交响应丢失。只统计预期模型调用次数 |
 | 安装包 | 499、500、501 MB、MiB、GB、GiB、未知大小和仅有大包。CLI 与桌面经远端入库到详情和 MCP，禁止请求安装包正文。混合拒因不自动重审 |
-| 页面与订阅 | 同一期的六种语言有相同有序 ID 和数字。旧期不随资料编辑漂移。下架同时影响 HTML、API、RSS、Atom。原订阅无周刊条目，切换语言不触发抓榜或模型 |
+| 页面与订阅 | 模拟德语批次耗尽，其他五语可读，德语单期 HTML、API 和 Markdown 返回 404。补发前后核对归档、语言链接、Sitemap、RSS 和 Atom，其他语言的发布时间不变。六语有序 ID 和数字一致。下架后重试无法恢复卡片或导语，切换语言不触发采集或模型 |
 
 将新增文件加入[根测试脚本](../../package.json)显式列出的套件。按[路线图发布检查](../roadmaps/software-selection-and-weekly.md#发布检查)运行。CI 只使用固定 XML、GitHub 响应、模拟模型和可注入时钟。真实 RSSHub、模型网关、桌面版本和调度激活单独做上线前验证，禁止 CI 调生产任务

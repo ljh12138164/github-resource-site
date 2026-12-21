@@ -4,7 +4,7 @@
 
 用户从搜索结果进入软件详情后，应能判断软件能做什么、能否在自己的设备上运行、与同类工具有什么区别，并带着来源找到合适的官方安装包。网页、Markdown 和 MCP 对同一个版本给出一致的事实
 
-本轮沿用[现有 MCP 与 GEO](openpick-public-mcp-geo.md)、[Markdown 内容协商](detail-markdown.md)和[合集选型表](seo-geo-optimization.md)。下文把 Gemini 调研中的判断与线上核查分开记录。P0 和 P1 均待实施
+本轮沿用[现有 MCP 与 GEO](openpick-public-mcp-geo.md)、[Markdown 内容协商](detail-markdown.md)和[合集选型表](seo-geo-optimization.md)。下文把 Gemini 调研中的判断与线上核查分开记录。P0、P1 和 P2 均待实施
 
 ## 线上核查基线
 
@@ -15,12 +15,26 @@
 | [VS Code 英文详情](https://software.ljhboard.cn/software/vscode) | 首屏标为 CLI Tool。Windows x64 浏览器识别设备后显示 `while vscode targets 跨平台`，同页 FAQ 正常显示 Cross-Platform | P0 修正界面形态与设备判断 |
 | [MCP 指南](https://software.ljhboard.cn/mcp-guide.html)、[服务卡](https://software.ljhboard.cn/.well-known/mcp/server-card.json)、[llms.txt](https://software.ljhboard.cn/llms.txt) | 前台使用 SoftRack，指南和索引仍写 OpenPick MCP，服务卡标题为 OpenPick (SoftRack) | P0 统一显示名称 |
 | [日语 Markdown](https://software.ljhboard.cn/md/ja/software/localsend.md)等 | 日、韩、西、德语技术字段已翻译，仍有 Details、Downloads、AI summary 等英文文案 | P0 补齐站内文案 |
-| [站点地图](https://software.ljhboard.cn/sitemap.xml) | 7,968 个 URL，55,776 条语言链接，未压缩 7,621,120 字节。每种语言 1,328 个 URL，其中 1,280 个为软件详情地址 | P0 核准更新时间，暂缓分片 |
+| [站点地图](https://software.ljhboard.cn/sitemap.xml) | 7,968 个 URL，55,776 条语言链接，未压缩 7,621,120 字节。每种语言 1,328 个 URL，其中 1,280 个为软件详情地址 | P0 核准更新时间，P1 按语言分片并限制并发生成 |
 | [对比首页](https://software.ljhboard.cn/compare)及三组精选对比 | 英文首页展示的两个临时组合均为 `noindex, follow`。三组精选均可索引，对应合集都已链接到它们，但首页覆盖 0/3，英文成员详情回链 0/9 | P1 补缺失的入口 |
 | [LocalSend Markdown](https://software.ljhboard.cn/md/software/localsend.md) | 六语言均有版本、平台、许可证、源码和网页下载区链接。README 前缺逐包下载信息和选型链接 | P1 加入可核对的安装包资料 |
 | VS Code 同类推荐 | 样本中有 Electron 框架和 FiraCode 字体，两者都无法替代代码编辑器完成编辑任务 | P1 先审核用途，再排序 |
 
 以上数字是当日快照。站点地图记录的是提交给搜索引擎的地址。实际收录、搜索展现、AI 引用和引荐访问需要分别观测
+
+## 新增页面的索引规则
+
+以下规则与相应功能一起交付。SSR 和站内导航复用同一判断，Sitemap 只收录允许索引的规范 HTML。六语言共用路径规则，英文无前缀
+
+| 入口 | 搜索与语言链接 | Markdown 与结构化数据 |
+| --- | --- | --- |
+| [目录和分类的十项高级筛选](software-selection.md#筛选页索引规则) | 任一有效条件即 `noindex, follow`，不进 Sitemap 或 hreflang。保留普通分页与既有单条件规则，限制[分面链接组合](https://developers.google.com/crawling/docs/faceted-navigation) | 不为筛选组合生成文档或独立落地页 |
+| [对比视图](software-selection.md#页面状态与数据来源) | `diff=1` 和设备条件从 canonical、hreflang 和 Sitemap 移除。精选组合指向本语言的完整对比，临时组合继续 `noindex, follow` | 独立文档展示完整对比，个人差异表只在用户复制时生成 |
+| `/trending` | GitHub 全球日榜首版 `noindex, follow`，不进 Sitemap。站内近 7 日热门保留 `/catalog?sort=trending` 的原有目录策略 | 日榜只展示当前可见名单与来源，暂不输出独立文档 |
+| `/weekly` | 本语言有可读期次才索引。首屏规范地址去掉 `page=1`，后续非空分页各自规范化。空归档 `noindex, follow` | 用 [CollectionPage](https://schema.org/CollectionPage) 和 [ItemList](https://schema.org/ItemList) 指向当前页可见单期，不重复输出归档 Markdown |
+| `/weekly/{weekStart}` | 已发布且仍有可见内容的本语言单期才允许索引，自指 canonical。缺失、未发布或撤稿返回 404 | 提供独立 Markdown 与内容协商。原创导语和选型分析齐全时可标 [Article](https://developers.google.com/search/docs/appearance/structured-data/article)，发布日期取该语言首次发布。榜单用 ItemList，仅列可见成员 |
+
+[周刊按语言发布](github-weekly.md#冻结一份事实按语言发布)。单期仅在已发布的等价页面间建立[双向 hreflang](https://developers.google.com/search/docs/specialty/international/localized-versions)，包含自身，英文可读时才附指向英文的 `x-default`。归档各语言分页内容不对应时省略该页互链。补发或撤稿要更新同组语言的 HTML 和分片。日榜和周刊首版均绕过共享缓存，单期 Markdown 沿用[现有响应约定](detail-markdown.md#实现)
 
 ## P0 · 修正用户和机器读到的事实
 
@@ -43,14 +57,36 @@
 
 | 时间 | 写入与读取规则 |
 | --- | --- |
-| 采集时间 | 保留现有调度依据，按第 3 项逐步迁到 `repo_checked_at`、`release_checked_at`、`packages_checked_at`。采集失败保留上次成功时间 |
+| 采集时间 | 本地和远端按[维护信息](software-selection.md#维护信息)逐步迁到 `repo_checked_at`、`release_checked_at`、`packages_checked_at`。补采成功后再切换派发依据，采集失败保留上次成功时间 |
 | 上游活动时间 | 最近代码推送和正式版本发布分别使用 `pushedAt`、`release_published_at`。不拿站内同步日期代替 |
 | 公开内容时间 | 建议在 [software](../../packages/server-core/src/db.ts) 增加可空的 `content_modified_at`。首次公开、共用正文、版本、许可证、支持平台或当前版本的有效发布资源发生实质变化时，在同一事务写入。相同内容重放、点击、仅 Star 或采集时间变化不更新 |
-| 本地化内容时间 | 比较实际展示的译文，正文变化才记录对应语言的修改时间。页面日期取共用内容和实际采用译文的最近可信时间，沿用现有语言回退，不能让单语修订刷新无关页面 |
+| 译文处理进度 | 译文在 `software.translations` JSONB 内。保留各语言的 `updatedAt`、中文 `aiSummaryUpdatedAt` 和发布说明的处理时间，继续供 Worker 判定是否需要重做，不直接用作公开日期 |
 
-详情页的资料更新标签、`dateModified` 和 `lastmod` 共用同一判断。历史记录缺少可信依据时省略日期，不用迁移当天或旧 `updatedAt` 填满。合集、对比和分类页还要考虑成员移除、上下架及导购调整。仅从剩余成员取最大时间会漏掉删除事件，无法可靠追踪时先省略聚合页的 `lastmod`。失去索引资格的页面从站点地图移除
+P0 只增加采集字段和主表 `content_modified_at`，不建六套译文历史。假设周二 README 变更，周三重新生成的德语摘要与周一相同。[本地](../../packages/worker-core/src/tasks.ts)和[远端](../../apps/web/server/worker-api.ts)仍须推进处理时间，否则下轮会再次派发。周三这次重算不应刷新公开日期
 
-## P1 · 从详情到选型和下载
+详情页的资料更新标签、`dateModified` 和 [lastmod](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap) 共用同一判断。历史记录或实际采用的译文缺少可信日期时省略，不能用迁移时间或处理进度补齐。确需按语言精确标注时，只在现有 JSONB 子项加可选 `contentModifiedAt`，可见正文实质变化才写，取共用内容与实际回退译文的最近可信时间。分类、合集、对比和归档先省略 `lastmod`，仅取剩余成员的最大时间会漏掉移除事件
+
+## P1 · 控制站点地图开销，补齐选型入口
+
+### 按语言拆分站点地图
+
+当前仍低于[单文件 50,000 个 URL、未压缩 50 MB 的限制](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap)。[生产 Web 和 PostgreSQL](../../deploy/compose.yaml) 的内存上限分别为 512 MiB 和 192 MiB。提前分片是为了降低冷缓存回源时的内存峰值，并能分语言核对收录
+
+2026-12-21 用本地 Bun 1.5.0 `--smol` 和[现有 XML 构造逻辑](../../apps/web/server/routes/sitemap.xml.get.ts)复测，固定每种语言 48 个其他页面，按当前软件路径长度分布外推。下表取三次构造 XML 与 Response 时进程常驻内存（RSS）增量的中位数，未包含完整应用、查库和网络传输
+
+| 软件数 | 六语言单文件 / 单语言文件 | 一次构造六语言 / 一种语言的 RSS 增量 |
+| ---: | ---: | ---: |
+| 1,280 | 7.62 / 1.27 MB | 27.9 / 12.5 MiB |
+| 2,500 | 14.61 / 2.43 MB | 44.3 / 16.3 MiB |
+| 3,000 | 17.46 / 2.90 MB | 51.9 / 17.2 MiB |
+
+3,000 款样本同时保留六份响应时，增量仍约 50 MiB。分片必须配合并发控制。以上是本地容量估算，不能据此认定线上发生过 Sitemap 导致的 OOM
+
+1. 保留 [robots.txt](../../apps/web/server/routes/robots.txt.get.ts) 与 `llms.txt` 指向的 `/sitemap.xml`，改为轻量 [Sitemap Index](https://developers.google.com/search/docs/crawling-indexing/sitemaps/large-sitemaps)。只列同源根目录下 `/sitemap-{locale}.xml` 的六个绝对地址，语言限定为 `en / zh / ja / ko / es / de`。索引请求不查全库
+2. 子文件只为当前语言生成 `<url>`，只查公开资格、路径、成员关系和可信日期所需字段。沿用 [hreflang 映射](../../packages/shared/src/i18n.ts)，中文用 `zh-Hans`。每条保留所有可用语言的双向链接，周刊按实际已发布语言过滤。不要先构造六语言 XML 再切片，也不在 Web 内常驻六份响应
+3. [Nginx](../../deploy/server/software.ljhboard.cn.conf) 当前只匹配根文件，扩展路径白名单与缓存规则。按语言错开过期时间，同一缓存键用 `proxy_cache_lock` 合并冷请求。该锁不限制跨语言并发。每个 Web 实例一次只生成一份，排队时不占数据库连接，响应交给代理或请求取消后释放资源。限制排队数量和等待时长，超时或查询失败沿用 `503`、`Retry-After`、`no-store`，不缓存残缺 XML
+4. 先部署并逐个验证子文件，再切换根索引。相同数据与索引规则下，新旧 URL 集合应完全相等，六片 `loc` 无重复。发布、补发、撤稿和上下架时清除受影响的全部语言副本，包含 Nginx 和 CDN。不能可靠清除时绕过该层缓存，避免错误时继续返回已撤稿的旧分片
+5. 在隔离环境模拟六语同时失效和同语重复请求，验证实际生成并发为 1，比较 Web 与 PG 的峰值、连接等待和目录响应延迟。异常时先切回原根文件，保留子文件至旧索引缓存过期。向 Search Console 提交分片，按[指定 Sitemap 过滤](https://support.google.com/webmasters/answer/7440203?hl=en)核对各语言收录。页面类型先按路径统计，按语言分片不能直接给出分类型收录率
 
 ### 补齐精选对比与合集入口
 
@@ -84,11 +120,18 @@
 2. 用编辑器、局域网传输、截图录屏等人工标注样本，比较前六项中可完成同一任务的数量，同时记录空结果和响应耗时。保留低 Star 但任务匹配的正例与高 Star 非软件反例
 3. 规则效果不足时再评估同模型向量重排。[数据库迁移](../../db/019-software-wiki-embedding.sql)存储的是 `bytea`，[现有检索](../../apps/web/server/chat-retrieval.ts)在应用内计算相似度。缺失、失效或模型不一致时回到规则排序。首期无需迁移 pgvector，也不在网页请求中生成向量
 
+## P2 · 按使用场景扩充双款对比
+
+12 个至少有两款公开软件的合集共涉及 83 款软件。按合集两两配对并跨合集去重得到 438 对，其中包含互补工具。仅用该名单筛选候选，不自动创建页面
+
+1. 先用站内对比选择或 Search Console 查询确定高频任务，试做 3–5 组 `A vs B`。两款都须公开、通过[实用性审核](github-weekly.md#只收录可独立使用且有实用价值的软件)，且目标用户能用任一款完成同一个具体任务
+2. 人工核验至少一项会改变选择的差异，附官方依据，写明什么情况下选 A 或 B。六语指南齐备后再加入 [curatedComparisons](../../apps/web/src/lib/compare-url.ts)，检查规范地址、合集与双方详情回链、Markdown 和 Sitemap。缺乏独立结论时保留临时对比
+3. 保留原三组九款回归样本。按展现、点击和进入详情或下载的情况决定是否分批扩到 15–30 组。该范围只用于规划，不能为达数量放宽准入。证据失效时撤下精选入口和索引资格
+
 ## 本轮暂缓的建议
 
 | 建议 | 决策与重新评估条件 |
 | --- | --- |
-| 按语言分片 Sitemap | 当前低于 [Google 单文件 50,000 个 URL、未压缩 50 MB 的上限](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap)。语言链接不计作独立 URL。接近容量上限、生成耗时影响服务或确有分语言诊断需求时再分片 |
 | Markdown 开共享缓存 | 独立和协商响应先保留 `private, no-store`。先测源站耗时和访问量。只有能够在换版、换包、撤稿及关联成员变更时清除所有受影响副本，才试验缓存独立公开 `.md`。协商请求继续绕过 [Nginx](../../deploy/server/software.ljhboard.cn.conf) 与 CDN 的 HTML 缓存 |
 | 批量生成 FAQ、加入 SearchAction | [FAQ 富结果](https://developers.google.com/search/updates)和[站点链接搜索框](https://developers.google.com/search/blog/2024/10/sitelinks-search-box)已退出 Google 搜索展示。保留有实际帮助的问答，按可信证据补充安装、离线使用和限制。只标记页面可见且可验证的信息，[软件富结果](https://developers.google.com/search/docs/appearance/structured-data/software-app)所需的评分或评价不能用 Star 代替 |
 | 增加站群 sameAs 和特殊 AI 标记 | [sameAs](https://schema.org/sameAs)只用于明确代表同一实体的页面。新闻站可在相关报道中自然链接详情。[Google 的 AI 搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)说明 Google 搜索忽略 llms.txt，维护该入口的目标是方便读取工具发现内容 |
@@ -102,10 +145,11 @@
 | --- | --- |
 | [单元测试](../../tests/api.test.ts)与 [GEO 测试](../../tests/geo.test.ts) | 覆盖 VS Code、终端模拟器、纯 CLI、形态未知、设备未知和真实系统冲突。翻译后结论不变。冻结时钟验证同步、重放、仅 Star 变化、正文更新、单语翻译更新和换包 |
 | [隔离库](../../tests/catalog.test.ts)与 [MCP 数据测试](../../tests/public-mcp-db.test.ts) | 验证手选和动态合集成员、重复标签、被截断成员、成员下架和重发。当前版本合格包可见，跨仓、旧版本和冲突架构不能误导用户。网页、Markdown 与 MCP 同一文件的事实一致 |
+| [站点地图构建后测试](../../tests/production.test.mjs) | 将根文件直接匹配 `urlset` 的断言改为解析 `sitemapindex`，逐一抓取六个子文件。检查每片语言、规范地址、互链和去重后的并集。模拟英文周刊延迟时无悬空的 `x-default`，补发后所有相关分片更新 |
 | [构建后测试](../../tests/production.test.mjs)与 [MCP 兼容测试](../../tests/public-mcp.test.ts) | 六语言分别核对固定样本的 3/3 首页精选入口、9/9 详情回链和反向路径规范化。覆盖合集、替代品、双款与三款对比。交替请求 HTML、协商 Markdown、HTML，检查独立文档、HEAD、404、语言、缓存和旧客户端连接 |
 | 浏览器与[审计脚本测试](../../tests/audit-geo.test.mjs) | 在浏览器确认设备识别后和站内切换语言后的实际文案。无 JavaScript 时检查正文、来源和静态链接。审计失败指出路径、语言和缺失字段，避免只检查某个字符串是否出现在整份 HTML 中 |
 
-按[路线图发布检查](../roadmaps/software-selection-and-weekly.md#发布检查)执行。先交付 P0 和已有精选入口，再接入安装包证据与同类推荐。发布前后用同一批页面、同长度时间窗口按语言比较以下指标
+按[路线图发布检查](../roadmaps/software-selection-and-weekly.md#发布检查)执行。P0 后优先交付分片与已有精选入口，再接入安装包证据与同类推荐。发布前后用同一批页面、同长度时间窗口按语言比较以下指标
 
 - **搜索**　可索引页面数、实际收录、展现和点击。站点地图条目数单独记录
 - **选型**　详情进入合集或对比的访问比例、前六项中同任务软件数量、下载链接错误率
