@@ -215,7 +215,22 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(detailHtmlRes.headers.get("vary") ?? "", /Accept-Language, Cookie, Accept/i);
   for (const locale of ["en", "zh", "ja", "ko", "es", "de"]) {
     const path = (locale === "en" ? "" : "/" + locale) + "/software/localsend";
-    const md = await fetch(origin + "/md" + path + ".md");
+    const response = await fetch(origin + "/mcp", {
+      method: "POST",
+      headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 2, method: "tools/call",
+        params: { name: "get_software_detail", arguments: { slug: "localsend", locale } },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    const data = response.headers.get("content-type")?.includes("text/event-stream")
+      ? body.match(/^data: (.+)$/m)?.[1] : body;
+    assert.ok(data, body);
+    const { markdownUrl } = JSON.parse(data).result.structuredContent.item;
+    assert.equal(markdownUrl, origin + "/md" + path + ".md");
+    const md = await fetch(markdownUrl);
     assert.equal(md.status, 200);
     assert.match(md.headers.get("content-type"), /^text\/markdown/);
     assert.match(md.headers.get("x-robots-tag"), /noindex/);

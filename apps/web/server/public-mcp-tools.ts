@@ -74,13 +74,15 @@ function hasUniversalMarker(fileName: string) {
 
 function present(row: PublicRow, lang: SupportedLocale, origin: string) {
   const repo = githubRepo(row.repositoryUrl);
+  const path = localizePathname("/software/" + encodeURIComponent(row.slug), lang);
   return {
     slug: row.slug, name: cap(row.displayName.trim() || row.name, 120),
     summary: cap(resolveLocalizedSummary(row, lang), 320),
     category: cap(row.category, 60), tags: row.tags.slice(0, 10).map((tag) => cap(tag, 60)),
     platform: cap(row.platform, 100), license: cap(row.license, 80), version: cap(row.version, 80),
     stars: row.stars, lastPushAt: row.pushedAt,
-    canonicalUrl: new URL(localizePathname("/software/" + encodeURIComponent(row.slug), lang), origin).href,
+    canonicalUrl: new URL(path, origin).href,
+    markdownUrl: new URL("/md" + path + ".md", origin).href,
     repositoryUrl: repo ? "https://github.com/" + repo[1] + "/" + repo[2] : null,
   };
 }

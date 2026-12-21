@@ -113,6 +113,12 @@ test("public MCP tools return only published catalog data and bound upstream pac
   const trending = await call("list_trending_or_categories", { view: "trending", limit: 1 });
   assert.equal(trending.items.length, 1);
   assert.notEqual(trending.items[0].slug, hidden);
+  for (const item of [
+    search.items[0], detail.item, alternatives.collections[0].items[0],
+    download.item, ...compared.items, trending.items[0],
+  ]) {
+    assert.equal(item.markdownUrl, `https://software.example.test/md/software/${item.slug}.md`);
+  }
 
   await t.test("Japanese search finds the displayed English summary", async () => {
     const q = "English-" + run;
