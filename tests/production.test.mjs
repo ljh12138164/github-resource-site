@@ -60,7 +60,7 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.equal((await aiCatalog.json()).entries[0].url, card.remotes[0].url + "/server-card");
   const guide = await fetch(`${origin}/mcp-guide.html`);
   assert.equal(guide.status, 200);
-  assert.match(await guide.text(), /OpenPick MCP/);
+  assert.match(await guide.text(), /SoftRack MCP/);
   const remote = await fetch(`${origin}/mcp`, {
     method: "POST",
     headers: {
@@ -360,17 +360,36 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
 
   const sitemapRes = await fetch(`${origin}/sitemap.xml`);
   assert.equal(sitemapRes.status, 200);
-  const sitemapXml = await sitemapRes.text();
-  assert.match(sitemapXml, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
-  assert.match(sitemapXml, /<urlset/);
-  assert.match(sitemapXml, /\/software\/localsend<\/loc>/);
-  assert.match(sitemapXml, /\/zh\/software\/localsend<\/loc>/);
-  assert.match(sitemapXml, /\/ja\/software\/localsend<\/loc>/);
-  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="zh-Hans"/);
-  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="ja"/);
-  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="ko"/);
-  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="es"/);
-  assert.match(sitemapXml, /xhtml:link rel="alternate" hreflang="de"/);
+  const sitemapIndexXml = await sitemapRes.text();
+  assert.match(sitemapIndexXml, /<sitemapindex/);
+  const shardLocs = Array.from(sitemapIndexXml.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1]);
+  assert.equal(shardLocs.length, 6);
+  const allLocs = new Set();
+  const shardBodies = new Map();
+  for (const loc of shardLocs) {
+    const parsed = new URL(loc);
+    assert.match(parsed.pathname, /^\/sitemap-(en|zh|ja|ko|es|de)\.xml$/);
+    const shardRes = await fetch(`${origin}${parsed.pathname}`);
+    assert.equal(shardRes.status, 200, parsed.pathname);
+    const xml = await shardRes.text();
+    assert.match(xml, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
+    assert.match(xml, /<urlset/);
+    for (const urlMatch of xml.matchAll(/<url>\s*<loc>([^<]+)<\/loc>/g)) {
+      assert.ok(!allLocs.has(urlMatch[1]), `duplicate loc across shards: ${urlMatch[1]}`);
+      allLocs.add(urlMatch[1]);
+    }
+    shardBodies.set(parsed.pathname, xml);
+  }
+  const enShardXml = shardBodies.get("/sitemap-en.xml");
+  assert.match(enShardXml, /\/software\/localsend<\/loc>/);
+  assert.match(shardBodies.get("/sitemap-zh.xml"), /\/zh\/software\/localsend<\/loc>/);
+  assert.match(shardBodies.get("/sitemap-ja.xml"), /\/ja\/software\/localsend<\/loc>/);
+  assert.match(enShardXml, /xhtml:link rel="alternate" hreflang="zh-Hans"/);
+  assert.match(enShardXml, /xhtml:link rel="alternate" hreflang="ja"/);
+  assert.match(enShardXml, /xhtml:link rel="alternate" hreflang="ko"/);
+  assert.match(enShardXml, /xhtml:link rel="alternate" hreflang="es"/);
+  assert.match(enShardXml, /xhtml:link rel="alternate" hreflang="de"/);
+  const sitemapXml = Array.from(shardBodies.values()).join("\n");
 
   const llmsRes = await fetch(`${origin}/llms.txt`);
   assert.equal(llmsRes.status, 200);
@@ -468,6 +487,15 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   const policy = await fetch(`${origin}/about`);
   assert.equal(policy.status, 200);
   assert.match(await policy.text(), /About SoftRack/);
+
+  const trendingRes = await fetch(`${origin}/trending`);
+  assert.equal(trendingRes.status, 200);
+  assert.match(trendingRes.headers.get("cache-control") ?? "", /no-store/);
+  assert.match(await trendingRes.text(), /name="robots" content="noindex, follow"/);
+
+  const weeklyRes = await fetch(`${origin}/weekly`);
+  assert.equal(weeklyRes.status, 200);
+  assert.match(weeklyRes.headers.get("cache-control") ?? "", /no-store/);
   const zhPolicy = await fetch(`${origin}/zh/about`);
   assert.equal(zhPolicy.status, 200);
   assert.match(await zhPolicy.text(), /收录原则与下载校验说明/);

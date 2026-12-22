@@ -21,6 +21,7 @@ import {
 } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
 import { buildCatalogUrl } from "../../src/lib/seo.ts";
+import { buildCompareHref, curatedComparisons } from "../../src/lib/compare-url.ts";
 
 interface LlmsCopy {
   title: string;
@@ -280,7 +281,7 @@ export default defineHandler(async (event) => {
     copy.title,
     "",
     "Markdown: /md" + localizePathname("/software/{slug}", locale) + ".md · Accept: text/markdown",
-    "Markdown: " + ["/collections", "/collections/{slug}", "/compare", "/compare/{a}-vs-{b}", "/compare/{a}-vs-{b}-vs-{c}"]
+    "Markdown: " + ["/collections", "/collections/{slug}", "/compare", "/compare/{a}-vs-{b}", "/compare/{a}-vs-{b}-vs-{c}", "/weekly/{weekStart}"]
       .map((path) => "/md" + localizePathname(path, locale) + ".md").join(" · "),
     "",
     copy.intro,
@@ -299,15 +300,26 @@ export default defineHandler(async (event) => {
     `- [${copy.catalogLabel}](${origin}${localizePathname("/catalog", locale)}): ${copy.catalogDesc}`,
     `- [${copy.collectionsLabel}](${origin}${localizePathname("/collections", locale)}): ${copy.collectionsDesc}`,
     `- [${copy.compareLabel}](${origin}${localizePathname("/compare", locale)}): ${copy.compareDesc}`,
-    ...(!isZh
-      ? [`- [Chinese Edition (简体中文)](${origin}/zh): Full Chinese directory with official release links`]
-      : []),
+    `- [GitHub Trending](${origin}${localizePathname("/trending", locale)}): Daily GitHub trending repositories passing standalone software review`,
+    `- [Weekly Digest](${origin}${localizePathname("/weekly", locale)}): Weekly open-source software digest archive`,
+    `- [Languages](${origin}/): ` + ["en", "zh", "ja", "ko", "es", "de"]
+      .map((code) => `[${LOCALE_CONFIGS[code as SupportedLocale].nativeLabel}](${origin}${localizePathname("/", code as SupportedLocale)})`)
+      .join(" · "),
     `- [${copy.llmsFullLabel}](${origin}${getFeedHref("llms-full", locale)}): ${copy.llmsFullDesc}`,
     `- [${copy.rssLabel}](${origin}${getFeedHref("rss", locale)}): ${copy.rssDesc}`,
     `- [${copy.atomLabel}](${origin}${getFeedHref("atom", locale)}): ${copy.atomDesc}`,
+    `- [Weekly RSS](${origin}/weekly/rss.xml${langSuffix}): Weekly digest RSS 2.0 feed`,
+    `- [Weekly Atom](${origin}/weekly/atom.xml${langSuffix}): Weekly digest Atom 1.0 feed`,
     `- [${copy.sitemapLabel}](${origin}/sitemap.xml): ${copy.sitemapDesc}`,
-    `- [OpenPick MCP](${origin}/mcp-guide.html): Public read-only catalog connection guide`,
+    `- [${isZh ? "软架 SoftRack MCP" : "SoftRack MCP"}](${origin}/mcp-guide.html): Public read-only catalog connection guide`,
     `- [MCP Server Card](${origin}/mcp/server-card): Machine-readable connection metadata`,
+    "",
+    "## Curated Comparisons",
+    "",
+    ...curatedComparisons.map(
+      (entry) =>
+        `- [${entry.slugs.join(" vs ")}](${origin}${buildCompareHref(entry.slugs, locale)}): ${entry.guides[locale] ?? entry.guides.en}`,
+    ),
     "",
     ...(collectionItems.length > 0
       ? [

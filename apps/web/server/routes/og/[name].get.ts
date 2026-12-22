@@ -7,7 +7,7 @@ import {
   queryCatalogStats,
   queryCollectionDetail,
   queryCompareSoftware,
-  querySoftwareDetail,
+  querySoftwareOgSummary,
 } from "../../catalog-queries.ts";
 import { renderOgCardPng, type OgCardPayload } from "../../og-image.ts";
 import { resolvePublicOrigin } from "../../public-origin.ts";
@@ -447,9 +447,9 @@ export default defineHandler(async (event) => {
       }
     }
   } else if (slugSchema.safeParse(baseName).success) {
-    const detail = await querySoftwareDetail(baseName, locale);
-    if (detail) {
-      const { item, packages } = detail;
+    const ogData = await querySoftwareOgSummary(baseName, locale);
+    if (ogData) {
+      const { item, packageCount } = ogData;
       const appName = item.displayName?.trim() || item.name;
       cacheKey = `${locale}:sw:${item.slug}:${item.version}:${item.stars}`;
       payload = {
@@ -477,7 +477,7 @@ export default defineHandler(async (event) => {
           },
           {
             label: copy.swAssets,
-            value: copy.swAssetCount(packages.length || 1),
+            value: copy.swAssetCount(packageCount || 1),
             accent: "verified",
           },
         ],

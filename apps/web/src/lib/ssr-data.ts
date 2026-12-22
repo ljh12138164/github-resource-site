@@ -1,16 +1,31 @@
 import { createContext, useContext } from "react";
+import type { InferResponseType } from "hono/client";
 import type { SupportedLocale } from "@openpick/shared/i18n";
 import type {
+  AdvancedCatalogFilters,
   CatalogStats,
   CollectionDetail,
+  CollectionKind,
   CollectionSummary,
   CompareSoftwareEntry,
   Software,
   SoftwareListItem,
   SoftwarePackage,
 } from "@openpick/shared/software";
+import type { api } from "./api.ts";
 
 export type CatalogSort = "default" | "stars" | "updated" | "clicks" | "trending";
+
+type TrendingBoardPayload = InferResponseType<(typeof api.api.trending)["$get"], 200>;
+type WeeklyArchivePayload = InferResponseType<(typeof api.api.weekly)["$get"], 200>;
+type WeeklyIssuePayload = InferResponseType<(typeof api.api.weekly)[":weekStart"]["$get"], 200>;
+
+export interface CuratedComparisonLink {
+  slugs: string[];
+  href: string;
+  guide: string;
+  names?: string[];
+}
 
 export type InitialPageData =
   | {
@@ -30,16 +45,27 @@ export type InitialPageData =
       page: number;
       pageSize: number;
       totalPages: number;
+      asOf?: string;
       categories: Array<{ name: string; count: number }>;
       tags: Array<{ name: string; count: number }>;
       stats: CatalogStats;
-      query: { q: string; category: string; tag: string; platform: string; sort: CatalogSort; page: number };
+      query: AdvancedCatalogFilters & {
+        q: string;
+        category: string;
+        tag: string;
+        platform: string;
+        sort: CatalogSort;
+        page: number;
+      };
     }
   | {
       route: "detail";
       locale: SupportedLocale;
       item: Software;
       packages: SoftwarePackage[];
+      allPackages?: SoftwarePackage[];
+      collections?: Array<{ slug: string; title: string; kind: CollectionKind }>;
+      curatedComparisons?: CuratedComparisonLink[];
       related: SoftwareListItem[];
       aiSummaryHtml: string;
       readmeHtml: string;
@@ -63,6 +89,25 @@ export type InitialPageData =
       slugs: string[];
       entries: CompareSoftwareEntry[];
       suggestions: SoftwareListItem[];
+      curatedComparisons?: CuratedComparisonLink[];
+      constraints?: AdvancedCatalogFilters;
+      diffOnly?: boolean;
+      asOf?: string;
+    }
+  | {
+      route: "trending";
+      locale: SupportedLocale;
+      data: TrendingBoardPayload;
+    }
+  | {
+      route: "weekly";
+      locale: SupportedLocale;
+      data: WeeklyArchivePayload;
+    }
+  | {
+      route: "weekly-detail";
+      locale: SupportedLocale;
+      issue: WeeklyIssuePayload;
     }
   | {
       route: "chat" | "about";

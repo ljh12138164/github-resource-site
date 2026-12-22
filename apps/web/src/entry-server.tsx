@@ -23,9 +23,21 @@ import {
   SUPPORTED_LOCALES,
   type SupportedLocale,
 } from "@openpick/shared/i18n";
-import { findCategoryBySlug, getCategorySlug } from "@openpick/shared/software";
-import { resolveTagFilter } from "@openpick/shared/taxonomy-i18n";
 import {
+  findCategoryBySlug,
+  getCategorySlug,
+  hasAdvancedCatalogFilters,
+  parseCatalogSearchParams,
+} from "@openpick/shared/software";
+import { resolveTagFilter } from "@openpick/shared/taxonomy-i18n";
+import { mondayIsoDateSchema } from "@openpick/shared/worker";
+import {
+  queryTrendingBoard,
+  queryWeeklyArchive,
+  queryWeeklyIssue,
+} from "@openpick/server-core/weekly-store";
+import {
+  queryAvailableCuratedComparisons,
   queryCatalogStats,
   queryCategoryCounts,
   queryCollectionDetail,
@@ -57,6 +69,9 @@ import {
   buildCompareSeo,
   buildDetailSeo,
   buildNotFoundSeo,
+  buildTrendingSeo,
+  buildWeeklyArchiveSeo,
+  buildWeeklyDetailSeo,
   hasLegacyCatalogQuery,
   type SeoMetadata,
 } from "./lib/seo.ts";
@@ -72,6 +87,9 @@ import collectionsAssets from "./pages/Collections.tsx?assets=client";
 import compareAssets from "./pages/Compare.tsx?assets=client";
 import detailAssets from "./pages/Detail.tsx?assets=client";
 import sitePolicyAssets from "./pages/SitePolicy.tsx?assets=client";
+import trendingAssets from "./pages/Trending.tsx?assets=client";
+import weeklyAssets from "./pages/Weekly.tsx?assets=client";
+import weeklyDetailAssets from "./pages/WeeklyDetail.tsx?assets=client";
 
 const pageAssets = {
   catalog: catalogAssets,
@@ -80,6 +98,9 @@ const pageAssets = {
   collections: collectionsAssets,
   compare: compareAssets,
   detail: detailAssets,
+  trending: trendingAssets,
+  weekly: weeklyAssets,
+  "weekly-detail": weeklyDetailAssets,
   about: sitePolicyAssets,
 } satisfies Record<LoadedPage["route"], typeof clientAssets>;
 
@@ -252,7 +273,7 @@ export default {
       const candidate = extractLocaleFromPathname(pathname.slice(0, -1));
       const isTrailingSlashKnownRoute =
         (candidate.hasPrefix && candidate.strippedPathname === "/") ||
-        /^\/(?:catalog|category\/[^/]+|collections(?:\/[^/]+)?|compare(?:\/[^/]+)?|software\/[^/]+|about|chat)$/.test(
+        /^\/(?:catalog|category\/[^/]+|collections(?:\/[^/]+)?|compare(?:\/[^/]+)?|trending|weekly(?:\/[^/]+)?|software\/[^/]+|about|chat)$/.test(
           candidate.strippedPathname,
         );
       if (isTrailingSlashKnownRoute) {
@@ -263,7 +284,7 @@ export default {
     const { locale, hasPrefix, strippedPathname } = extractLocaleFromPathname(pathname);
     const standalone = pathname.startsWith("/md/") && pathname.endsWith(".md");
     if ((request.method === "GET" || request.method === "HEAD") &&
-        (standalone || (/^\/(?:software\/|(?:collections|compare)(?:\/|$))/.test(strippedPathname) &&
+        (standalone || (/^\/(?:software\/|(?:collections|compare|weekly)(?:\/|$))/.test(strippedPathname) &&
           prefersMarkdown(request.headers.get("accept"))))) {
       const target = extractLocaleFromPathname(standalone ? pathname.slice(3, -3) : pathname);
       const { softwareMarkdown } = await import("../server/software-markdown.ts");
@@ -290,6 +311,7 @@ export default {
 
     const publicHref = `${origin}${url.pathname}${url.search}`;
     let status = 200;
+    let bypassSharedCache = false;
     let initialData: InitialPageData = { route: "not-found", locale, pathname };
     let seo: SeoMetadata = buildNotFoundSeo(origin, publicHref, locale);
 
@@ -322,104 +344,140 @@ export default {
         : "";
       const mappedCategory = isCategoryRoute ? findCategoryBySlug(categorySlugParam) : undefined;
 
-      const q = (url.searchParams.get("q") ?? "").trim();
-      const rawCategory = isCategoryRoute
-        ? mappedCategory ?? "__invalid__"
-        : (url.searchParams.get("category") ?? "");
-      const tag = resolveTagFilter(url.searchParams.get("tag") ?? "");
-      const platform = url.searchParams.get("platform") ?? "";
-      const rawSort = url.searchParams.get("sort");
-      const sort: CatalogSort =
-        rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
-          ? rawSort
-          : "default";
-      const rawPage = url.searchParams.get("page") ?? "1";
-      const requestedPage = Number(rawPage);
-
-      const [categories, tags] = await Promise.all([queryCategoryCounts(), queryTagCounts()]);
-
-      if (!isCategoryRoute && rawCategory && !q) {
-        const legacy = resolveLegacyCatalogFilter(rawCategory, categories, tags);
-        const resolvedCat =
-          legacy.category !== undefined
-            ? legacy.category
-            : categories.some((c) => c.name === rawCategory)
-              ? rawCategory
-              : undefined;
-        const resolvedSlug = resolvedCat ? getCategorySlug(resolvedCat) : undefined;
-        if (resolvedSlug) {
-          const nextUrl = new URL(origin);
-          nextUrl.pathname = localizePathname(`/category/${encodeURIComponent(resolvedSlug)}`, locale);
-          for (const [k, v] of url.searchParams.entries()) {
-            if (k === "category" || (legacy.category !== undefined && k === "page")) continue;
-            nextUrl.searchParams.set(k, v);
-          }
-          if (legacy.tag && !tag) nextUrl.searchParams.set("tag", legacy.tag);
-          return Response.redirect(nextUrl.toString(), 301);
-        }
-        if (legacy.category !== undefined) {
-          const redirectUrl = new URL(url.href);
-          redirectUrl.searchParams.delete("page");
-          if (legacy.category) redirectUrl.searchParams.set("category", legacy.category);
-          else redirectUrl.searchParams.delete("category");
-          if (legacy.tag && !tag) redirectUrl.searchParams.set("tag", legacy.tag);
-          return Response.redirect(`${origin}${pathname}${redirectUrl.search}`, 301);
-        }
+      const rawPageParam = url.searchParams.get("page");
+      const parsedQuery = parseCatalogSearchParams(url.searchParams);
+      // Preserve legacy 404 + noindex, nofollow for invalid/out-of-range page numbers unless another filter param is also invalid.
+      let legacyPage404 = false;
+      if (!parsedQuery.ok && parsedQuery.field === "page") {
+        const withoutPage = new URLSearchParams(url.searchParams);
+        withoutPage.delete("page");
+        const rest = parseCatalogSearchParams(withoutPage);
+        if (rest.ok) legacyPage404 = true;
       }
-
-      if (isCategoryRoute && !mappedCategory) {
+      if (legacyPage404) {
         status = 404;
+      } else if (!parsedQuery.ok) {
+        status = 400;
+        bypassSharedCache = true;
       } else {
-        const [pageResult, stats] = await Promise.all([
-          queryPublishedSoftwarePage({
-            q,
-            category: rawCategory,
-            tag,
-            platform,
-            sort,
-            page: Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1,
-            locale,
-          }),
-          queryCatalogStats(),
-        ]);
+        const advFilters = parsedQuery.value;
+        const hasAdv = hasAdvancedCatalogFilters(advFilters);
+        if (hasAdv) bypassSharedCache = true;
+        const q = advFilters.q ?? "";
+        const rawCategory = isCategoryRoute
+          ? mappedCategory ?? "__invalid__"
+          : (advFilters.category ?? "");
+        const tag = resolveTagFilter(advFilters.tag ?? "");
+        const platform = advFilters.platform ?? "";
+        const sort: CatalogSort = advFilters.sort ?? "default";
+        const rawPage = rawPageParam ?? "1";
+        const requestedPage = advFilters.page ?? 1;
 
-        const invalidCatalog =
-          !/^\d+$/.test(rawPage) ||
-          !Number.isSafeInteger(requestedPage) ||
-          requestedPage < 1 ||
-          requestedPage > pageResult.totalPages ||
-          (rawCategory !== "" && !categories.some(({ name }) => name === rawCategory)) ||
-          (tag !== "" && !tags.some(({ name }) => name === tag)) ||
-          (platform !== "" && !stats.platforms.some(({ name }) => name === platform));
-        if (invalidCatalog) {
+        const [categories, tags] = await Promise.all([queryCategoryCounts(), queryTagCounts()]);
+
+        if (!isCategoryRoute && rawCategory && !q) {
+          const legacy = resolveLegacyCatalogFilter(rawCategory, categories, tags);
+          const resolvedCat =
+            legacy.category !== undefined
+              ? legacy.category
+              : categories.some((c) => c.name === rawCategory)
+                ? rawCategory
+                : undefined;
+          const resolvedSlug = resolvedCat ? getCategorySlug(resolvedCat) : undefined;
+          if (resolvedSlug) {
+            const nextUrl = new URL(origin);
+            nextUrl.pathname = localizePathname(`/category/${encodeURIComponent(resolvedSlug)}`, locale);
+            for (const [k, v] of url.searchParams.entries()) {
+              if (k === "category" || (legacy.category !== undefined && k === "page")) continue;
+              nextUrl.searchParams.set(k, v);
+            }
+            if (legacy.tag && !tag) nextUrl.searchParams.set("tag", legacy.tag);
+            return Response.redirect(nextUrl.toString(), 301);
+          }
+          if (legacy.category !== undefined) {
+            const redirectUrl = new URL(url.href);
+            redirectUrl.searchParams.delete("page");
+            if (legacy.category) redirectUrl.searchParams.set("category", legacy.category);
+            else redirectUrl.searchParams.delete("category");
+            if (legacy.tag && !tag) redirectUrl.searchParams.set("tag", legacy.tag);
+            return Response.redirect(`${origin}${pathname}${redirectUrl.search}`, 301);
+          }
+        }
+
+        if (isCategoryRoute && !mappedCategory) {
           status = 404;
         } else {
-          const categoryCount = rawCategory
-            ? categories.find(({ name }) => name === rawCategory)?.count ?? pageResult.total
-            : undefined;
-          initialData = {
-            route: "catalog",
-            locale,
-            categorySlug: categorySlugParam || undefined,
-            items: pageResult.items,
-            total: pageResult.total,
-            page: pageResult.page,
-            pageSize: pageResult.pageSize,
-            totalPages: pageResult.totalPages,
-            categories,
-            tags,
-            stats,
-            query: { q, category: rawCategory, tag, platform, sort, page: pageResult.page },
-          };
-          seo = buildCatalogSeo(pageResult.items, tag, rawCategory, origin, publicHref, {
-            pathname,
-            locale,
-            query: q,
-            platform,
-            page: pageResult.page,
-            totalPages: pageResult.totalPages,
-            categoryCount,
-          });
+          const [pageResult, stats] = await Promise.all([
+            queryPublishedSoftwarePage({
+              ...advFilters,
+              q,
+              category: rawCategory,
+              tag,
+              platform,
+              sort,
+              page: requestedPage,
+              locale,
+            }),
+            queryCatalogStats(),
+          ]);
+
+          const invalidCatalog =
+            !/^\d+$/.test(rawPage) ||
+            !Number.isSafeInteger(requestedPage) ||
+            requestedPage < 1 ||
+            requestedPage > pageResult.totalPages ||
+            (rawCategory !== "" && !categories.some(({ name }) => name === rawCategory)) ||
+            (tag !== "" && !tags.some(({ name }) => name === tag)) ||
+            (platform !== "" && !stats.platforms.some(({ name }) => name === platform));
+          if (invalidCatalog) {
+            status = 404;
+          } else {
+            const categoryCount = rawCategory
+              ? categories.find(({ name }) => name === rawCategory)?.count ?? pageResult.total
+              : undefined;
+            initialData = {
+              route: "catalog",
+              locale,
+              categorySlug: categorySlugParam || undefined,
+              items: pageResult.items,
+              total: pageResult.total,
+              page: pageResult.page,
+              pageSize: pageResult.pageSize,
+              totalPages: pageResult.totalPages,
+              asOf: pageResult.asOf,
+              categories,
+              tags,
+              stats,
+              query: {
+                q,
+                category: rawCategory,
+                tag,
+                platform,
+                sort,
+                page: pageResult.page,
+                platforms: advFilters.platforms,
+                minStars: advFilters.minStars,
+                license: advFilters.license,
+                pushedWithin: advFilters.pushedWithin,
+                ui: advFilters.ui,
+                os: advFilters.os,
+                arch: advFilters.arch,
+                formats: advFilters.formats,
+                official: advFilters.official,
+                sha256: advFilters.sha256,
+              },
+            };
+            seo = buildCatalogSeo(pageResult.items, tag, rawCategory, origin, publicHref, {
+              pathname,
+              locale,
+              query: q,
+              platform,
+              page: pageResult.page,
+              totalPages: pageResult.totalPages,
+              categoryCount,
+              hasAdvancedFilters: hasAdv,
+            });
+          }
         }
       }
     } else if (strippedPathname === "/collections") {
@@ -451,17 +509,56 @@ export default {
         ? strippedPathname.slice("/compare/".length).replace(/\/+$/, "")
         : "";
       const slugs = parseComparePairParam(pairParam);
-      const [entries, suggestions] = await Promise.all([
+      const viewParams = new URLSearchParams(url.searchParams);
+      const diffOnly = viewParams.get("diff") === "1";
+      viewParams.delete("diff");
+      const parsedConstraints = parseCatalogSearchParams(viewParams, { allowLegacyPlatform: false });
+      const constraints = parsedConstraints.ok ? parsedConstraints.value : {};
+      if (diffOnly || hasAdvancedCatalogFilters(constraints)) bypassSharedCache = true;
+      const [entries, suggestions, curatedList] = await Promise.all([
         slugs.length > 0 ? queryCompareSoftware(slugs, locale) : Promise.resolve([]),
         queryPublishedSoftware({ sort: "default", limit: 24, locale }),
+        queryAvailableCuratedComparisons(locale),
       ]);
       if (strippedPathname !== "/compare" && (slugs.length < 2 || entries.length !== slugs.length)) {
         status = 404;
       } else {
         const canonicalPath = buildCompareHref(slugs, locale);
         if (pathname !== canonicalPath) return Response.redirect(`${origin}${canonicalPath}${url.search}`, 301);
-        initialData = { route: "compare", locale, slugs, entries, suggestions };
+        initialData = {
+          route: "compare",
+          locale,
+          slugs,
+          entries,
+          suggestions,
+          curatedComparisons: curatedList,
+          constraints,
+          diffOnly,
+          asOf: entries[0]?.asOf ?? new Date().toISOString(),
+        };
         seo = buildCompareSeo(entries, origin, slugs, locale);
+      }
+    } else if (strippedPathname === "/trending") {
+      bypassSharedCache = true;
+      const data = await queryTrendingBoard(locale);
+      initialData = { route: "trending", locale, data };
+      seo = buildTrendingSeo(origin, locale);
+    } else if (strippedPathname === "/weekly") {
+      bypassSharedCache = true;
+      const rawPage = url.searchParams.get("page") ?? "1";
+      const page = /^\d+$/.test(rawPage) ? Math.max(1, Number(rawPage)) : 1;
+      const data = await queryWeeklyArchive(locale, page, 12);
+      initialData = { route: "weekly", locale, data };
+      seo = buildWeeklyArchiveSeo(data.items, origin, locale, data.page);
+    } else if (strippedPathname.startsWith("/weekly/")) {
+      bypassSharedCache = true;
+      const weekStart = decodeURIComponent(strippedPathname.slice("/weekly/".length)).replace(/\/+$/, "");
+      const issue = mondayIsoDateSchema.safeParse(weekStart).success ? await queryWeeklyIssue(weekStart, locale) : null;
+      if (issue) {
+        initialData = { route: "weekly-detail", locale, issue };
+        seo = buildWeeklyDetailSeo(issue, origin, locale);
+      } else {
+        status = 404;
       }
     } else if (strippedPathname === "/about") {
       initialData = { route: "about", locale };
@@ -549,6 +646,9 @@ export default {
           locale,
           item: { ...detail.item, readme: "", aiSummary: "", releaseNotes: "", releaseNotesSummary: "" },
           packages: detail.packages,
+          allPackages: detail.allPackages,
+          collections: detail.collections,
+          curatedComparisons: detail.curatedComparisons,
           related,
           aiSummaryHtml: detail.aiSummaryHtml,
           readmeHtml: detail.readmeHtml,
@@ -599,13 +699,13 @@ export default {
     if (status === 200 && assetTags.earlyHintsLink) {
       responseHeaders.link = assetTags.earlyHintsLink;
     }
-    if (status === 200 && ["detail", "collections", "collection-detail", "compare"].includes(initialData.route)) {
+    if (status === 200 && ["detail", "collections", "collection-detail", "compare", "weekly-detail"].includes(initialData.route)) {
       const detailPath = new URL(seo.canonicalUrl).pathname;
       const alternate = '</md' + detailPath + '.md>; rel="alternate"; type="text/markdown"';
       responseHeaders.link = [responseHeaders.link, alternate].filter(Boolean).join(", ");
       responseHeaders.vary = [responseHeaders.vary, "Accept"].filter(Boolean).join(", ");
     }
-    if (status >= 400) {
+    if (status >= 400 || bypassSharedCache) {
       responseHeaders["cache-control"] = "no-store";
     } else if (strippedPathname.startsWith("/software/")) {
       responseHeaders["cache-control"] = "public, max-age=0, s-maxage=1800, stale-while-revalidate=86400";

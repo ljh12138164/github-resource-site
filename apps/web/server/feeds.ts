@@ -9,6 +9,7 @@ import {
 import { getCategoryLabel, type SoftwareTranslations } from "@openpick/shared/software";
 import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { db, software } from "@openpick/server-core/db";
+import type { WeeklyArchiveEntry } from "@openpick/server-core/weekly-store";
 import { resolveLocalizedSummary } from "./catalog-queries.ts";
 
 export interface FeedEntry {
@@ -296,6 +297,95 @@ export function buildAtomXml(
     `  <subtitle>${escapeXml(copy.description)}</subtitle>`,
     `  <link href="${escapeXml(selfUrl)}" rel="self" type="application/atom+xml" />`,
     `  <link href="${escapeXml(siteLink)}" rel="alternate" type="text/html" />`,
+    `  <updated>${latestDate.toISOString()}</updated>`,
+    ...entryNodes,
+    "</feed>",
+    "",
+  ].join("\n");
+}
+
+const WEEKLY_FEED_TITLES: Record<SupportedLocale, { title: string; desc: string }> = {
+  zh: { title: "软架 SoftRack · 开源软件周刊", desc: "每周汇总仍公开且通过审核的 GitHub 日榜开源软件与新收录。" },
+  en: { title: "SoftRack · Weekly Open-Source Digest", desc: "Weekly roundup of reviewed GitHub trending open-source software and new additions." },
+  ja: { title: "SoftRack · オープンソース週報", desc: "毎週の GitHub トレンドから審査済みオープンソースソフトを厳選して配信します。" },
+  ko: { title: "SoftRack · 오픈소스 주간 요약", desc: "매주 검토를 통과한 GitHub 트렌딩 오픈소스 소프트웨어와 신규 항목을 정리합니다." },
+  es: { title: "SoftRack · Resumen Semanal Open Source", desc: "Resumen semanal de software libre revisado en las tendencias de GitHub." },
+  de: { title: "SoftRack · Open-Source-Wochenübersicht", desc: "Wöchentliche Übersicht geprüfter Open-Source-Software aus den GitHub-Trends." },
+};
+
+export function buildWeeklyRssXml(
+  origin: string,
+  entries: readonly WeeklyArchiveEntry[],
+  locale: SupportedLocale = "en",
+): string {
+  const copy = WEEKLY_FEED_TITLES[locale] ?? WEEKLY_FEED_TITLES.en;
+  const now = new Date();
+  const latestDate = entries.length ? safeIsoDate(entries[0]?.publishedAt, now) : now;
+  const langSuffix = locale === "en" ? "" : `?lang=${locale}`;
+  const selfUrl = `${origin}/weekly/rss.xml${langSuffix}`;
+  const archiveLink = `${origin}${localizePathname("/weekly", locale)}`;
+  const itemsXml = entries.map((item) => {
+    const link = `${origin}${localizePathname(`/weekly/${encodeURIComponent(item.weekStart)}`, locale)}`;
+    return [
+      "    <item>",
+      `      <title>${escapeXml(item.title)}</title>`,
+      `      <link>${escapeXml(link)}</link>`,
+      `      <guid isPermaLink="true">${escapeXml(link)}</guid>`,
+      `      <pubDate>${safeIsoDate(item.publishedAt, now).toUTCString()}</pubDate>`,
+      `      <description>${escapeXml(item.intro)}</description>`,
+      "    </item>",
+    ].join("\n");
+  });
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    "  <channel>",
+    `    <title>${escapeXml(copy.title)}</title>`,
+    `    <link>${escapeXml(archiveLink)}</link>`,
+    `    <atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml" />`,
+    `    <description>${escapeXml(copy.desc)}</description>`,
+    `    <language>${LOCALE_CONFIGS[locale].htmlLang}</language>`,
+    `    <lastBuildDate>${latestDate.toUTCString()}</lastBuildDate>`,
+    ...itemsXml,
+    "  </channel>",
+    "</rss>",
+    "",
+  ].join("\n");
+}
+
+export function buildWeeklyAtomXml(
+  origin: string,
+  entries: readonly WeeklyArchiveEntry[],
+  locale: SupportedLocale = "en",
+): string {
+  const copy = WEEKLY_FEED_TITLES[locale] ?? WEEKLY_FEED_TITLES.en;
+  const now = new Date();
+  const latestDate = entries.length ? safeIsoDate(entries[0]?.publishedAt, now) : now;
+  const langSuffix = locale === "en" ? "" : `?lang=${locale}`;
+  const selfUrl = `${origin}/weekly/atom.xml${langSuffix}`;
+  const archiveLink = `${origin}${localizePathname("/weekly", locale)}`;
+  const entryNodes = entries.map((item) => {
+    const link = `${origin}${localizePathname(`/weekly/${encodeURIComponent(item.weekStart)}`, locale)}`;
+    return [
+      "  <entry>",
+      `    <id>${escapeXml(link)}</id>`,
+      `    <title>${escapeXml(item.title)}</title>`,
+      `    <link href="${escapeXml(link)}" rel="alternate" type="text/html" />`,
+      `    <updated>${safeIsoDate(item.publishedAt, now).toISOString()}</updated>`,
+      `    <summary type="text">${escapeXml(item.intro)}</summary>`,
+      "  </entry>",
+    ].join("\n");
+  });
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${LOCALE_CONFIGS[locale].htmlLang}">`,
+    `  <id>${escapeXml(archiveLink)}</id>`,
+    `  <title>${escapeXml(copy.title)}</title>`,
+    `  <subtitle>${escapeXml(copy.desc)}</subtitle>`,
+    `  <link href="${escapeXml(selfUrl)}" rel="self" type="application/atom+xml" />`,
+    `  <link href="${escapeXml(archiveLink)}" rel="alternate" type="text/html" />`,
     `  <updated>${latestDate.toISOString()}</updated>`,
     ...entryNodes,
     "</feed>",

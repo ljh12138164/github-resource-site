@@ -2,7 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { collections, db, software, softwareDailyClicks, softwarePackages } from "@openpick/server-core/db";
-import { localizePathname, type SupportedLocale } from "@openpick/shared/i18n";
+import { localizePathname, markdownHref, type SupportedLocale } from "@openpick/shared/i18n";
+import {
+  archSatisfiesRequest,
+  hasUniversalMarker,
+  parseCanonicalGithubRepo,
+  verifyReleasePackageEvidence,
+} from "@openpick/shared/release-packages";
 import { findCatalogCategory, localeParamSchema, slugSchema } from "@openpick/shared/software";
 import { localizedSummaryProjection, resolveLocalizedSummary } from "./catalog-queries.ts";
 import { buildCompareHref, MAX_COMPARE_ITEMS } from "../src/lib/compare-url.ts";
@@ -39,42 +45,8 @@ type PublicRow = Pick<
   "platform" | "license" | "version" | "stars" | "repositoryUrl" | "pushedAt"
 > & { localizedSummary: string | null; enSummary: string | null };
 
-function githubPath(rawUrl: string) {
-  try {
-    const url = new URL(rawUrl);
-    if (url.origin !== "https://github.com" || url.username || url.password || url.search || url.hash) return null;
-    return url.pathname;
-  } catch {
-    return null;
-  }
-}
-
-function githubRepo(rawUrl: string) {
-  return /^\/([a-z\d-]+)\/([a-z\d_.-]+)\/?$/i.exec(githubPath(rawUrl) ?? "");
-}
-
-export function isProjectReleaseAsset(repositoryUrl: string, assetUrl: string): boolean {
-  const repo = githubRepo(repositoryUrl);
-  const path = githubPath(assetUrl);
-  if (!repo || !path) return false;
-  const [, owner, name, releases, download, ...assets] = path.split("/");
-  try {
-    return owner?.toLowerCase() === repo[1]!.toLowerCase() &&
-      name?.toLowerCase() === repo[2]!.toLowerCase() &&
-      releases === "releases" && download === "download" && assets.length >= 2 &&
-      assets.every((part) => Boolean(part) && !/[\x00-\x1f\x7f\\]/.test(decodeURIComponent(part)));
-  } catch {
-    return false;
-  }
-}
-
-function hasUniversalMarker(fileName: string) {
-  return /(?:^|[-_. ])(?:universal2?|all-arch)(?=$|[-_. ])/i.test(fileName) &&
-    !/(?:^|[-_. ])(?:x64|amd64|x86|i[3-6]86|win32|win64|arm(?:[-_]?(?:32|64)|v[67]|hf|el)?|armeabi|aarch64|apple-silicon|riscv64|ia32|avx2|avx512)(?=$|[-_. ])/i.test(fileName);
-}
-
 function present(row: PublicRow, lang: SupportedLocale, origin: string) {
-  const repo = githubRepo(row.repositoryUrl);
+  const repo = parseCanonicalGithubRepo(row.repositoryUrl);
   const path = localizePathname("/software/" + encodeURIComponent(row.slug), lang);
   return {
     slug: row.slug, name: cap(row.displayName.trim() || row.name, 120),
@@ -83,8 +55,8 @@ function present(row: PublicRow, lang: SupportedLocale, origin: string) {
     platform: cap(row.platform, 100), license: cap(row.license, 80), version: cap(row.version, 80),
     stars: row.stars, lastPushAt: row.pushedAt,
     canonicalUrl: new URL(path, origin).href,
-    markdownUrl: new URL("/md" + path + ".md", origin).href,
-    repositoryUrl: repo ? "https://github.com/" + repo[1] + "/" + repo[2] : null,
+    markdownUrl: new URL(markdownHref(path), origin).href,
+    repositoryUrl: repo ? repo.url : null,
   };
 }
 
@@ -214,27 +186,26 @@ export function registerPublicTools(server: McpServer, origin: string) {
     const item = present(row, lang, origin);
     const pkg = softwarePackages;
     const archOrder = arch ? [sql`CASE WHEN ${pkg.arch} = ${arch} THEN 1 ELSE 0 END DESC`] : [];
+    // Verify all current-version OS packages before limiting so invalid entries never crowd out valid ones.
     const candidates = await tx.select({
       version: pkg.version, os: pkg.os, arch: pkg.arch, format: pkg.format,
       fileName: pkg.fileName, sizeLabel: pkg.sizeLabel, officialUrl: pkg.officialUrl, sha256: pkg.sha256,
     }).from(pkg).where(and(
       eq(pkg.softwareId, row.id), eq(pkg.version, row.version), eq(pkg.os, os),
-      arch ? or(eq(pkg.arch, arch), eq(pkg.arch, "universal")) : undefined,
-    )).orderBy(...archOrder, asc(pkg.fileName), asc(pkg.id)).limit(32);
-    const packages = candidates.filter((candidate) => {
-      if (!isProjectReleaseAsset(row.repositoryUrl, candidate.officialUrl)) return false;
-      // Import can use "universal" for unnamed macOS DMGs; that is not compatibility evidence.
-      return !arch || candidate.arch !== "universal" ||
-        ((arch === "universal" || arch === "x64" || arch === "arm64") && hasUniversalMarker(candidate.fileName));
-    })
-      .slice(0, 8).map((candidate) => ({
-        version: cap(candidate.version, 80), os: candidate.os, arch: cap(candidate.arch, 24),
+    )).orderBy(...archOrder, asc(pkg.fileName), asc(pkg.id));
+    const packages = candidates.flatMap((candidate) => {
+      const ev = verifyReleasePackageEvidence(row.repositoryUrl, row.version, candidate);
+      if (!ev.validSource) return [];
+      if (arch && !archSatisfiesRequest(ev.verifiedArch, arch)) return [];
+      return [{
+        version: cap(candidate.version, 80), os: candidate.os, arch: cap(ev.verifiedArch ?? candidate.arch, 24),
         format: cap(candidate.format, 40), fileName: cap(candidate.fileName, 256),
         size: cap(candidate.sizeLabel, 40), url: candidate.officialUrl,
-        architectureEvidence: !candidate.arch || (candidate.arch === "universal" && !hasUniversalMarker(candidate.fileName))
+        architectureEvidence: !ev.verifiedArch || (ev.verifiedArch === "universal" && !hasUniversalMarker(candidate.fileName))
           ? "unknown" : "catalog-metadata",
-        sha256: /^[a-f0-9]{64}$/i.test(candidate.sha256) ? candidate.sha256.toLowerCase() : null,
-      }));
+        sha256: ev.sha256,
+      }];
+    }).slice(0, 8);
     return { item, packages, upstreamReleasesUrl: item.repositoryUrl ? item.repositoryUrl + "/releases" : null };
   }));
 

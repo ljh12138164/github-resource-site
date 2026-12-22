@@ -9,6 +9,9 @@
     "./db": "./src/db.ts",
     "./github": "./src/github.ts",
     "./embedding": "./src/embedding.ts",
+    "./rss-trending": "./src/rss-trending.ts",
+    "./weekly-store": "./src/weekly-store.ts",
+    "./weekly-writer": "./src/weekly-writer.ts",
     "./wiki": "./src/wiki.ts",
     "./summarize": "./src/summarize.ts",
     "./phoenix-trace": "./src/phoenix-trace.ts"

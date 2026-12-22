@@ -3,17 +3,27 @@ import { Hono } from "hono";
 import type { Context, Next } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { zValidator } from "@hono/zod-validator";
+import { z } from "zod";
 import {
-  catalogQuery,
   compareQuery,
   downloadQuery,
   langQuery,
+  parseCatalogSearchParams,
   slugParam,
 } from "@openpick/shared/software";
 import {
+  mondayIsoDateSchema,
+  weeklyListQuery,
+  weeklyWeekStartParam,
+} from "@openpick/shared/worker";
+import {
+  queryTrendingBoard,
+  queryWeeklyArchive,
+  queryWeeklyIssue,
+} from "@openpick/server-core/weekly-store";
+import {
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  upsertPackagesList,
   verifyBearerToken,
 } from "@openpick/server-core/catalog-store";
 import { db, software, softwarePackages } from "@openpick/server-core/db";
@@ -35,7 +45,6 @@ import { handleMcpRequest } from "./mcp.ts";
 export {
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  upsertPackagesList,
   verifyBearerToken,
 };
 
@@ -46,6 +55,27 @@ const localAdminOnly = async (c: Context, next: Next) => {
 
 const adminAuth = bearerAuth({
   verifyToken: (token) => verifyBearerToken(token, process.env.ADMIN_TOKEN),
+});
+
+const catalogQueryWire = z.object({
+  q: z.union([z.string(), z.array(z.string())]).optional(),
+  category: z.union([z.string(), z.array(z.string())]).optional(),
+  tag: z.union([z.string(), z.array(z.string())]).optional(),
+  platform: z.union([z.string(), z.array(z.string())]).optional(),
+  platforms: z.union([z.string(), z.array(z.string())]).optional(),
+  minStars: z.union([z.string(), z.array(z.string())]).optional(),
+  license: z.union([z.string(), z.array(z.string())]).optional(),
+  pushedWithin: z.union([z.string(), z.array(z.string())]).optional(),
+  ui: z.union([z.string(), z.array(z.string())]).optional(),
+  os: z.union([z.string(), z.array(z.string())]).optional(),
+  arch: z.union([z.string(), z.array(z.string())]).optional(),
+  formats: z.union([z.string(), z.array(z.string())]).optional(),
+  official: z.union([z.string(), z.array(z.string())]).optional(),
+  sha256: z.union([z.string(), z.array(z.string())]).optional(),
+  sort: z.union([z.string(), z.array(z.string())]).optional(),
+  page: z.union([z.string(), z.array(z.string())]).optional(),
+  limit: z.union([z.string(), z.array(z.string())]).optional(),
+  lang: z.union([z.string(), z.array(z.string())]).optional(),
 });
 
 export const catalog = new Hono()
@@ -82,8 +112,24 @@ export const catalog = new Hono()
     const items = await queryCompareSoftware(slugs, lang ?? "zh");
     return c.json({ items }, 200);
   })
-  .get("/software", zValidator("query", catalogQuery), async (c) => {
-    const query = c.req.valid("query");
+  .get("/software", zValidator("query", catalogQueryWire, (result, c) => {
+    if (!result.success) return c.json({ error: "Invalid query parameter" }, 400);
+    return undefined;
+  }), async (c) => {
+    const rawWire = c.req.valid("query");
+    const params = new URLSearchParams();
+    for (const [key, val] of Object.entries(rawWire)) {
+      if (Array.isArray(val)) {
+        for (const item of val) params.append(key, item);
+      } else if (val !== undefined) {
+        params.append(key, val);
+      }
+    }
+    const parsed = parseCatalogSearchParams(params);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.message, field: parsed.field }, 400);
+    }
+    const query = parsed.value;
     const pageData = await queryPublishedSoftwarePage({
       ...query,
       locale: query.lang ?? "zh",
@@ -91,6 +137,55 @@ export const catalog = new Hono()
     });
     return c.json(pageData, 200);
   })
+  .get(
+    "/trending",
+    zValidator("query", langQuery, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid lang parameter", field: "lang" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const { lang } = c.req.valid("query");
+      const data = await queryTrendingBoard(lang ?? "zh");
+      return c.json(data, 200, { "Cache-Control": "no-store" });
+    },
+  )
+  .get(
+    "/weekly",
+    zValidator("query", weeklyListQuery, (result, c) => {
+      if (!result.success) {
+        const field = String(result.error.issues[0]?.path[0] ?? "query");
+        return c.json({ error: `Invalid ${field} parameter`, field }, 400);
+      }
+      return undefined;
+    }),
+    async (c) => {
+      const { lang, page: rawPage } = c.req.valid("query");
+      const page = rawPage ? Number(rawPage) : 1;
+      const data = await queryWeeklyArchive(lang ?? "zh", page, 12);
+      return c.json(data, 200, { "Cache-Control": "no-store" });
+    },
+  )
+  .get(
+    "/weekly/:weekStart",
+    zValidator("param", weeklyWeekStartParam, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid weekStart parameter", field: "weekStart" }, 400);
+      return undefined;
+    }),
+    zValidator("query", langQuery, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid lang parameter", field: "lang" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const { weekStart } = c.req.valid("param");
+      const { lang } = c.req.valid("query");
+      if (!mondayIsoDateSchema.safeParse(weekStart).success) {
+        return c.json({ error: "Invalid weekStart parameter", field: "weekStart" }, 400);
+      }
+      const issue = await queryWeeklyIssue(weekStart, lang ?? "zh");
+      if (!issue) return c.json({ error: "Weekly issue not found" }, 404, { "Cache-Control": "no-store" });
+      return c.json(issue, 200, { "Cache-Control": "no-store" });
+    },
+  )
   .get("/software/:slug", zValidator("param", slugParam), zValidator("query", langQuery), async (c) => {
     const { slug } = c.req.valid("param");
     const { lang } = c.req.valid("query");

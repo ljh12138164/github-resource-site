@@ -1,5 +1,8 @@
-import { closeDb } from "@openpick/server-core/db";
+import path from "node:path";
+import { closeDb, weeklyJobs } from "@openpick/server-core/db";
+import { sql } from "drizzle-orm";
 import type { WorkerConfig } from "./config.ts";
+import { runSizeRecheckBatch } from "./discover.ts";
 import { workerLogger } from "./logger.ts";
 import { runDryRunReview } from "./review.ts";
 import { WorkerStateDb } from "./state-db.ts";
@@ -10,6 +13,7 @@ import {
   runBackgroundMaintenanceOnce,
   runWorkerSweep,
 } from "./tasks.ts";
+import { runOneWeeklyJob } from "./weekly-consumer.ts";
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -46,6 +50,39 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
 
   if (config.reviewDryRun) {
     await runDryRunReview(config, isStopping);
+    return 0;
+  }
+
+  if (process.argv.includes("--size-recheck")) {
+    const { db } = await import("@openpick/server-core/db");
+    const { REVIEW_POLICY_VERSION } = await import("@openpick/server-core/summarize");
+    const res = await runSizeRecheckBatch({
+      cachePath: path.join(config.reviewOutDir, "ai-discover-cache.jsonl"),
+      progressPath: path.join(config.reviewOutDir, "size-recheck-progress.json"),
+      limit: 20,
+      signal,
+      enqueue: async (entry) => {
+        await db()
+          .insert(weeklyJobs)
+          .values({
+            jobKey: `review/${entry.githubRepoId}/${REVIEW_POLICY_VERSION}/size_recheck`,
+            kind: "review",
+            status: "queued",
+            dueAt: sql`now()`,
+            deadline: null,
+            nextAttemptAt: sql`now()`,
+            attemptLimit: 3,
+            payload: {
+              repoId: String(entry.githubRepoId),
+              fullName: entry.fullName,
+              source: "size_recheck",
+              policyVersion: REVIEW_POLICY_VERSION,
+            },
+          })
+          .onConflictDoNothing({ target: weeklyJobs.jobKey });
+      },
+    });
+    workerLogger.info("discover", "size-recheck batch completed", res);
     return 0;
   }
 
@@ -111,8 +148,36 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
   let bgPackagesSynced = 0;
 
   let maintenanceLoopPromise: Promise<void> | null = null;
+  let weeklyLoopPromise: Promise<void> | null = null;
 
   const isLoopStopping = () => signal.aborted || loopController.signal.aborted;
+  const weeklyEnabled =
+    isDaemonConcurrent &&
+    !config.dryRun &&
+    !config.reviewDryRun &&
+    (process.argv.includes("--weekly") || process.env.WEEKLY_CONSUMER_ENABLED === "1");
+
+  if (weeklyEnabled) {
+    weeklyLoopPromise = (async () => {
+      workerLogger.info("weekly", "opt-in weekly consumer loop started");
+      while (!isLoopStopping()) {
+        try {
+          const worked = await runOneWeeklyJob({
+            siteUrl: config.siteUrl,
+            workerToken: config.workerToken,
+            signal: loopController.signal,
+          });
+          if (!worked) await abortableSleep(30_000, loopController.signal);
+        } catch (error) {
+          if (isLoopStopping()) break;
+          workerLogger.warn("weekly", "weekly consumer cycle failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          await abortableSleep(30_000, loopController.signal);
+        }
+      }
+    })();
+  }
 
   if (isDaemonConcurrent) {
     maintenanceLoopPromise = (async () => {
@@ -215,6 +280,7 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
     loopController.abort();
     await Promise.allSettled([
       maintenanceLoopPromise ?? Promise.resolve(),
+      weeklyLoopPromise ?? Promise.resolve(),
     ]);
     workerStatus.setPhase("stopped");
     if (ownsStateDb) {

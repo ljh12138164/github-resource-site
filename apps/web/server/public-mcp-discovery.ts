@@ -1,6 +1,6 @@
 export const OPENPICK_MCP_ID = {
   name: "cn.ljhboard.software/openpick",
-  title: "OpenPick (SoftRack)",
+  title: "SoftRack",
   version: "1.0.0",
   description: "Read-only discovery, comparison and official downloads for published open-source software.",
 } as const;

@@ -1,4 +1,5 @@
 import type { SupportedLocale } from "@openpick/shared/i18n";
+import { extractExplicitSupportedOs, isGenericCrossPlatformLabel } from "@openpick/shared/selection";
 import type { SoftwarePackage } from "@openpick/shared/software";
 
 export type DeviceOs = "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "Unknown";
@@ -131,11 +132,20 @@ export async function detectClientDevice(locale: SupportedLocale = "zh"): Promis
   }
 }
 
-export function platformMatchesDevice(platformField: string, os: DeviceOs): boolean | null {
+/** Return true (explicitly supported), false (explicit mismatch), or null (unknown / generic cross-platform). */
+export function platformMatchesDevice(
+  platformField: string,
+  os: DeviceOs,
+  supportedOs?: readonly string[] | null,
+): boolean | null {
   if (os === "Unknown") return null;
-  const hay = platformField.toLowerCase();
-  if (os === "macOS") return hay.includes("mac");
-  return hay.includes(os.toLowerCase());
+  if (supportedOs && supportedOs.length > 0) {
+    return supportedOs.some((entry) => entry.toLowerCase() === os.toLowerCase());
+  }
+  if (isGenericCrossPlatformLabel(platformField)) return null;
+  const explicit = extractExplicitSupportedOs(platformField);
+  if (!explicit.length) return null;
+  return explicit.some((entry) => entry.toLowerCase() === os.toLowerCase());
 }
 
 function scorePackageForDevice(pkg: SoftwarePackage, device: DetectedDevice): number {

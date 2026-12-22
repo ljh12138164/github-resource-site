@@ -667,7 +667,9 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   const appSchema = detailSeo.jsonLd[0] as Record<string, unknown>;
   assert.equal(appSchema.url, `${origin}/zh/software/localsend`);
   assert.equal(appSchema.screenshot, "https://raw.githubusercontent.com/localsend/localsend/HEAD/shot.png");
-  assert.equal(appSchema.dateModified, "2026-11-22T04:48:16.224Z");
+  assert.equal(appSchema.dateModified, undefined);
+  const datedSeo = buildDetailSeo({ ...detailSample, contentModifiedAt: "2026-12-01T00:00:00.000Z" }, [], origin, "zh");
+  assert.equal((datedSeo.jsonLd[0] as Record<string, unknown>).dateModified, "2026-12-01T00:00:00.000Z");
   const breadcrumb = detailSeo.jsonLd[1] as { itemListElement: Array<{ item: string }> };
   assert.equal(breadcrumb.itemListElement[1]?.item, `${origin}/zh/category/file-transfer`);
   assert.equal(appSchema.applicationCategory, "UtilitiesApplication");
@@ -944,13 +946,33 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   process.env.CLOUDFLARE_API_TOKEN = "cf-purge-test-token";
   process.env.CLOUDFLARE_ZONE_ID = "zone-12345";
   try {
+    const {
+      buildCloudflarePurgeUrls,
+      buildWeeklyPurgeUrls,
+      CF_PURGE_BATCH_SIZE,
+      purgeCloudflareFiles,
+    } = await import("../apps/web/server/search-push.ts");
     const calls: Array<{ url: string; body: string }> = [];
     const mockFetch = (async (input, init) => {
-      calls.push({ url: String(input), body: String(init?.body ?? "") });
+      const url = String(input);
+      calls.push({ url, body: String(init?.body ?? "") });
+      if (url.includes("/purge_cache")) {
+        return new Response(JSON.stringify({ success: true, errors: [] }), { status: 200 });
+      }
       return new Response("ok", { status: 200 });
     }) as typeof fetch;
-    const res = await pushUrlsToSearchEngines([`${origin}/software/localsend`], origin, mockFetch);
+    const res = await pushUrlsToSearchEngines(
+      [`${origin}/software/localsend`],
+      origin,
+      mockFetch,
+      {
+        collectionSlugs: ["lan-transfer"],
+        comparePairs: ["altersend-vs-flyingcarpet-vs-localsend"],
+      },
+    );
     assert.equal(res.cloudflare?.ok, true);
+    assert.equal(res.cloudflare?.batchCount, 1);
+    assert.equal(res.cloudflare?.failedBatches, 0);
     assert.equal(res.baidu?.ok, true);
     assert.equal(res.indexNow?.ok, true);
     const cfCall = calls.find((c) => c.url === "https://api.cloudflare.com/client/v4/zones/zone-12345/purge_cache");
@@ -958,8 +980,50 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     const cfFiles = (JSON.parse(cfCall.body) as { files: string[] }).files;
     assert.ok(cfFiles.includes(`${origin}/software/localsend`));
     assert.ok(cfFiles.includes(`${origin}/zh/software/localsend`));
+    assert.ok(cfFiles.includes(`${origin}/og/localsend.png`));
+    assert.ok(cfFiles.includes(`${origin}/og/localsend.png?lang=zh`));
+    assert.ok(cfFiles.includes(`${origin}/og/localsend.png?lang=ja`));
+    assert.ok(cfFiles.includes(`${origin}/zh/collections/lan-transfer`));
+    assert.ok(cfFiles.includes(`${origin}/og/collection-lan-transfer.png?lang=zh`));
+    assert.ok(cfFiles.includes(`${origin}/zh/compare/altersend-vs-flyingcarpet-vs-localsend`));
+    assert.ok(cfFiles.includes(`${origin}/og/compare-altersend-vs-flyingcarpet-vs-localsend.png?lang=zh`));
+    assert.ok(cfFiles.includes(`${origin}/sitemap.xml`));
+    assert.ok(cfFiles.includes(`${origin}/sitemap-zh.xml`));
+    assert.ok(cfFiles.includes(`${origin}/sitemap-en.xml`));
     assert.ok(cfFiles.includes(`${origin}/rss.xml`));
+    assert.ok(cfFiles.includes(`${origin}/atom.xml`));
     assert.ok(cfFiles.includes(`${origin}/llms-full.txt`));
+    assert.equal(CF_PURGE_BATCH_SIZE, 100);
+
+    // Weekly purge includes root sitemap, 6 locale shards, archive and issue URLs
+    const weeklyUrls = buildWeeklyPurgeUrls(origin, "2026-12-14");
+    assert.ok(weeklyUrls.includes(`${origin}/sitemap.xml`));
+    assert.ok(weeklyUrls.includes(`${origin}/sitemap-de.xml`));
+    assert.ok(weeklyUrls.includes(`${origin}/zh/weekly`));
+    assert.ok(weeklyUrls.includes(`${origin}/zh/weekly/2026-12-14`));
+    assert.ok(weeklyUrls.includes(`${origin}/weekly/2026-12-14`));
+
+    // Sequential batching at 100 URLs/batch with retry on 5xx and strict success:true checking
+    const manyUrls = Array.from({ length: 205 }, (_, i) => `${origin}/software/app-${i}`);
+    const batchSizes: number[] = [];
+    let attemptOnBatch2 = 0;
+    const batchedRes = await purgeCloudflareFiles(manyUrls, (async (_input, init) => {
+      const files = (JSON.parse(String(init?.body ?? "{}")) as { files: string[] }).files;
+      batchSizes.push(files.length);
+      if (files.length === 100 && batchSizes.filter((s) => s === 100).length === 2) {
+        attemptOnBatch2++;
+        if (attemptOnBatch2 === 1) return new Response("temp error", { status: 503 });
+      }
+      if (files.length === 5) {
+        return new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "denied" }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, errors: [] }), { status: 200 });
+    }) as typeof fetch);
+    assert.deepEqual(batchSizes, [100, 100, 100, 5]);
+    assert.equal(batchedRes?.batchCount, 3);
+    assert.equal(batchedRes?.failedBatches, 1);
+    assert.equal(batchedRes?.ok, false);
+    assert.equal(buildCloudflarePurgeUrls(origin, manyUrls).length > 205, true);
     const baiduCall = calls.find((c) => c.url.startsWith("http://data.zz.baidu.com/urls?"));
     assert.ok(baiduCall);
     assert.equal(
@@ -983,6 +1047,9 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
       (async (input) => {
         if (String(input).startsWith("http://data.zz.baidu.com/")) {
           return new Response(JSON.stringify({ error: 400, message: "over quota" }), { status: 400 });
+        }
+        if (String(input).includes("/purge_cache")) {
+          return new Response(JSON.stringify({ success: true, errors: [] }), { status: 200 });
         }
         return new Response("ok", { status: 200 });
       }) as typeof fetch,
@@ -2480,12 +2547,16 @@ test("Chinese collection SEO maps real tasks to the existing canonical routes", 
     assert.equal(zhSeo.jsonLd[0]?.name, guide.heading);
     assert.equal(zhSeo.canonicalUrl, `${origin}/zh/collections/${slug}`);
     assert.equal(zhSeo.robots, "index, follow");
+    const enGuide = getCollectionGuide(col, "en");
+    assert.ok(enGuide);
     const enSeo = buildCollectionDetailSeo({ ...col, title: "Existing collection" }, origin, "en");
-    assert.match(enSeo.title, /Existing collection/);
-    assert.equal(getCollectionGuide(col, "en"), undefined);
+    assert.match(enSeo.title, new RegExp(enGuide.title.slice(0, 18)));
+    assert.equal(enSeo.description, enGuide.intro);
     const incomplete = { ...col, items: col.items.slice(1) };
     assert.equal(getCollectionGuide(incomplete, "zh"), undefined);
+    assert.equal(getCollectionGuide(incomplete, "en"), undefined);
     assert.match(buildCollectionDetailSeo(incomplete, origin, "zh").title, /原合集名称/);
+    assert.match(buildCollectionDetailSeo({ ...incomplete, title: "Existing collection" }, origin, "en").title, /Existing collection/);
   }
   assert.match(getSiteDefaultTitle("zh"), /开源软件推荐与官方下载/);
   assert.doesNotMatch(getSiteDefaultTitle("zh"), /国内高速下载/);

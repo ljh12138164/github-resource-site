@@ -28,6 +28,8 @@ export function CommandSearch({ open, onClose }: CommandSearchProps) {
   const quickLinks = [
     { label: t("search.linkChat"), hint: t("search.hintAi"), to: localizePath("/chat"), icon: Sparkles },
     { label: t("search.linkTrending"), hint: t("search.hintTrending"), to: localizePath("/catalog?sort=trending"), icon: Flame },
+    { label: "GitHub Daily Board", hint: "/trending", to: localizePath("/trending"), icon: Flame },
+    { label: "Weekly Digest", hint: "/weekly", to: localizePath("/weekly"), icon: Layers },
     { label: t("search.linkCollections"), hint: t("search.hintCollections"), to: localizePath("/collections"), icon: Layers },
     { label: t("search.linkTopStars"), hint: t("search.hintStars"), to: localizePath("/catalog?sort=stars"), icon: Flame },
     { label: t("search.linkDesktop"), hint: t("search.hintDesktop"), to: localizePath("/catalog?platform=Windows"), icon: Monitor },

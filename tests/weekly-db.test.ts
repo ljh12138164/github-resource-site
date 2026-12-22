@@ -1,0 +1,580 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import postgres from "postgres";
+import { eq, sql } from "drizzle-orm";
+
+async function createIsolatedDatabase(): Promise<{ adminUrl: string; dbName: string; dbUrl: string }> {
+  const baseUrl = process.env.DATABASE_URL;
+  assert.ok(baseUrl, "DATABASE_URL must be set to locate the PostgreSQL server");
+  const parsed = new URL(baseUrl);
+  const dbName = `openpick_test_wk_${randomBytes(6).toString("hex")}`;
+  const adminUrlObj = new URL(baseUrl);
+  adminUrlObj.pathname = "/postgres";
+  const adminUrl = adminUrlObj.toString();
+  const admin = postgres(adminUrl, { max: 1 });
+  try {
+    await admin.unsafe(`CREATE DATABASE "${dbName}"`);
+  } finally {
+    await admin.end();
+  }
+  parsed.pathname = `/${dbName}`;
+  const dbUrl = parsed.toString();
+
+  // Apply all repository SQL migrations strictly to the throwaway database.
+  const migrationsDir = path.resolve(process.cwd(), "db");
+  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+  const runner = postgres(dbUrl, { max: 1, onnotice: () => {} });
+  try {
+    await runner.unsafe(`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
+    for (const file of files) {
+      const content = readFileSync(path.join(migrationsDir, file), "utf8");
+      await runner.unsafe(content);
+      await runner`INSERT INTO schema_migrations (name) VALUES (${file}) ON CONFLICT DO NOTHING`;
+    }
+  } finally {
+    await runner.end();
+  }
+  return { adminUrl, dbName, dbUrl };
+}
+
+async function dropIsolatedDatabase(adminUrl: string, dbName: string): Promise<void> {
+  const admin = postgres(adminUrl, { max: 1 });
+  try {
+    await admin.unsafe(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
+}
+
+test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, triggers & filter parity", async () => {
+  const { adminUrl, dbName, dbUrl } = await createIsolatedDatabase();
+  const prevUrl = process.env.DATABASE_URL;
+  const prevWorkerToken = process.env.WORKER_TOKEN;
+  process.env.DATABASE_URL = dbUrl;
+  process.env.WORKER_TOKEN = "test-isolated-worker-token-123456";
+
+  const {
+    closeDb,
+    db,
+    githubBoardRuns,
+    githubRepositories,
+    githubStarDaily,
+    pgClient,
+    software,
+    softwarePackages,
+    weeklyIssues,
+    weeklyJobs,
+  } = await import("@openpick/server-core/db");
+  const {
+    claimWeeklyJob,
+    computeWeeklyInputHash,
+    enqueueDueWeeklyJobs,
+    freezeWeeklyIssue,
+    getWeeklyFrozenBatchMaterials,
+    getWeeklyIssueMaterials,
+    publishWeeklyIssueLocale,
+    queryWeeklyArchive,
+    queryWeeklyIssue,
+    queryWeeklyPublishedLocalesMap,
+    recordBoardRunResult,
+    recordResolveResult,
+    recordStarSampleResult,
+    saveSoftwareReviewDecision,
+    saveWeeklyDraftCheckpoint,
+  } = await import("@openpick/server-core/weekly-store");
+  const { storeReleasePackages } = await import("@openpick/server-core/catalog-store");
+  const { matchesCatalogFiltersInMemory } = await import("@openpick/shared/selection");
+  const { queryPublishedSoftwarePage, queryRelatedSoftware } = await import("../apps/web/server/catalog-queries.ts");
+  const { workerApi } = await import("../apps/web/server/worker-api.ts");
+  const { catalog } = await import("../apps/web/server/catalog.ts");
+
+  const client = pgClient();
+  try {
+    const repoIdA = "910000001";
+    const repoIdB = "910000002";
+    const repoIdRej = "910000003";
+    const slugA = "wk-alpha";
+    const slugB = "wk-beta";
+    const weekStart = "2099-01-05"; // Monday
+    const weekEnd = "2099-01-12";
+
+    // F01: Seed an unrelated future queued job inside the isolated DB and verify it stays intact across lifecycle tests.
+    await client`
+      INSERT INTO weekly_jobs (job_key, kind, status, due_at, deadline, next_attempt_at, attempt_limit, payload)
+      VALUES ('board/2099-12-31', 'board', 'queued', '2099-12-31T14:00:00Z', '2099-12-31T16:00:00Z', '2099-12-31T14:00:00Z', 3, '{"boardDay":"2099-12-31"}'::jsonb)
+    `;
+
+    // Trigger guard check
+    const [draft] = await db().insert(software).values({
+      slug: slugA,
+      name: "Alpha Tool",
+      summary: "Alpha summary",
+      description: "Alpha description",
+      category: "系统工具",
+      tags: ["文件传输"],
+      repositoryUrl: `https://github.com/testorg/${slugA}`,
+      license: "MIT",
+      platform: "Windows / macOS",
+      version: "1.0.0",
+      officialUrl: `https://github.com/testorg/${slugA}`,
+      published: false,
+      stars: 1200,
+      supportedOs: ["Windows", "macOS"],
+      uiModes: ["gui"],
+      uiSource: "manual",
+      githubArchived: false,
+      repoCheckedAt: new Date().toISOString(),
+      pushedAt: new Date().toISOString(),
+      packagesCheckedVersion: "1.0.0",
+      packagesCheckedAt: new Date().toISOString(),
+    }).returning();
+    assert.equal(draft!.publicationKnown, true);
+    assert.equal(draft!.firstPublishedAt, null);
+    assert.equal(draft!.visibilityRevision, 0);
+
+    const [pub1] = await db().update(software).set({ published: true }).where(eq(software.id, draft!.id)).returning();
+    assert.ok(pub1!.firstPublishedAt);
+    const firstPub = pub1!.firstPublishedAt;
+    const [unpub] = await db().update(software).set({ published: false }).where(eq(software.id, draft!.id)).returning();
+    assert.equal(unpub!.visibilityRevision, 1);
+    const [repub] = await db().update(software).set({ published: true }).where(eq(software.id, draft!.id)).returning();
+    assert.equal(repub!.firstPublishedAt, firstPub);
+    assert.equal(repub!.visibilityRevision, 1);
+
+    // Packages & SQL-vs-memory filter parity
+    await db().insert(softwarePackages).values({
+      softwareId: repub!.id,
+      version: "1.0.0",
+      os: "Windows",
+      arch: "arm64",
+      format: "MSI",
+      fileName: "Alpha-1.0.0-windows-arm64.msi",
+      sizeLabel: "25 MB",
+      officialUrl: `https://github.com/testorg/${slugA}/releases/download/v1.0.0/Alpha-1.0.0-windows-arm64.msi`,
+      sha256: "a".repeat(64),
+      verifiedRepoUrl: `https://github.com/testorg/${slugA}`,
+      verifiedArch: "arm64",
+    });
+    const asOf = new Date().toISOString();
+    const filterRes = await queryPublishedSoftwarePage({
+      q: slugA,
+      platforms: ["windows", "macos"],
+      ui: ["gui"],
+      pushedWithin: 90,
+      os: "windows",
+      arch: "arm64",
+      formats: ["exe", "msi"],
+      sha256: true,
+      asOf,
+      locale: "en",
+    });
+    assert.deepEqual(filterRes.items.map((i) => i.slug), [slugA]);
+    assert.equal(
+      matchesCatalogFiltersInMemory(
+        {
+          stars: 1200, license: "MIT", supportedOs: ["Windows", "macOS"], platform: "Windows / macOS",
+          uiModes: ["gui"], uiSource: "manual", tags: [], name: "Alpha", slug: slugA, summary: "",
+          pushedAt: repub!.pushedAt, githubArchived: false, repoCheckedAt: repub!.repoCheckedAt,
+          repositoryUrl: repub!.repositoryUrl, version: "1.0.0",
+          packages: [{ os: "Windows", arch: "arm64", format: "msi", hasSha256: true }],
+        },
+        { platforms: ["windows", "macos"], ui: ["gui"], pushedWithin: 90, os: "windows", arch: "arm64", formats: ["exe", "msi"], sha256: true },
+        asOf,
+      ),
+      true,
+    );
+
+    // F17: Same-version package replacement bumps content_modified_at; identical replay leaves it unchanged.
+    const [beforePkg] = await db().select({ mod: software.contentModifiedAt }).from(software).where(eq(software.id, repub!.id));
+    await storeReleasePackages(
+      repub!,
+      "1.0.0",
+      [{
+        os: "Windows",
+        arch: "arm64",
+        format: "MSI",
+        fileName: "Alpha-1.0.0-windows-arm64.msi",
+        sizeLabel: "25 MB",
+        officialUrl: `https://github.com/testorg/${slugA}/releases/download/v1.0.0/Alpha-1.0.0-windows-arm64.msi`,
+        sha256: "b".repeat(64),
+      }],
+      {},
+      { replaceAll: true, packagesComplete: true },
+    );
+    const [afterReplace] = await db().select({ mod: software.contentModifiedAt }).from(software).where(eq(software.id, repub!.id));
+    assert.ok(afterReplace!.mod && afterReplace!.mod !== beforePkg!.mod, "same-version package change must bump content_modified_at");
+    await storeReleasePackages(
+      repub!,
+      "1.0.0",
+      [{
+        os: "Windows",
+        arch: "arm64",
+        format: "MSI",
+        fileName: "Alpha-1.0.0-windows-arm64.msi",
+        sizeLabel: "25 MB",
+        officialUrl: `https://github.com/testorg/${slugA}/releases/download/v1.0.0/Alpha-1.0.0-windows-arm64.msi`,
+        sha256: "b".repeat(64),
+      }],
+      {},
+      { replaceAll: true, packagesComplete: true },
+    );
+    const [afterReplay] = await db().select({ mod: software.contentModifiedAt }).from(software).where(eq(software.id, repub!.id));
+    assert.equal(afterReplay!.mod, afterReplace!.mod, "identical package replay must NOT bump content_modified_at");
+
+    // F02: Rejected / missing review / needs_review trending discovers MUST NOT publish publicly.
+    const authHeaders = {
+      "content-type": "application/json",
+      authorization: `Bearer ${process.env.WORKER_TOKEN}`,
+    };
+    const baseDiscover = {
+      action: "discover",
+      slug: "review-rejected",
+      name: "Rejected App",
+      summary: "Rejected summary",
+      description: "Desc",
+      category: "系统工具",
+      tags: ["系统工具"],
+      repositoryUrl: "https://github.com/testorg/review-rejected",
+      license: "MIT",
+      platform: "Windows",
+      version: "1.0.0",
+      officialUrl: "https://github.com/testorg/review-rejected/releases/tag/v1.0.0",
+      readme: "# Rejected",
+      aiSummary: "Summary",
+      aiSummaryModel: "mock",
+      source: "trending",
+      githubRepoId: repoIdRej,
+      packages: [],
+    };
+    const missingRev = await workerApi.request("/ingest", { method: "POST", headers: authHeaders, body: JSON.stringify(baseDiscover) });
+    assert.equal(missingRev.status, 422);
+
+    const rejectedRes = await workerApi.request("/ingest", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        ...baseDiscover,
+        review: {
+          repoId: repoIdRej,
+          fullName: "testorg/review-rejected",
+          source: "trending",
+          policyVersion: "utility-v1",
+          evidenceHash: "e".repeat(64),
+          decision: "rejected",
+          reasonCodes: ["non_software"],
+          facts: {},
+          reviewerKind: "auto",
+        },
+      }),
+    });
+    assert.equal(rejectedRes.status, 200);
+    const rejectedBody = (await rejectedRes.json()) as { created: boolean; published: boolean };
+    assert.equal(rejectedBody.created, false);
+    assert.equal(rejectedBody.published, false);
+    const publicCheck = await catalog.request("/software/review-rejected");
+    assert.equal(publicCheck.status, 404);
+
+    // Approved discover inserts atomically and is publicly readable.
+    const approvedRes = await workerApi.request("/ingest", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        ...baseDiscover,
+        slug: slugB,
+        name: "Beta Tool",
+        repositoryUrl: `https://github.com/testorg/${slugB}`,
+        officialUrl: `https://github.com/testorg/${slugB}/releases/tag/v1.0.0`,
+        githubRepoId: repoIdB,
+        tags: ["文件传输"],
+        review: {
+          repoId: repoIdB,
+          fullName: `testorg/${slugB}`,
+          source: "trending",
+          policyVersion: "utility-v1",
+          evidenceHash: "f".repeat(64),
+          decision: "approved",
+          reasonCodes: ["standalone_and_useful"],
+          facts: {},
+          reviewerKind: "auto",
+        },
+      }),
+    });
+    assert.equal(approvedRes.status, 200);
+    const approvedBody = (await approvedRes.json()) as { created: boolean; published: boolean; softwareId: number };
+    assert.equal(approvedBody.created, true);
+    assert.equal(approvedBody.published, true);
+    assert.equal((await catalog.request(`/software/${slugB}`)).status, 200);
+
+    // S01: API strict parameter validation
+    assert.equal((await catalog.request("/weekly/2026-02-30")).status, 400);
+    assert.equal((await catalog.request("/weekly/2026-12-22")).status, 400); // Tuesday, not Monday
+    assert.equal((await catalog.request("/weekly?lang=xx")).status, 400);
+    assert.equal((await catalog.request("/trending?lang=xx")).status, 400);
+    assert.equal((await catalog.request("/weekly/2026-12-21")).status, 404);
+
+    // F10: Disabled flags block claimWeeklyJob; Monday 08:59 -> Tuesday 08:00 (23h) recovers issue ONCE; past days mark board missed.
+    await client`UPDATE weekly_scheduler_state SET last_checked_minute = '2099-01-01T00:59:00Z', board_enabled = false, stars_enabled = false, issue_enabled = false WHERE id = 1`;
+    await client`
+      INSERT INTO weekly_jobs (job_key, kind, status, due_at, deadline, next_attempt_at, attempt_limit, payload)
+      VALUES ('board/2099-01-01', 'board', 'queued', '2020-01-01T00:00:00Z', '2099-12-01T00:00:00Z', '2020-01-01T00:00:00Z', 3, '{"boardDay":"2099-01-01"}'::jsonb)
+    `;
+    assert.equal(await claimWeeklyJob(["board"]), null, "disabled board_enabled must block claiming queued board jobs");
+
+    await client`UPDATE weekly_scheduler_state SET last_checked_minute = '2099-01-12T00:59:00Z', board_enabled = true, stars_enabled = false, issue_enabled = true WHERE id = 1`;
+    await enqueueDueWeeklyJobs("2099-01-13T00:00:00Z"); // Tue 08:00 CST (23h after Mon 09:00 CST)
+    const [recoveredIssue] = await client`SELECT status FROM weekly_jobs WHERE job_key = 'issue/2099-01-05'`;
+    assert.equal(recoveredIssue?.status, "queued");
+    const [missedBoard] = await client`SELECT status FROM weekly_jobs WHERE job_key = 'board/2099-01-12'`;
+    assert.equal(missedBoard?.status, "missed");
+
+    // F03 + F11: Board -> Resolve auto-queues review; Stars rejects mismatched repo/day/window.
+    await client`UPDATE weekly_jobs SET status = 'queued', due_at = '2020-01-01T00:00:00Z', next_attempt_at = '2020-01-01T00:00:00Z' WHERE job_key = 'board/2099-01-01'`;
+    const boardClaim = await claimWeeklyJob(["board"]);
+    assert.equal(boardClaim?.jobKey, "board/2099-01-01");
+    const boardRes = await recordBoardRunResult({
+      kind: "board",
+      key: boardClaim!.jobKey,
+      runToken: boardClaim!.runToken,
+      boardDay: weekStart,
+      fetchedAt: "2099-01-05T14:00:00Z",
+      status: "valid",
+      sourceUrl: "https://rss.ljhboard.cn/github/trending/daily/any",
+      bodyHash: "c".repeat(64),
+      items: [
+        { sourcePosition: 1, observedName: `testorg/${slugA}` },
+        { sourcePosition: 2, observedName: `testorg/${slugB}` },
+      ],
+    });
+    assert.equal(boardRes.ok, true);
+    const resolveClaim = await claimWeeklyJob(["resolve"]);
+    assert.ok(resolveClaim);
+    const resolveRes = await recordResolveResult({
+      kind: "resolve",
+      key: resolveClaim!.jobKey,
+      runToken: resolveClaim!.runToken,
+      runId: boardRes.runId!,
+      sourcePosition: 1,
+      repoId: repoIdA,
+      fullName: `testorg/${slugA}`,
+      verifiedAt: "2099-01-05T14:01:00Z",
+      publicVisible: true,
+      archived: false,
+      boardDay: weekStart,
+    });
+    assert.equal(resolveRes.ok, true);
+    const [autoReviewJob] = await client`SELECT job_key, status FROM weekly_jobs WHERE kind = 'review' AND payload->>'repoId' = ${repoIdA}`;
+    assert.equal(autoReviewJob?.status, "queued", "resolve must auto-enqueue utility review for unreviewed repo");
+
+    // Complete resolve for item 2 as well so both appear in board materials.
+    const resolveClaim2 = await claimWeeklyJob(["resolve"]);
+    assert.ok(resolveClaim2);
+    await recordResolveResult({
+      kind: "resolve",
+      key: resolveClaim2!.jobKey,
+      runToken: resolveClaim2!.runToken,
+      runId: boardRes.runId!,
+      sourcePosition: 2,
+      repoId: repoIdB,
+      fullName: `testorg/${slugB}`,
+      verifiedAt: "2099-01-05T14:01:00Z",
+      publicVisible: true,
+      archived: false,
+      boardDay: weekStart,
+    });
+
+    // F11: Star result rejects mismatched repoId / sampleDay / timestamp window without closing the job.
+    await client`UPDATE weekly_scheduler_state SET stars_enabled = true WHERE id = 1`;
+    await client`
+      INSERT INTO weekly_jobs (job_key, kind, status, due_at, deadline, next_attempt_at, attempt_limit, payload)
+      VALUES ('stars/2099-01-06/910000001', 'stars', 'queued', '2020-01-01T00:00:00Z', '2099-12-01T00:00:00Z', '2020-01-01T00:00:00Z', 3, '{"sampleDay":"2099-01-06","repoId":"910000001"}'::jsonb)
+    `;
+    const starClaim = await claimWeeklyJob(["stars"]);
+    assert.ok(starClaim);
+    const wrongRepo = await recordStarSampleResult({
+      kind: "stars",
+      key: starClaim!.jobKey,
+      runToken: starClaim!.runToken,
+      repoId: repoIdB,
+      sampleDay: "2099-01-06",
+      stars: 99,
+      sampledAt: "2099-01-06T00:05:00+08:00",
+    });
+    assert.equal(wrongRepo.conflict, true);
+    const wrongWindow = await recordStarSampleResult({
+      kind: "stars",
+      key: starClaim!.jobKey,
+      runToken: starClaim!.runToken,
+      repoId: repoIdA,
+      sampleDay: "2099-01-06",
+      stars: 99,
+      sampledAt: "2099-01-06T02:00:00+08:00",
+    });
+    assert.equal(wrongWindow.conflict, true);
+    const [stillRunning] = await client`SELECT status FROM weekly_jobs WHERE job_key = 'stars/2099-01-06/910000001'`;
+    assert.equal(stillRunning?.status, "running");
+
+    // Approve Alpha & add star snapshots, freeze issue
+    await saveSoftwareReviewDecision({
+      repoId: repoIdA,
+      fullName: `testorg/${slugA}`,
+      policyVersion: "utility-v1",
+      evidenceHash: "d".repeat(64),
+      decision: "approved",
+      reasonCodes: ["standalone_and_useful"],
+      facts: {},
+      reviewerKind: "human",
+    });
+    await db().insert(githubStarDaily).values([
+      { repoId: repoIdA, sampleDay: weekStart, stars: "1200", sampledAt: "2099-01-05T00:05:00+08:00" },
+      { repoId: repoIdA, sampleDay: weekEnd, stars: "1260", sampledAt: "2099-01-12T00:05:00+08:00" },
+    ]);
+
+    const mat = await getWeeklyIssueMaterials(weekStart);
+    assert.equal(mat.boardItems.length, 2);
+    await client`UPDATE weekly_jobs SET due_at = '2020-01-01T00:00:00Z', next_attempt_at = '2020-01-01T00:00:00Z' WHERE job_key = ${`issue/${weekStart}`}`;
+    const issueClaim = await claimWeeklyJob(["issue"]);
+    assert.ok(issueClaim);
+    const inputHash = computeWeeklyInputHash({ weekStart, items: mat.boardItems });
+    const frozen = await freezeWeeklyIssue({
+      key: issueClaim!.jobKey,
+      runToken: issueClaim!.runToken,
+      weekStart,
+      weekEnd,
+      snapshotAt: mat.snapshotAt,
+      inputHash,
+      promptVersion: "weekly-v1",
+      templateVersion: "tpl-v1",
+      coveredDays: [weekStart],
+      missingDays: [],
+      sourceRunIds: mat.sourceRunIds,
+      boardSoftwareIds: mat.boardItems.map((b) => b.softwareId),
+      newSoftwareIds: [],
+      growthSoftwareIds: [repub!.id],
+      items: mat.boardItems,
+    });
+    assert.equal(frozen.ok, true);
+
+    // F06: Mutate live platform after freeze -> frozen batch materials MUST still return "Windows / macOS".
+    await db().update(software).set({ platform: "macOS" }).where(eq(software.id, repub!.id));
+    const writeKey = `write/${weekStart}/${inputHash}/en/0`;
+    const wClaimToken = crypto.randomUUID();
+    await client`UPDATE weekly_jobs SET status = 'running', run_token = ${wClaimToken}::uuid, lease_until = now() + interval '5 minutes' WHERE job_key = ${writeKey}`;
+    const frozenBatch = await getWeeklyFrozenBatchMaterials({
+      key: writeKey,
+      runToken: wClaimToken,
+      weekStart,
+      inputHash,
+      locale: "en",
+      batch: 0,
+    });
+    assert.equal(frozenBatch.ok, true);
+    const alphaFrozen = frozenBatch.data!.boardItems.find((b) => b.softwareId === repub!.id);
+    assert.equal(alphaFrozen?.platform, "Windows / macOS");
+    // Restore platform for remaining assertions
+    await db().update(software).set({ platform: "Windows / macOS" }).where(eq(software.id, repub!.id));
+
+    // Complete checkpoint & publish en with both items
+    await saveWeeklyDraftCheckpoint({
+      key: writeKey,
+      runToken: wClaimToken,
+      weekStart,
+      inputHash,
+      locale: "en",
+      batch: 0,
+      totalBatches: 1,
+      intro: "Featuring Alpha Tool and Beta Tool",
+      cards: mat.boardItems.map((b) => ({
+        ref: `s${b.softwareId}`,
+        summary: `Card ${b.name}`,
+        evidence: [`s${b.softwareId}.summary`],
+      })),
+      model: "mock",
+      skippedEmpty: false,
+    });
+    const pubKey = `publish/${weekStart}/${inputHash}/en`;
+    const pToken = crypto.randomUUID();
+    await client`UPDATE weekly_jobs SET status = 'running', run_token = ${pToken}::uuid, lease_until = now() + interval '5 minutes' WHERE job_key = ${pubKey}`;
+    await publishWeeklyIssueLocale({ key: pubKey, runToken: pToken, weekStart, inputHash, locale: "en", title: `Issue ${weekStart}` });
+
+    // F07 & F08: Unpublish 1 item -> archive intro switches to generic text (no removed project name); unpublish both -> archive & sitemap hide issue.
+    await db().update(software).set({ published: false }).where(eq(software.id, approvedBody.softwareId));
+    const archiveAfter1 = await queryWeeklyArchive("en", 1, 12);
+    assert.equal(archiveAfter1.items.length, 1);
+    assert.doesNotMatch(archiveAfter1.items[0]!.intro, /Beta Tool/);
+    assert.equal((await queryWeeklyPublishedLocalesMap()).has(weekStart), true);
+
+    await db().update(software).set({ published: false }).where(eq(software.id, repub!.id));
+    assert.equal((await queryWeeklyArchive("en", 1, 12)).items.length, 0);
+    assert.equal(await queryWeeklyIssue(weekStart, "en"), null);
+    assert.equal((await queryWeeklyPublishedLocalesMap()).has(weekStart), false);
+
+    // Re-publish Alpha bumps visibility_revision -> stays hidden in OLD issue!
+    const [repub2] = await db().update(software).set({ published: true }).where(eq(software.id, repub!.id)).returning();
+    assert.equal((await queryWeeklyArchive("en", 1, 12)).items.length, 0);
+    assert.equal(await queryWeeklyIssue(weekStart, "en"), null);
+
+    // F12: Seed 15 published synthetic issues using current visibility_revision and confirm SQL pagination returns strictly 12 per page.
+    const baseMs = Date.parse("2090-01-06T00:00:00Z"); // Monday
+    for (let i = 0; i < 15; i++) {
+      const ws = new Date(baseMs + i * 7 * 86400_000).toISOString().slice(0, 10);
+      const we = new Date(baseMs + (i + 1) * 7 * 86400_000).toISOString().slice(0, 10);
+      const hash = i.toString(16).padStart(64, "0");
+      await client`
+        INSERT INTO weekly_issues (week_start, week_end, input_hash, snapshot_at, prompt_version, template_version, covered_days, missing_days, source_run_ids, board_software_ids, new_software_ids, growth_software_ids, status)
+        VALUES (${ws}::date, ${we}::date, ${hash}, now(), 'weekly-v1', 'tpl-v1', ARRAY[${ws}::date], ARRAY[]::date[], ARRAY[]::bigint[], ARRAY[${repub2!.id}::int], ARRAY[]::int[], ARRAY[]::int[], 'published')
+      `;
+      await client`
+        INSERT INTO weekly_issue_items (week_start, software_id, repo_id, review_id, visibility_revision, slug, name, repository_url, platform, days_on_board, board_days, summaries)
+        VALUES (${ws}::date, ${repub2!.id}, ${repoIdA}::bigint, NULL, ${repub2!.visibilityRevision}, ${slugA}, 'Alpha Tool', ${`https://github.com/testorg/${slugA}`}, 'Windows', 1, ARRAY[${ws}::date], '{}'::jsonb)
+      `;
+      await client`
+        INSERT INTO weekly_issue_locales (week_start, locale, input_hash, published_at, title, intro, cards)
+        VALUES (${ws}::date, 'en', ${hash}, now(), ${`Issue ${ws}`}, 'Intro', ${JSON.stringify({ [String(repub!.id)]: { summary: "x".repeat(200), evidence: [] } })}::jsonb)
+      `;
+    }
+    const page1 = await queryWeeklyArchive("en", 1, 12);
+    assert.equal(page1.items.length, 12);
+    assert.equal(page1.total, 15);
+    assert.equal(page1.totalPages, 2);
+    const page2 = await queryWeeklyArchive("en", 2, 12);
+    assert.equal(page2.items.length, 3);
+
+    // F19: 205 high-star unreviewed repos MUST NOT crowd out an approved peer in queryRelatedSoftware.
+    const bulkValues = Array.from({ length: 205 }, (_, i) => ({
+      slug: `noise-hi-${i}`,
+      name: `Noise ${i}`,
+      summary: "Unreviewed noise",
+      description: "Desc",
+      category: "系统工具",
+      tags: ["系统工具"],
+      repositoryUrl: `https://github.com/noise/repo-${i}`,
+      license: "MIT",
+      platform: "Windows",
+      version: "1.0.0",
+      officialUrl: `https://github.com/noise/repo-${i}`,
+      stars: 50_000 + i,
+      published: true,
+    }));
+    await db().insert(software).values(bulkValues);
+    await db().update(software).set({ published: true }).where(eq(software.id, approvedBody.softwareId));
+    const related = await queryRelatedSoftware({ ...repub!, tags: ["文件传输"] } as never, 6, "en");
+    assert.deepEqual(related.map((r) => r.slug), [slugB]);
+
+    // Verify F01 unrelated queued job was untouched.
+    const [unrelated] = await client`SELECT status FROM weekly_jobs WHERE job_key = 'board/2099-12-31'`;
+    assert.equal(unrelated?.status, "queued");
+    void githubBoardRuns;
+    void githubRepositories;
+    void weeklyIssues;
+    void weeklyJobs;
+  } finally {
+    await closeDb();
+    process.env.DATABASE_URL = prevUrl;
+    if (prevWorkerToken === undefined) delete process.env.WORKER_TOKEN;
+    else process.env.WORKER_TOKEN = prevWorkerToken;
+    await dropIsolatedDatabase(adminUrl, dbName);
+  }
+});

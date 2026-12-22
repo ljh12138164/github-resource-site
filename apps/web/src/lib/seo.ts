@@ -263,6 +263,7 @@ export interface CatalogSeoOptions {
   totalPages?: number;
   locale?: SupportedLocale;
   categoryCount?: number;
+  hasAdvancedFilters?: boolean;
 }
 
 export interface DetailFaqItem {
@@ -368,7 +369,7 @@ export function buildCatalogSeo(
   const platformLabel = platform ? formatPlatformText(platform, locale) : "";
   const filterParts = [categoryLabel, tagLabel, platformLabel].filter(Boolean);
   const rawFilterCount = [activeCategory, activeTag, platform].filter(Boolean).length;
-  const isMultiFacet = rawFilterCount > 1;
+  const isMultiFacet = rawFilterCount > 1 || Boolean(options.hasAdvancedFilters);
   const isSingleCategory = Boolean(activeCategory && !activeTag && !platform && !query);
   const isThinCategory =
     isSingleCategory &&
@@ -1016,9 +1017,10 @@ export function buildDetailSeo(
         );
       })()
     : truncateMetaDescription(detailDescTemplates[locale](), 160);
+  // Omit unreliable dateModified when contentModifiedAt has not been confirmed by a substantive change.
   const dateModified =
-    item.updatedAt && !Number.isNaN(Date.parse(item.updatedAt))
-      ? new Date(item.updatedAt).toISOString()
+    item.contentModifiedAt && !Number.isNaN(Date.parse(item.contentModifiedAt))
+      ? new Date(item.contentModifiedAt).toISOString()
       : undefined;
 
   const localizedCategory = getCategoryLabel(item.category, locale);
@@ -1477,6 +1479,149 @@ export function buildCompareSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
+      },
+    ],
+  };
+}
+
+export function buildTrendingSeo(origin = "", locale: SupportedLocale = DEFAULT_LOCALE): SeoMetadata {
+  const titles: Record<SupportedLocale, string> = {
+    zh: `GitHub 全球日榜（已审核软件） — ${SITE_BRAND_NAME}`,
+    en: `GitHub Daily Board (Reviewed Software) — ${SITE_BRAND_EN}`,
+    ja: `GitHub 日次ランキング（審査済み） — ${SITE_BRAND_EN}`,
+    ko: `GitHub 일간 보드 (검토 완료) — ${SITE_BRAND_EN}`,
+    es: `Tabla Diaria de GitHub — ${SITE_BRAND_EN}`,
+    de: `GitHub-Tagesboard — ${SITE_BRAND_EN}`,
+  };
+  const descs: Record<SupportedLocale, string> = {
+    zh: "展示自建 RSSHub GitHub 全球日榜中通过独立软件与实用性审核且仍公开的项目。",
+    en: "Daily GitHub trending repositories that pass standalone software review and remain published.",
+    ja: "RSSHub 日次フィードのうち審査を通過し公開中のソフトウェアを掲載しています。",
+    ko: "일간 RSSHub 피드 중 독립 소프트웨어 검토를 통과한 공개 프로젝트를 보여줍니다.",
+    es: "Proyectos diarios de GitHub revisados y publicados.",
+    de: "Tägliche GitHub-Trends mit bestandener Softwareprüfung.",
+  };
+  return {
+    title: titles[locale] ?? titles.en,
+    description: descs[locale] ?? descs.en,
+    canonicalUrl: `${origin}${localizePathname("/trending", locale)}`,
+    robots: "noindex, follow",
+    locale,
+    jsonLd: [],
+  };
+}
+
+export function buildWeeklyArchiveSeo(
+  entries: ReadonlyArray<{ weekStart: string; title: string }>,
+  origin = "",
+  locale: SupportedLocale = DEFAULT_LOCALE,
+  page = 1,
+): SeoMetadata {
+  const titles: Record<SupportedLocale, string> = {
+    zh: `开源软件周刊 — ${SITE_BRAND_NAME}`,
+    en: `Weekly Open-Source Digest — ${SITE_BRAND_EN}`,
+    ja: `オープンソースソフトウェア週報 — ${SITE_BRAND_EN}`,
+    ko: `오픈소스 소프트웨어 주간 요약 — ${SITE_BRAND_EN}`,
+    es: `Resumen Semanal Open Source — ${SITE_BRAND_EN}`,
+    de: `Open-Source-Wochenübersicht — ${SITE_BRAND_EN}`,
+  };
+  const descs: Record<SupportedLocale, string> = {
+    zh: "按周汇总上一自然周 GitHub 全球日榜中通过审核且仍公开的软件与新收录。",
+    en: "Weekly archive of reviewed open-source software from GitHub daily boards and new additions.",
+    ja: "前週の GitHub 日次ランキングから審査済みのソフトウェアをまとめたアーカイブです。",
+    ko: "지난주 GitHub 일간 보드에서 검토를 통과한 오픈소스 소프트웨어 주간 아카이브입니다.",
+    es: "Archivo semanal de software libre revisado procedente de GitHub.",
+    de: "Wöchentliches Archiv geprüfter Open-Source-Software aus den GitHub-Trends.",
+  };
+  const baseUrl = `${origin}${localizePathname("/weekly", locale)}`;
+  const canonicalUrl = page > 1 ? `${baseUrl}?page=${page}` : baseUrl;
+  const robots = entries.length > 0 ? "index, follow" : "noindex, follow";
+  return {
+    title: titles[locale] ?? titles.en,
+    description: descs[locale] ?? descs.en,
+    canonicalUrl,
+    robots,
+    locale,
+    // Omit archive cross-locale hreflang when per-locale pagination may differ.
+    jsonLd: entries.length > 0
+      ? [
+          {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            name: titles[locale] ?? titles.en,
+            url: canonicalUrl,
+            inLanguage: LOCALE_CONFIGS[locale].htmlLang,
+            publisher: buildPublisherSchema(origin, locale),
+          },
+          {
+            "@context": "https://schema.org",
+            "@type": "ItemList",
+            numberOfItems: entries.length,
+            itemListElement: entries.map((entry, idx) => ({
+              "@type": "ListItem",
+              position: idx + 1,
+              name: entry.title,
+              url: `${origin}${localizePathname(`/weekly/${encodeURIComponent(entry.weekStart)}`, locale)}`,
+            })),
+          },
+        ]
+      : [],
+  };
+}
+
+export function buildWeeklyDetailSeo(
+  issue: {
+    weekStart: string;
+    title: string;
+    intro: string;
+    publishedAt: string;
+    publishedLocales: SupportedLocale[];
+    boardItems: ReadonlyArray<{ slug: string; name: string }>;
+  },
+  origin = "",
+  locale: SupportedLocale = DEFAULT_LOCALE,
+): SeoMetadata {
+  const path = `/weekly/${encodeURIComponent(issue.weekStart)}`;
+  const canonicalUrl = `${origin}${localizePathname(path, locale)}`;
+  const alternates = issue.publishedLocales.map((code) => ({
+    hreflang: LOCALE_CONFIGS[code].hreflang,
+    href: `${origin}${localizePathname(path, code)}`,
+  }));
+  if (issue.publishedLocales.includes("en")) {
+    alternates.push({
+      hreflang: "x-default",
+      href: `${origin}${localizePathname(path, "en")}`,
+    });
+  }
+  return {
+    title: `${issue.title} — ${isChineseLocale(locale) ? SITE_BRAND_NAME : SITE_BRAND_EN}`,
+    description: truncateMetaDescription(issue.intro, 160),
+    canonicalUrl,
+    robots: "index, follow",
+    locale,
+    alternates,
+    jsonLd: [
+      {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        headline: issue.title,
+        description: issue.intro,
+        datePublished: issue.publishedAt,
+        inLanguage: LOCALE_CONFIGS[locale].htmlLang,
+        mainEntityOfPage: canonicalUrl,
+        publisher: buildPublisherSchema(origin, locale),
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: issue.title,
+        numberOfItems: issue.boardItems.length,
+        itemListElement: issue.boardItems.map((card, idx) => ({
+          "@type": "ListItem",
+          position: idx + 1,
+          name: card.name,
+          url: `${origin}${localizePathname(`/software/${encodeURIComponent(card.slug)}`, locale)}`,
+        })),
       },
     ],
   };

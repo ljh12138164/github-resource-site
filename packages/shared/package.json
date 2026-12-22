@@ -9,6 +9,7 @@
     "./media": "./src/media.ts",
     "./release-packages": "./src/release-packages.ts",
     "./repository": "./src/repository.ts",
+    "./selection": "./src/selection.ts",
     "./software": "./src/software.ts",
     "./taxonomy-i18n": "./src/taxonomy-i18n.ts",
     "./worker": "./src/worker.ts"

@@ -262,7 +262,7 @@ export async function fetchGithubReleasePackages(
     if (!classified) continue;
 
     const shaMatch = row.match(/sha256:([a-f0-9]{64})/i);
-    const sizeMatch = row.match(/>(\d+(?:\.\d+)?\s*(?:KB|MB|GB|B))<\/span>/i);
+    const sizeMatch = row.match(/>(\d+(?:\.\d+)?\s*(?:bytes?|KiB|MiB|GiB|TiB|KB|MB|GB|TB|B))<\/span>/i);
 
     packages.push({
       fileName,
@@ -276,6 +276,200 @@ export async function fetchGithubReleasePackages(
   }
 
   return { tag, packages };
+}
+
+export type GithubRepoApiResult =
+  | {
+      ok: true;
+      data: {
+        repoId: string;
+        fullName: string;
+        htmlUrl: string;
+        stars: number;
+        archived: boolean;
+        disabled: boolean;
+        pushedAt: string | null;
+        licenseSpdx: string;
+        observedAt: string;
+      };
+    }
+  | {
+      ok: false;
+      status: number;
+      reason: string;
+      retryAfterSeconds?: number;
+    };
+
+function parseRetryAfterHeader(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after")?.trim();
+  if (raw && /^\d+$/.test(raw)) return Math.min(86_400, Number(raw));
+  const reset = res.headers.get("x-ratelimit-reset")?.trim();
+  if (reset && /^\d+$/.test(reset)) {
+    const delta = Math.ceil(Number(reset) - Date.now() / 1000);
+    if (delta > 0) return Math.min(86_400, delta);
+  }
+  return undefined;
+}
+
+/** Verify repository identity, public visibility, archived state, and exact star count via GitHub REST API. */
+export async function fetchGithubRepoApiMetadata(
+  repositoryUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 12_000,
+): Promise<GithubRepoApiResult> {
+  const parsed = parseGithubRepo(repositoryUrl);
+  if (!parsed) return { ok: false, status: 400, reason: "invalid_repo_url" };
+  const { owner, repo } = parsed;
+  const token = process.env.GITHUB_TOKEN?.trim();
+
+  try {
+    return await withGithubTimeout(timeoutMs, `${owner}/${repo} repo API`, async (signal) => {
+      const res = await fetchImpl(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+        {
+          headers: {
+            "User-Agent": "oss-index",
+            Accept: "application/vnd.github+json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          signal,
+        },
+      );
+      if (!res.ok) {
+        const retryAfterSeconds = parseRetryAfterHeader(res);
+        void res.body?.cancel().catch(() => {});
+        const reason =
+          res.status === 404 ? "not_found" : res.status === 403 || res.status === 429 ? "rate_limited" : `http_${res.status}`;
+        return { ok: false as const, status: res.status, reason, retryAfterSeconds };
+      }
+      const json = (await res.json()) as Record<string, unknown>;
+      const rawId = json.id;
+      const validId = typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0
+        ? String(rawId)
+        : typeof rawId === "string" && /^[1-9]\d{0,18}$/.test(rawId)
+          ? rawId
+          : null;
+      const fullName = typeof json.full_name === "string" ? json.full_name.trim() : "";
+      const htmlUrl = typeof json.html_url === "string" ? json.html_url.trim() : "";
+      if (!validId || !fullName || !htmlUrl.startsWith("https://github.com/")) {
+        return { ok: false as const, status: 502, reason: "invalid_payload" };
+      }
+      if (json.private === true || (typeof json.visibility === "string" && json.visibility !== "public")) {
+        return { ok: false as const, status: 403, reason: "not_public" };
+      }
+      const stars =
+        typeof json.stargazers_count === "number" && Number.isInteger(json.stargazers_count) && json.stargazers_count >= 0
+          ? json.stargazers_count
+          : -1;
+      if (stars < 0) return { ok: false as const, status: 502, reason: "invalid_stars" };
+      const pushedAt =
+        typeof json.pushed_at === "string" && Number.isFinite(Date.parse(json.pushed_at))
+          ? new Date(Date.parse(json.pushed_at)).toISOString()
+          : json.pushed_at === null
+            ? null
+            : null;
+      const rawLicense = json.license as { spdx_id?: unknown } | null | undefined;
+      const spdx =
+        rawLicense && typeof rawLicense.spdx_id === "string" && rawLicense.spdx_id !== "NOASSERTION"
+          ? rawLicense.spdx_id.trim()
+          : "";
+      return {
+        ok: true as const,
+        data: {
+          repoId: validId,
+          fullName,
+          htmlUrl,
+          stars,
+          archived: Boolean(json.archived),
+          disabled: Boolean(json.disabled),
+          pushedAt,
+          licenseSpdx: spdx,
+          observedAt: new Date().toISOString(),
+        },
+      };
+    });
+  } catch (error) {
+    const isTimeout = error instanceof Error && error.name === "TimeoutError";
+    return { ok: false, status: 0, reason: isTimeout ? "timeout" : "network_error" };
+  }
+}
+
+export type LatestOfficialReleaseResult =
+  | { ok: true; status: "found"; tagName: string; publishedAt: string | null; htmlUrl: string; checkedAt: string }
+  | { ok: true; status: "none"; checkedAt: string }
+  | { ok: false; status: number; reason: string; retryAfterSeconds?: number };
+
+/** Fetch GitHub's designated Latest non-draft, non-prerelease release via REST API. */
+export async function fetchLatestOfficialRelease(
+  repositoryUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 12_000,
+): Promise<LatestOfficialReleaseResult> {
+  const parsed = parseGithubRepo(repositoryUrl);
+  if (!parsed) return { ok: false, status: 400, reason: "invalid_repo_url" };
+  const { owner, repo } = parsed;
+  const token = process.env.GITHUB_TOKEN?.trim();
+
+  try {
+    return await withGithubTimeout(timeoutMs, `${owner}/${repo} latest release API`, async (signal) => {
+      const res = await fetchImpl(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
+        {
+          headers: {
+            "User-Agent": "oss-index",
+            Accept: "application/vnd.github+json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          signal,
+        },
+      );
+      if (res.status === 404) {
+        void res.body?.cancel().catch(() => {});
+        return { ok: true as const, status: "none" as const, checkedAt: new Date().toISOString() };
+      }
+      if (!res.ok) {
+        const retryAfterSeconds = parseRetryAfterHeader(res);
+        void res.body?.cancel().catch(() => {});
+        return {
+          ok: false as const,
+          status: res.status,
+          reason: res.status === 403 || res.status === 429 ? "rate_limited" : `http_${res.status}`,
+          retryAfterSeconds,
+        };
+      }
+      const json = (await res.json()) as {
+        tag_name?: unknown;
+        published_at?: unknown;
+        html_url?: unknown;
+        draft?: unknown;
+        prerelease?: unknown;
+      };
+      if (json.draft === true || json.prerelease === true) {
+        return { ok: true as const, status: "none" as const, checkedAt: new Date().toISOString() };
+      }
+      const tagName = typeof json.tag_name === "string" ? json.tag_name.trim() : "";
+      if (!tagName) return { ok: false as const, status: 502, reason: "missing_tag" };
+      const publishedAt =
+        typeof json.published_at === "string" && Number.isFinite(Date.parse(json.published_at))
+          ? new Date(Date.parse(json.published_at)).toISOString()
+          : null;
+      const htmlUrl =
+        typeof json.html_url === "string" && json.html_url.startsWith("https://github.com/")
+          ? json.html_url
+          : `https://github.com/${owner}/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
+      return {
+        ok: true as const,
+        status: "found" as const,
+        tagName,
+        publishedAt,
+        htmlUrl,
+        checkedAt: new Date().toISOString(),
+      };
+    });
+  } catch (error) {
+    const isTimeout = error instanceof Error && error.name === "TimeoutError";
+    return { ok: false, status: 0, reason: isTimeout ? "timeout" : "network_error" };
+  }
 }
 
 /**

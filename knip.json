@@ -5,7 +5,7 @@
       "ignoreBinaries": ["pm2"]
     },
     "apps/web": {
-      "entry": ["src/entry-{client,server}.tsx", "server/{middleware,routes}/**/*.ts"]
+      "entry": ["src/entry-{client,server}.tsx", "server/{middleware,routes}/**/*.ts", "scripts/*.mjs"]
     },
     "apps/worker-desktop": {
       "entry": ["src/main/tauri-sidecar.ts", "scripts/*.mjs"]

@@ -492,3 +492,84 @@ export async function discoverGithubSoftwareWithAi(options: {
 
   return { candidates: results, rateLimited, reviewedCount: aiReviews };
 }
+
+const SOLE_SIZE_OR_MIRROR_REJECT_RE = /^(?:安装包超过\s*500\s*MB|文件体积过大|超出体积上限|无可用镜像|镜像上传失败|镜像限制|size_limit|package_too_large|mirror_limit)$/i;
+
+/** Filter historical `ai-discover-cache.jsonl` strictly for single-reason volume/mirror prefilter rejections. */
+export function selectEligibleSizeRecheckEntries(
+  entries: readonly DiscoverReviewCacheEntry[],
+  limit = 20,
+): DiscoverReviewCacheEntry[] {
+  const out: DiscoverReviewCacheEntry[] = [];
+  for (const entry of entries) {
+    if (entry.verdict !== "prefilter_reject") continue;
+    const reasons = entry.reason
+      .split(/[；;]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (reasons.length !== 1) continue;
+    if (!SOLE_SIZE_OR_MIRROR_REJECT_RE.test(reasons[0]!)) continue;
+    out.push(entry);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export async function loadSizeRecheckBatch(
+  cachePath = path.join(".review-cache", "ai-discover-cache.jsonl"),
+  limit = 20,
+): Promise<DiscoverReviewCacheEntry[]> {
+  const cache = await loadDiscoverReviewCache(cachePath);
+  return selectEligibleSizeRecheckEntries(Array.from(cache.values()), limit);
+}
+
+/**
+ * Explicit resumable batch entrypoint for historical single-reason size/mirror prefilter rejections.
+ * Persists processed `githubRepoId`s to a progress file so interrupted runs never re-submit completed entries.
+ */
+export async function runSizeRecheckBatch(options: {
+  cachePath?: string;
+  progressPath?: string;
+  limit?: number;
+  enqueue: (entry: DiscoverReviewCacheEntry) => Promise<void>;
+  signal?: AbortSignal;
+}): Promise<{ queued: number; skippedDone: number; totalEligible: number }> {
+  const cachePath = options.cachePath ?? path.join(".review-cache", "ai-discover-cache.jsonl");
+  const progressPath = options.progressPath ?? path.join(".review-cache", "size-recheck-progress.json");
+  const limit = Math.max(1, Math.min(100, options.limit ?? 20));
+  const cache = await loadDiscoverReviewCache(cachePath);
+  const eligible = selectEligibleSizeRecheckEntries(Array.from(cache.values()), Number.MAX_SAFE_INTEGER);
+
+  const doneIds = new Set<string>();
+  try {
+    const raw = await readFile(progressPath, "utf8");
+    const parsed = JSON.parse(raw) as { processedIds?: unknown };
+    if (Array.isArray(parsed.processedIds)) {
+      for (const id of parsed.processedIds) doneIds.add(String(id));
+    }
+  } catch {
+    // First run without progress file.
+  }
+
+  let queued = 0;
+  let skippedDone = 0;
+  const saveProgress = async () => {
+    await mkdir(path.dirname(progressPath), { recursive: true });
+    await writeFile(progressPath, JSON.stringify({ processedIds: Array.from(doneIds), updatedAt: new Date().toISOString() }, null, 2), "utf8");
+  };
+
+  for (const entry of eligible) {
+    if (options.signal?.aborted) break;
+    const key = String(entry.githubRepoId);
+    if (doneIds.has(key)) {
+      skippedDone += 1;
+      continue;
+    }
+    if (queued >= limit) break;
+    await options.enqueue(entry);
+    doneIds.add(key);
+    queued += 1;
+    await saveProgress();
+  }
+  return { queued, skippedDone, totalEligible: eligible.length };
+}
