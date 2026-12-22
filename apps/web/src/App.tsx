@@ -11,6 +11,7 @@ import {
 import { getCategoryLabel } from "@openpick/shared/software";
 import { CommandSearch } from "./components/CommandSearch.tsx";
 import { CompareBar } from "./components/CompareBar.tsx";
+import { RouteProgressFallback, TopProgressBar } from "./components/TopProgressBar.tsx";
 import { getClientI18n } from "./i18n/index.ts";
 import { CompareProvider } from "./lib/compare.tsx";
 import { LocaleProvider, useLocale } from "./lib/locale.tsx";
@@ -438,6 +439,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
+      <TopProgressBar locationKey={`${pathname}${search}`} />
       <header className="site-header sticky top-0 z-40 border-b border-ink-faint">
         <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 min-h-[60px] py-2 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
           <div className="contents lg:flex lg:items-center lg:gap-6 lg:min-w-0">
@@ -536,13 +538,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
         {isSsrNotFound ? (
           <NotFound />
         ) : (
-          <Suspense
-            fallback={
-              <p className="w-full max-w-[1120px] mx-auto px-6 max-[720px]:px-4 py-8 text-sm text-ink-muted" role="status">
-                {t("common.loading")}
-              </p>
-            }
-          >
+          <Suspense fallback={<RouteProgressFallback label={t("common.loading")} />}>
             <Routes>
               {SUPPORTED_LOCALES.flatMap((code) => {
                 const prefix = LOCALE_CONFIGS[code].pathPrefix;
