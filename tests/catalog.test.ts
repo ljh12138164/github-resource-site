@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eq, like } from "drizzle-orm";
+import { eq, inArray, like } from "drizzle-orm";
 import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
-import { db, software, softwarePackages, closeDb, pgClient } from "@openpick/server-core/db";
+import {
+  db,
+  githubRepositories,
+  software,
+  softwarePackages,
+  softwareReviews,
+  closeDb,
+  pgClient,
+} from "@openpick/server-core/db";
 import { getWiki, pendingWiki, saveWiki, pendingEmbeddings, saveEmbedding } from "@openpick/server-core/wiki";
 import { retrieveSoftware } from "../apps/web/server/chat-retrieval.ts";
 import { loadWorkerConfig } from "@openpick/worker-core/config";
@@ -225,20 +233,45 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
 });
 
 test("software detail surfaces related published projects", async (t) => {
-  const prefix = `detail-test-${Date.now()}`;
+  const nowMs = Date.now();
+  const prefix = `detail-test-${nowMs}`;
+  const repoIds = [1, 2, 3].map((idx) => String(nowMs * 10 + idx));
   t.after(async () => {
     await db().delete(software).where(like(software.slug, `${prefix}-%`));
+    await db().delete(githubRepositories).where(inArray(githubRepositories.repoId, repoIds));
     await closeDb();
   });
+  await db().insert(githubRepositories).values(
+    repoIds.map((repoId, idx) => ({
+      repoId,
+      fullName: `example/${prefix}-${idx + 1}`,
+      verifiedAt: new Date().toISOString(),
+    })),
+  );
+  const insertedReviews = await db().insert(softwareReviews).values(
+    repoIds.map((repoId) => ({
+      repoId,
+      policyVersion: "v1",
+      evidenceHash: `ev-${prefix}-${repoId}`,
+      decision: "approved",
+      reviewerKind: "auto",
+    })),
+  ).returning({ id: softwareReviews.id, repoId: softwareReviews.repoId });
+  for (const rev of insertedReviews) {
+    await db()
+      .update(githubRepositories)
+      .set({ currentReviewId: String(rev.id) })
+      .where(eq(githubRepositories.repoId, rev.repoId));
+  }
   const base = {
     name: "Detail test", summary: "Test", description: "", category: prefix,
     repositoryUrl: "https://github.com/example/tool", license: "MIT", platform: "Windows",
     version: "v1", officialUrl: "https://github.com/example/tool/releases", published: true,
   };
   await db().insert(software).values([
-    { ...base, slug: `${prefix}-main`, tags: [`${prefix}-tag`] },
-    { ...base, slug: `${prefix}-category` },
-    { ...base, slug: `${prefix}-tag`, category: `${prefix}-other`, tags: [`${prefix}-tag`] },
+    { ...base, slug: `${prefix}-main`, tags: [`${prefix}-tag`], githubRepoId: repoIds[0] },
+    { ...base, slug: `${prefix}-category`, githubRepoId: repoIds[1] },
+    { ...base, slug: `${prefix}-tag`, category: `${prefix}-other`, tags: [`${prefix}-tag`], githubRepoId: repoIds[2] },
     { ...base, slug: `${prefix}-hidden`, published: false },
     { ...base, slug: `${prefix}-unrelated`, category: `${prefix}-other`, stars: 50_000 },
   ]);
