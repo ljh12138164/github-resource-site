@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import type { CollectionDetail as CollectionDetailType, CollectionSummary } from "@openpick/shared/software";
 import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
+import { isChineseLocale, localizePathname } from "@openpick/shared/i18n";
+import { MarkdownActions } from "../components/MarkdownActions.tsx";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -187,20 +189,33 @@ export default function CollectionDetail() {
                   )}
                 </div>
 
-                {featuredCompareItems.length >= 2 && (
-                  <Link
-                    to={buildCompareHref(
-                      featuredCompareItems.map((item) => item.slug),
-                      locale,
-                    )}
-                    className="keycap-secondary inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-semibold"
-                  >
-                    <Scale size={14} aria-hidden="true" />
-                    <span>
-                      {t("collections.compareTop", { count: featuredCompareItems.length })}
-                    </span>
-                  </Link>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {featuredCompareItems.length >= 2 && (
+                    <Link
+                      to={buildCompareHref(
+                        featuredCompareItems.map((item) => item.slug),
+                        locale,
+                      )}
+                      className="keycap-secondary inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-semibold"
+                    >
+                      <Scale size={14} aria-hidden="true" />
+                      <span>
+                        {t("collections.compareTop", { count: featuredCompareItems.length })}
+                      </span>
+                    </Link>
+                  )}
+                  <MarkdownActions
+                    locale={locale}
+                    localizedPath={localizePathname(`/collections/${encodeURIComponent(collection.slug)}`, locale)}
+                    aiPromptBody={[
+                      collection.title,
+                      collection.kind === "alternative" && collection.replacesName ? `Replaces: ${collection.replacesName}` : "",
+                      description ?? "",
+                      ...collection.items.slice(0, 5).map((entry) => `- ${entry.displayName || entry.name}: ${entry.summary}`),
+                      collection.itemCount > 5 ? `(${collection.itemCount} total)` : "",
+                    ].filter(Boolean).join("\n")}
+                  />
+                </div>
               </div>
 
               {collection.filterTags.length > 0 && (
@@ -219,7 +234,7 @@ export default function CollectionDetail() {
             {guide && (
               <section className="surface-card rounded-2xl p-5 sm:p-6" aria-labelledby="collection-workflow-guide">
                 <h2 id="collection-workflow-guide" className="m-0 text-lg font-bold text-ink">
-                  按使用场景选工具
+                  {isChineseLocale(locale) ? "按使用场景选工具" : "Choose by Workflow"}
                 </h2>
                 <ul className="m-0 flex list-none flex-col gap-3 p-0">
                   {guide.choices.map(({ slug: softwareSlug, audience, advice }) => {
@@ -233,7 +248,9 @@ export default function CollectionDetail() {
                           className="text-sm font-medium text-ink underline underline-offset-2"
                           to={localizePath(`/software/${encodeURIComponent(item.slug)}`)}
                         >
-                          {item.displayName?.trim() || item.name} 的系统要求与下载
+                          {isChineseLocale(locale)
+                            ? `${item.displayName?.trim() || item.name} 的系统要求与下载`
+                            : `Requirements & downloads for ${item.displayName?.trim() || item.name}`}
                         </Link>
                       </li>
                     );

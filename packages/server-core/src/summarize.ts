@@ -5,6 +5,7 @@ import { z } from "zod";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "@openpick/shared/i18n";
 import { catalogCategories, resolveCatalogCategory } from "@openpick/shared/software";
 import { CANONICAL_TAGS, normalizeSoftwareTags, normalizeTagName } from "@openpick/shared/taxonomy-i18n";
+import { utilityReviewEvidenceSchema } from "@openpick/shared/worker";
 import { traceLlmCall } from "./phoenix-trace.ts";
 
 let cachedModelId = "";
@@ -874,6 +875,8 @@ export const REVIEW_SOFTWARE_TYPES = [
   "non_software",
 ] as const;
 
+export const REVIEW_POLICY_VERSION = "utility-v1";
+
 export const repoReviewPayloadSchema = z.object({
   verdict: z.enum(["approve", "reject", "needs_review"]),
   canRunStandalone: z.boolean(),
@@ -885,9 +888,45 @@ export const repoReviewPayloadSchema = z.object({
     .transform((list) => Array.from(new Set(list))),
   confidence: z.enum(["high", "medium", "low"]).default("medium"),
   reason: z.string().trim().min(1, "缺少评审依据").max(400),
+  utilityEvidence: utilityReviewEvidenceSchema.optional(),
 });
 
 export type RepoReviewPayload = z.infer<typeof repoReviewPayloadSchema>;
+
+/** Verify cited evidence IDs and minimum utility proof; incomplete evidence downgrades approve to needs_review. */
+export function evaluateUtilityReviewDecision(
+  review: RepoReviewPayload,
+  validEvidenceIds: readonly string[],
+): { decision: "approved" | "needs_review" | "rejected"; reasonCodes: string[] } {
+  if (
+    review.verdict === "reject" ||
+    !review.canRunStandalone ||
+    review.softwareType === "library" ||
+    review.softwareType === "non_software"
+  ) {
+    return { decision: "rejected", reasonCodes: [review.verdict === "reject" ? "review_reject" : "not_standalone_software"] };
+  }
+  if (review.verdict !== "approve" || review.confidence === "low") {
+    return { decision: "needs_review", reasonCodes: [review.verdict === "approve" ? "low_confidence" : "review_pending"] };
+  }
+  const ev = review.utilityEvidence;
+  if (!ev) {
+    return { decision: "needs_review", reasonCodes: ["missing_utility_evidence"] };
+  }
+  const allowed = new Set(validEvidenceIds);
+  const missingFields: string[] = [];
+  if (!ev.audience.trim()) missingFields.push("missing_audience");
+  if (!ev.task.trim()) missingFields.push("missing_task");
+  if (!ev.entry.trim()) missingFields.push("missing_entry");
+  if (!ev.steps.length || ev.steps.every((s) => !s.trim())) missingFields.push("missing_steps");
+  if (!ev.expectedResult.trim()) missingFields.push("missing_expected_result");
+  if (!ev.evidenceRefs.length) missingFields.push("missing_evidence_refs");
+  if (ev.evidenceRefs.some((ref) => !allowed.has(ref))) missingFields.push("invalid_evidence_ref");
+  if (missingFields.length > 0) {
+    return { decision: "needs_review", reasonCodes: missingFields };
+  }
+  return { decision: "approved", reasonCodes: ["standalone_and_useful"] };
+}
 
 export interface RepoReviewResult extends RepoReviewPayload {
   model: string;

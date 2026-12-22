@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   Check,
   Copy,
-  Flame,
   Plus,
   Scale,
   Search,
@@ -12,39 +11,139 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { getCategoryLabel, type CompareSoftwareEntry, type SoftwareListItem } from "@openpick/shared/software";
-import { getTagLabel } from "@openpick/shared/taxonomy-i18n";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { type SupportedLocale } from "@openpick/shared/i18n";
+import {
+  buildComparison,
+  formatComparisonMarkdownTable,
+  type ComparisonRow,
+} from "@openpick/shared/selection";
+import {
+  parseCatalogSearchParams,
+  serializeCatalogFilters,
+  type CompareSoftwareEntry,
+  type SoftwareListItem,
+} from "@openpick/shared/software";
+import { MarkdownActions } from "../components/MarkdownActions.tsx";
 import { ProjectAvatar } from "../components/ProjectAvatar.tsx";
-import { InterfaceBadge } from "../components/SoftwareCard.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { api } from "../lib/api.ts";
 import { buildCompareHref, MAX_COMPARE_ITEMS, parseComparePairParam, useCompare } from "../lib/compare.tsx";
 import { buildDownloadHref } from "../lib/download.ts";
-import {
-  cleanLicense,
-  detectSoftwareInterface,
-  formatExactNumber,
-  formatRelativeTime,
-  formatStarCount,
-  parsePlatforms,
-} from "../lib/format.ts";
+import { formatStarCount } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
 import { applyCompareSeo, getSiteDefaultTitle } from "../lib/seo.ts";
-import { useInitialData } from "../lib/ssr-data.ts";
+import { useInitialData, type CuratedComparisonLink } from "../lib/ssr-data.ts";
+import { curatedComparisons as allCuratedComparisons } from "../lib/compare-url.ts";
 
-const PLATFORM_MATRIX = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
+const COMPARE_EXTRA_COPY: Record<
+  SupportedLocale,
+  {
+    targetPackage: string;
+    release: string;
+    version: string;
+    unknown: string;
+    asOf: string;
+    diffOnly: string;
+    showAll: string;
+    curatedHeading: string;
+    matchLabel: string;
+    mismatchLabel: string;
+  }
+> = {
+  zh: {
+    targetPackage: "官方安装包证据",
+    release: "最新正式 Release",
+    version: "收录版本",
+    unknown: "资料不足",
+    asOf: "核查日期",
+    diffOnly: "仅看差异",
+    showAll: "显示全部维度",
+    curatedHeading: "精选对比指南",
+    matchLabel: "符合",
+    mismatchLabel: "不符",
+  },
+  en: {
+    targetPackage: "Official package evidence",
+    release: "Latest official release",
+    version: "Indexed version",
+    unknown: "Unknown",
+    asOf: "As of",
+    diffOnly: "Diff only",
+    showAll: "Show all",
+    curatedHeading: "Curated Comparisons",
+    matchLabel: "Match",
+    mismatchLabel: "Mismatch",
+  },
+  ja: {
+    targetPackage: "公式パッケージ根拠",
+    release: "最新正式リリース",
+    version: "収録バージョン",
+    unknown: "情報不足",
+    asOf: "確認日",
+    diffOnly: "差分のみ",
+    showAll: "すべて表示",
+    curatedHeading: "厳選比較ガイド",
+    matchLabel: "一致",
+    mismatchLabel: "不一致",
+  },
+  ko: {
+    targetPackage: "공식 설치 파일 근거",
+    release: "최신 정식 릴리스",
+    version: "수록 버전",
+    unknown: "정보 부족",
+    asOf: "확인일",
+    diffOnly: "차이만 보기",
+    showAll: "전체 보기",
+    curatedHeading: "엄선 비교 가이드",
+    matchLabel: "일치",
+    mismatchLabel: "불일치",
+  },
+  es: {
+    targetPackage: "Evidencia de paquete oficial",
+    release: "Último lanzamiento oficial",
+    version: "Versión indexada",
+    unknown: "Sin datos",
+    asOf: "Fecha",
+    diffOnly: "Solo diferencias",
+    showAll: "Mostrar todo",
+    curatedHeading: "Comparativas destacadas",
+    matchLabel: "Cumple",
+    mismatchLabel: "No cumple",
+  },
+  de: {
+    targetPackage: "Offizieller Paketnachweis",
+    release: "Neuestes offizielles Release",
+    version: "Indexierte Version",
+    unknown: "Unbekannt",
+    asOf: "Stand",
+    diffOnly: "Nur Unterschiede",
+    showAll: "Alle anzeigen",
+    curatedHeading: "Kuratierte Vergleiche",
+    matchLabel: "Erfüllt",
+    mismatchLabel: "Abweichend",
+  },
+};
+
 const ROW_LABEL = "sticky left-0 z-10 bg-paper-dim p-3 text-left text-xs font-semibold text-ink-muted sm:p-4";
 
 export default function Compare() {
   const { pair } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { locale, localizePath } = useLocale();
   const { items: pinnedItems } = useCompare();
   const initialData = useInitialData();
+  const diffOnly = searchParams.get("diff") === "1";
+  const viewConstraints = useMemo(() => {
+    const copy = new URLSearchParams(searchParams);
+    copy.delete("diff");
+    const parsed = parseCatalogSearchParams(copy, { allowLegacyPlatform: false });
+    return parsed.ok ? parsed.value : {};
+  }, [searchParams]);
 
   const urlSlugs = useMemo(() => parseComparePairParam(pair), [pair]);
   const matchedInitial =
@@ -165,11 +264,13 @@ export default function Compare() {
   const updateSlugs = (next: string[]) => {
     const unique = Array.from(new Set(next)).slice(0, MAX_COMPARE_ITEMS);
     setSelectedSlugs(unique);
+    const qs = searchParams.toString();
+    const suffix = qs ? `?${qs}` : "";
     if (unique.length >= 2) {
-      navigate(buildCompareHref(unique, locale), { replace: false });
+      navigate(`${buildCompareHref(unique, locale)}${suffix}`, { replace: false });
     } else if (pair) {
       skipAutoPinRef.current = true;
-      navigate(localizePath("/compare"), { replace: true });
+      navigate(`${localizePath("/compare")}${suffix}`, { replace: true });
     }
   };
 
@@ -183,9 +284,6 @@ export default function Compare() {
   const removeSlug = (slug: string) => {
     updateSlugs(selectedSlugs.filter((s) => s !== slug));
   };
-
-  const maxStars = useMemo(() => Math.max(0, ...entries.map((e) => e.item.stars)), [entries]);
-  const maxWeekly = useMemo(() => Math.max(0, ...entries.map((e) => e.weeklyClicks)), [entries]);
 
   const presetPairs = useMemo(() => {
     const pairs: Array<[SoftwareListItem, SoftwareListItem]> = [];
@@ -223,6 +321,53 @@ export default function Compare() {
     entries.map(({ item }) => item.slug),
     locale,
   );
+  const asOf = entries[0]?.asOf ?? (initialData?.route === "compare" ? initialData.asOf : undefined) ?? new Date().toISOString();
+  const comparisonModel = useMemo(
+    () => buildComparison(entries, { ...viewConstraints, diffOnly }, asOf),
+    [entries, viewConstraints, diffOnly, asOf],
+  );
+  const extraCopy = COMPARE_EXTRA_COPY[locale] ?? COMPARE_EXTRA_COPY.en;
+  const rowLabels: Record<ComparisonRow["id"], string> = {
+    platforms: t("compare.supportedPlatforms"),
+    ui: t("compare.interface"),
+    targetPackage: extraCopy.targetPackage,
+    sha256: "SHA-256",
+    maintenance: t("compare.lastPush"),
+    release: extraCopy.release,
+    license: t("compare.license"),
+    stars: "GitHub Stars",
+    version: extraCopy.version,
+    weeklyClicks: t("compare.trendTitle"),
+  };
+  const tableMarkdown = entries.length >= 2
+    ? formatComparisonMarkdownTable(comparisonModel, entries, {
+        dimensionLabel: t("compare.metric"),
+        rowLabels,
+        unknownLabel: extraCopy.unknown,
+        asOfLabel: extraCopy.asOf,
+      })
+    : undefined;
+  // Distinguish "server returned empty []" from "SSR did not supply curatedComparisons".
+  const curatedLinks: CuratedComparisonLink[] =
+    initialData?.route === "compare" && Array.isArray(initialData.curatedComparisons)
+      ? initialData.curatedComparisons
+      : allCuratedComparisons.map((entry) => ({
+          slugs: [...entry.slugs],
+          href: buildCompareHref(entry.slugs, locale),
+          guide: entry.guides[locale] ?? entry.guides.en,
+        }));
+  const canonicalComparePath = buildCompareHref(entries.map(({ item }) => item.slug), locale);
+  const toggleDiff = () => {
+    const next = new URLSearchParams(searchParams);
+    if (diffOnly) next.delete("diff");
+    else next.set("diff", "1");
+    setSearchParams(next, { replace: true });
+  };
+  const serializedViewSuffix = (() => {
+    const qs = serializeCatalogFilters(viewConstraints);
+    if (diffOnly) qs.set("diff", "1");
+    return qs.toString();
+  })();
 
   return (
     <div className="bg-paper">
@@ -243,12 +388,24 @@ export default function Compare() {
               )}
             </div>
             {entries.length >= 2 && (
-              <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopyShare()}>
-                {copiedUrl ? <Check size={14} className="text-verified-text" /> : <Copy size={14} />}
-                <span aria-live="polite">
-                  {copiedUrl ? t("compare.copiedLink") : t("compare.copyLink")}
-                </span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant={diffOnly ? "default" : "secondary"} size="sm" onClick={toggleDiff}>
+                  <span>{diffOnly ? extraCopy.showAll : extraCopy.diffOnly}</span>
+                </Button>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopyShare()}>
+                  {copiedUrl ? <Check size={14} className="text-verified-text" /> : <Copy size={14} />}
+                  <span aria-live="polite">
+                    {copiedUrl ? t("compare.copiedLink") : t("compare.copyLink")}
+                  </span>
+                </Button>
+                <MarkdownActions
+                  locale={locale}
+                  localizedPath={canonicalComparePath}
+                  identitySuffix={serializedViewSuffix}
+                  tableMarkdown={tableMarkdown}
+                  aiPromptBody={tableMarkdown}
+                />
+              </div>
             )}
           </header>
 
@@ -454,189 +611,66 @@ export default function Compare() {
                   </tr>
                 </thead>
                 <tbody className="bg-paper text-sm [&>tr+tr>*]:border-t [&>tr+tr>*]:border-ink-faint">
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      GitHub Stars
-                    </th>
-                    {entries.map((entry) => {
-                      const isLeader = maxStars > 0 && entry.item.stars === maxStars;
-                      return (
-                        <td key={entry.item.slug} className="p-4 border-l border-ink-faint">
-                          <div className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-ink">
-                            <Star size={14} className="text-star fill-star" />
-                            <span>{entry.item.stars > 0 ? formatExactNumber(entry.item.stars) : "—"}</span>
-                            {isLeader && (
-                              <Badge variant="verified" className="ml-1 text-[10px]">
-                                {t("common.top")}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-well" aria-hidden="true">
-                            <div
-                              className={`h-full rounded-full ${isLeader ? "bg-star" : "bg-ink-muted/55"}`}
-                              style={{ width: `${maxStars > 0 ? (entry.item.stars / maxStars) * 100 : 0}%` }}
-                            />
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.trendTitle")}
-                    </th>
-                    {entries.map((entry) => {
-                      const isHot = maxWeekly > 0 && entry.weeklyClicks === maxWeekly;
-                      return (
-                        <td key={entry.item.slug} className="p-4 border-l border-ink-faint font-mono tabular-nums text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center gap-1 font-semibold text-ink">
-                              <Flame size={13} className="text-signal-hover" />
-                              {t("compare.weeklyClicks", { count: formatExactNumber(entry.weeklyClicks) })}
-                            </span>
-                            <span className="text-ink-muted">
-                              · {t("compare.totalClicks", { count: formatExactNumber(entry.item.clickCount) })}
-                            </span>
-                            {isHot && (
-                              <Badge className="bg-signal-bg text-signal-hover border-signal/35 text-[10px]">
-                                {t("common.hot")}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-well" aria-hidden="true">
-                            <div
-                              className={`h-full rounded-full ${isHot ? "bg-signal" : "bg-ink-muted/55"}`}
-                              style={{ width: `${maxWeekly > 0 ? (entry.weeklyClicks / maxWeekly) * 100 : 0}%` }}
-                            />
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.categoryTags")}
-                    </th>
-                    {entries.map((entry) => (
-                      <td key={entry.item.slug} className="p-4 border-l border-ink-faint">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge>{getCategoryLabel(entry.item.category, locale)}</Badge>
-                          {(entry.item.tags ?? []).slice(0, 4).map((tag) => (
-                            <Badge key={tag} variant="mono" className="text-[11px]">
-                              #{getTagLabel(tag, locale)}
+                  {comparisonModel.visibleRows.map((row) => (
+                    <tr key={row.id} data-row-id={row.id}>
+                      <th scope="row" className={ROW_LABEL}>
+                        {rowLabels[row.id]}
+                      </th>
+                      {row.cells.map((cell, colIdx) => {
+                        const entry = entries[colIdx]!;
+                        const badge =
+                          cell.verdict === "match" ? (
+                            <Badge variant="verified" className="ml-1.5 text-[10px]">
+                              {extraCopy.matchLabel}
                             </Badge>
-                          ))}
-                        </div>
-                      </td>
-                    ))}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.interface")}
-                    </th>
-                    {entries.map(({ item }) => {
-                      const type = detectSoftwareInterface(item);
-                      return (
-                        <td key={item.slug} className="border-l border-ink-faint p-4">
-                          {type ? (
-                            <InterfaceBadge type={type} verbose />
-                          ) : (
-                            <span className="text-xs text-ink-muted">{t("compare.unspecified")}</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.lastPush")}
-                    </th>
-                    {entries.map((entry) => (
-                      <td key={entry.item.slug} className="p-4 border-l border-ink-faint font-mono text-xs text-ink">
-                        {formatRelativeTime(entry.item.pushedAt, locale) || t("compare.activelyMaintained")}
-                      </td>
-                    ))}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.license")}
-                    </th>
-                    {entries.map((entry) => (
-                      <td key={entry.item.slug} className="p-4 border-l border-ink-faint font-mono text-xs text-ink">
-                        {cleanLicense(entry.item.license, locale)}
-                      </td>
-                    ))}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.installerFormats")}
-                    </th>
-                    {entries.map((entry) => {
-                      const formats = Array.from(new Set(entry.packages.map((p) => p.format).filter(Boolean)));
-                      return (
-                        <td key={entry.item.slug} className="p-4 border-l border-ink-faint font-mono text-xs text-ink">
-                          {entry.packages.length > 0 ? (
-                            <div className="flex flex-col gap-1">
-                              <span>{formats.join(" / ") || t("compare.officialBuilds")}</span>
-                              <span className="text-ink-muted">
-                                {t("compare.platformBuildsCount", { count: entry.packages.length })}
-                              </span>
+                          ) : cell.verdict === "mismatch" ? (
+                            <Badge className="ml-1.5 border-signal/40 bg-signal-bg text-[10px] text-signal-hover">
+                              {extraCopy.mismatchLabel}
+                            </Badge>
+                          ) : cell.verdict === "unknown" ? (
+                            <Badge variant="mono" className="ml-1.5 text-[10px]">
+                              {extraCopy.unknown}
+                            </Badge>
+                          ) : null;
+                        return (
+                          <td key={`${row.id}-${entry.item.slug}`} className="border-l border-ink-faint p-4 text-xs text-ink">
+                            <div className="flex flex-wrap items-center gap-1 font-mono [overflow-wrap:anywhere]">
+                              <span>{cell.value || extraCopy.unknown}</span>
+                              {badge}
                             </div>
-                          ) : (
-                            <span className="text-ink-muted">
-                              {t("compare.seeGithubReleases")}
-                            </span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-
-                  <tr>
-                    <th scope="row" className={ROW_LABEL}>
-                      {t("compare.supportedPlatforms")}
-                    </th>
-                    {entries.map(({ item }) => {
-                      const platforms = parsePlatforms(item.platform);
-                      return (
-                        <td key={item.slug} className="border-l border-ink-faint p-4">
-                          <div className="flex flex-wrap gap-1.5">
-                            {PLATFORM_MATRIX.map((platform) => {
-                              const supported = platforms.some((p) => p.key === platform);
-                              return (
-                                <span
-                                  key={platform}
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
-                                    supported
-                                      ? "border-verified/35 bg-verified-bg text-verified-text"
-                                      : "border-ink-faint bg-well/60 text-ink-muted/50 line-through"
-                                  }`}
-                                >
-                                  {supported && <Check size={11} aria-hidden="true" />}
-                                  <span className="sr-only">
-                                    {supported ? t("compare.supportedLabel") : t("compare.notListedLabel")}{" "}
-                                  </span>
-                                  {platform}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           </section>
         ) : (
-          <section className="surface-card flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
+          <div className="flex flex-col gap-5">
+            {curatedLinks.length > 0 && (
+              <section className="surface-card flex flex-col gap-3 rounded-2xl p-4 sm:p-6">
+                <h2 className="m-0 text-sm font-bold text-ink">
+                  {extraCopy.curatedHeading}
+                </h2>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {curatedLinks.map((cmp) => (
+                    <Link
+                      key={cmp.href}
+                      to={cmp.href}
+                      className="channel-key flex flex-col gap-1.5 rounded-xl p-4 text-left"
+                    >
+                      <span className="text-sm font-bold text-ink">
+                        {(cmp.names && cmp.names.length ? cmp.names : cmp.slugs).join(" vs ")}
+                      </span>
+                      <span className="text-xs leading-relaxed text-ink-muted">{cmp.guide}</span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+            <section className="surface-card flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
             <div>
               <h2 className="m-0 text-sm font-bold text-ink">
                 {selectedSlugs.length === 1
@@ -687,6 +721,7 @@ export default function Compare() {
               </div>
             )}
           </section>
+          </div>
         )}
       </div>
     </div>

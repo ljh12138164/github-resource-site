@@ -10,8 +10,10 @@ import {
   fetchGithubReadme,
   fetchGithubReleaseNotes,
   fetchGithubReleasePackages,
+  fetchGithubRepoApiMetadata,
   fetchGithubRepoHtmlMetadata,
   fetchLatestGithubReleaseTag,
+  fetchLatestOfficialRelease,
   parseGithubRepo,
   resolveFreshSoftwareSnapshotUrl,
 } from "@openpick/server-core/github";
@@ -479,15 +481,16 @@ export async function syncMetaStage(
   const needsMeta = or(
     eq(software.stars, 0),
     isNull(software.pushedAt),
+    isNull(software.repoCheckedAt),
+    lt(software.repoCheckedAt, sql`now() - interval '7 days'`),
     and(eq(software.previewImageUrl, ""), lt(software.updatedAt, sql`now() - interval '24 hours'`)),
-    lt(software.updatedAt, sql`now() - interval '7 days'`),
   );
   const whereClause = config.targetSlug ? and(needsMeta, eq(software.slug, config.targetSlug)) : needsMeta;
   const pending = await db()
     .select()
     .from(software)
     .where(whereClause)
-    .orderBy(asc(software.updatedAt), asc(software.id))
+    .orderBy(sql`${software.repoCheckedAt} NULLS FIRST`, asc(software.id))
     .limit(10);
 
   let synced = 0;
@@ -495,14 +498,27 @@ export async function syncMetaStage(
     if (isStopping() || config.dryRun) return;
     if (!config.once && !config.targetSlug && isInCooldown(metaSyncCooldown, item.slug)) return;
     try {
-      const { meta, snapshot } = await resolveLatestMetaAndSnapshot(item);
+      const [{ meta, snapshot }, apiMeta, latestRel] = await Promise.all([
+        resolveLatestMetaAndSnapshot(item),
+        fetchGithubRepoApiMetadata(item.repositoryUrl),
+        fetchLatestOfficialRelease(item.repositoryUrl),
+      ]);
+      const apiOk = apiMeta.ok ? apiMeta.data : null;
+      const relPatch = latestRel.ok
+        ? latestRel.status === "found"
+          ? { releaseTag: latestRel.tagName, releasePublishedAt: latestRel.publishedAt, releaseCheckedAt: latestRel.checkedAt }
+          : { releaseTag: null, releasePublishedAt: null, releaseCheckedAt: latestRel.checkedAt }
+        : {};
       await db()
         .update(software)
         .set({
-          stars: meta.stars > 0 ? meta.stars : item.stars,
-          ...(meta.pushedAt ? { pushedAt: meta.pushedAt } : {}),
+          stars: (apiOk?.stars ?? 0) > 0 ? apiOk!.stars : meta.stars > 0 ? meta.stars : item.stars,
+          ...((apiOk?.pushedAt ?? meta.pushedAt) ? { pushedAt: apiOk?.pushedAt ?? meta.pushedAt } : {}),
+          ...(apiOk ? { githubArchived: apiOk.archived, repoCheckedAt: apiOk.observedAt } : {}),
+          ...(apiOk && !item.githubRepoId ? { githubRepoId: apiOk.repoId } : {}),
+          ...relPatch,
           ...(snapshot.changed ? { previewImageUrl: snapshot.url } : {}),
-          updatedAt: sql`now()`,
+          // Routine metadata refreshes do NOT bump contentModifiedAt.
         })
         .where(eq(software.id, item.id));
       synced++;
@@ -1070,6 +1086,14 @@ async function runRemoteAiStages(
           if (rehostedAvatar) avatarUrl = rehostedAvatar;
           hostedReadme = readmeRes.readme;
         }
+        const uiModes =
+          cand.softwareType === "cli"
+            ? (["cli"] as const)
+            : cand.softwareType === "web_app"
+              ? (["web"] as const)
+              : cand.softwareType === "desktop" || cand.softwareType === "mobile"
+                ? (["gui"] as const)
+                : undefined;
         await postRemoteIngest(config, {
           action: "discover",
           slug: cand.slug,
@@ -1091,6 +1115,10 @@ async function runRemoteAiStages(
           ...(Object.keys(extraTranslations).length > 0 ? { translations: extraTranslations } : {}),
           stars: cand.stars,
           pushedAt: cand.pushedAt ?? null,
+          ...(cand.githubRepoId ? { githubRepoId: String(cand.githubRepoId) } : {}),
+          repoCheckedAt: new Date().toISOString(),
+          ...(uiModes ? { uiModes: [...uiModes], uiSource: "review" as const } : {}),
+          source: "wide" as const,
           previewImageUrl: snapshotUrl,
           avatarUrl,
           packages: cand.packages,
@@ -1449,7 +1477,17 @@ async function runRemotePackagesAndMetaStages(
     if (isStopping() || config.dryRun) return;
     if (!config.once && !config.targetSlug && isInCooldown(metaSyncCooldown, item.slug)) return;
     try {
-      const { meta, snapshot } = await resolveLatestMetaAndSnapshot(item);
+      const [{ meta, snapshot }, apiMeta, latestRel] = await Promise.all([
+        resolveLatestMetaAndSnapshot(item),
+        fetchGithubRepoApiMetadata(item.repositoryUrl),
+        fetchLatestOfficialRelease(item.repositoryUrl),
+      ]);
+      const apiOk = apiMeta.ok ? apiMeta.data : null;
+      const relPayload = latestRel.ok
+        ? latestRel.status === "found"
+          ? { releaseTag: latestRel.tagName, releasePublishedAt: latestRel.publishedAt, releaseCheckedAt: latestRel.checkedAt }
+          : { releaseTag: null, releasePublishedAt: null, releaseCheckedAt: latestRel.checkedAt }
+        : {};
       let nextPreviewUrl = snapshot.url;
       let replacePreviewImage = snapshot.replace;
       let nextAvatarUrl: string | undefined;
@@ -1498,8 +1536,10 @@ async function runRemotePackagesAndMetaStages(
       await postRemoteIngest(config, {
         action: "meta",
         slug: item.slug,
-        stars: meta.stars,
-        pushedAt: meta.pushedAt ?? null,
+        stars: (apiOk?.stars ?? 0) > 0 ? apiOk!.stars : meta.stars,
+        pushedAt: apiOk?.pushedAt ?? meta.pushedAt ?? null,
+        ...(apiOk ? { githubRepoId: apiOk.repoId, githubArchived: apiOk.archived, repoCheckedAt: apiOk.observedAt } : {}),
+        ...relPayload,
         previewImageUrl: nextPreviewUrl,
         replacePreviewImage,
         ...(nextAvatarUrl !== undefined ? { avatarUrl: nextAvatarUrl, replaceAvatarUrl } : {}),

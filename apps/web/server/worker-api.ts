@@ -12,19 +12,44 @@ import { normalizeSoftwareTags } from "@openpick/shared/taxonomy-i18n";
 import {
   MAX_CONCURRENT_MEDIA_UPLOADS,
   PACKAGE_SYNC_BATCH_SIZE,
+  weeklyCheckpointInput,
+  weeklyClaimInput,
+  weeklyFailInput,
+  weeklyFreezeInput,
+  weeklyHeartbeatInput,
+  weeklyMaterialsInput,
+  weeklyPublishInput,
+  weeklyResultInput,
   workerIngestInput,
   workerSoftwareCreateInput,
   workerSoftwareListQuery,
   workerSoftwarePatchInput,
 } from "@openpick/shared/worker";
+import { extractExplicitSupportedOs } from "@openpick/shared/selection";
 import {
   ensureTagsInDictionary,
   getDictionaryTagNames,
-  upsertPackagesList,
   verifyBearerToken,
 } from "./catalog.ts";
-import { storeReleasePackages } from "@openpick/server-core/catalog-store";
-import { db, pgClient, software, softwarePackages } from "@openpick/server-core/db";
+import { storeReleasePackages, writePackages } from "@openpick/server-core/catalog-store";
+import {
+  banGithubRepoBeforeChange,
+  claimWeeklyJob,
+  completeReviewJob,
+  failWeeklyJob,
+  freezeWeeklyIssue,
+  getWeeklyFrozenBatchMaterials,
+  getWeeklyIssueMaterials,
+  heartbeatWeeklyJob,
+  normalizeRepoPathKey,
+  recordBoardRunResult,
+  recordResolveResult,
+  recordStarSampleResult,
+  saveSoftwareReviewDecisionWithTx,
+  saveWeeklyDraftCheckpoint,
+  publishWeeklyIssueLocale,
+} from "@openpick/server-core/weekly-store";
+import { db, githubPathBans, githubRepositories, pgClient, software, softwarePackages } from "@openpick/server-core/db";
 import { embeddingVersion } from "@openpick/server-core/embedding";
 import { pendingEmbeddings, saveEmbedding, pendingWiki, saveWiki } from "@openpick/server-core/wiki";
 import { extractReadmeSnapshotUrl } from "@openpick/server-core/github";
@@ -39,8 +64,37 @@ import {
   signWorkerMediaUpload,
 } from "./r2-media.ts";
 import { workerMediaSignInput } from "@openpick/shared/media";
-import { invalidateCatalogMetaCache } from "./catalog-queries.ts";
-import { notifySearchEnginesAsync } from "./search-push.ts";
+import { invalidateCatalogMetaCache, queryCollectionsMatchingSoftware } from "./catalog-queries.ts";
+import {
+  notifyCloudflarePurgeAsync,
+  notifySearchEnginesAsync,
+  notifyWeeklyPurgeAsync,
+} from "./search-push.ts";
+import { curatedComparisons } from "../src/lib/compare-url.ts";
+
+function affectedComparePairs(slugs: readonly string[]): string[] {
+  const slugSet = new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  return curatedComparisons
+    .filter((entry) => entry.slugs.some((s) => slugSet.has(s)))
+    .map((entry) => [...entry.slugs].sort().join("-vs-"));
+}
+
+async function scheduleSoftwarePurge(
+  origin: string,
+  entries: ReadonlyArray<{ slug: string; category: string; tags: readonly string[] }>,
+  options: { pushToSearch?: boolean; includeAllWeekly?: boolean } = {},
+): Promise<void> {
+  const slugs = Array.from(new Set(entries.map((e) => e.slug).filter(Boolean)));
+  if (!slugs.length) return;
+  const collectionSlugs = await queryCollectionsMatchingSoftware(entries).catch(() => []);
+  const comparePairs = affectedComparePairs(slugs);
+  const extras = { collectionSlugs, comparePairs, includeAllWeekly: options.includeAllWeekly };
+  if (options.pushToSearch) {
+    notifySearchEnginesAsync(origin, slugs, extras);
+  } else {
+    notifyCloudflarePurgeAsync(origin, slugs, extras);
+  }
+}
 
 // 远程 Worker API 必须显式配置独立的 WORKER_TOKEN，禁止回退接受仅限本地的 ADMIN_TOKEN
 const workerAuth = bearerAuth({
@@ -339,10 +393,10 @@ export const workerApi = new Hono()
     const needsMetaCond = or(
       eq(software.stars, 0),
       isNull(software.pushedAt),
+      isNull(software.repoCheckedAt),
+      lt(software.repoCheckedAt, sql`now() - interval '7 days'`),
       // 已有星标与活跃时间但缺少截图的项目，每 24 小时才重探一次，避免无图仓库每轮死循环重刷
       and(eq(software.previewImageUrl, ""), lt(software.updatedAt, sql`now() - interval '24 hours'`)),
-      // 所有已收录软件每 7 天轮转刷新一次最新快照、Star 与最近提交时间
-      lt(software.updatedAt, sql`now() - interval '7 days'`),
       // 启用 R2 后，将尚未转存至自有 R2 域名的头像与截图纳入后台迁移队列
       ...(r2PublicUrl
         ? [
@@ -501,6 +555,20 @@ export const workerApi = new Hono()
       }
 
       if (payload.action === "discover") {
+        const requiresReview = payload.source === "trending" || payload.source === "size_recheck";
+        const normalizedRepoPath = normalizeRepoPathKey(payload.repositoryUrl);
+        if (requiresReview && !payload.review) {
+          return c.json({ error: "趋势或复审候选必须附带有效审核结果" }, 422);
+        }
+        if (payload.review) {
+          if (payload.githubRepoId && payload.review.repoId !== payload.githubRepoId) {
+            return c.json({ error: "审核记录仓库 ID 与入库仓库 ID 不一致" }, 409);
+          }
+          if (!normalizedRepoPath || payload.review.fullName.trim().toLowerCase() !== normalizedRepoPath) {
+            return c.json({ error: "审核记录仓库路径与入库地址不一致" }, 409);
+          }
+        }
+
         const resolvedCategory = resolveCatalogCategory(payload.category, payload.tags);
         const normalizedTags = normalizeSoftwareTags(payload.tags, resolvedCategory, 4);
         await ensureTagsInDictionary(normalizedTags);
@@ -518,56 +586,140 @@ export const workerApi = new Hono()
             updatedAt: nowIso,
           },
         };
-        const [inserted] = await db()
-          .insert(software)
-          .values({
-            slug: payload.slug,
-            name: payload.name,
-            ...(payload.displayName ? { displayName: payload.displayName } : {}),
-            summary: payload.summary,
-            description: payload.description,
-            category: resolvedCategory,
-            tags: normalizedTags,
-            repositoryUrl: payload.repositoryUrl,
-            license: payload.license,
-            platform: payload.platform,
-            version: payload.version,
-            officialUrl: payload.officialUrl,
-            sha256: payload.sha256,
-            readme: payload.readme,
-            readmeUpdatedAt: sql`now()`,
-            aiSummary: payload.aiSummary,
-            aiSummaryModel: payload.aiSummaryModel,
-            aiSummaryUpdatedAt: sql`now()`,
-            translations: discoverTranslations,
-            ...(payload.releaseNotes ? { releaseNotes: payload.releaseNotes } : {}),
-            ...(payload.releaseNotesSummary ? { releaseNotesSummary: payload.releaseNotesSummary } : {}),
-            ...(payload.releaseNotes || payload.releaseNotesSummary
-              ? { releaseNotesVersion: payload.version, releaseNotesUpdatedAt: sql`now()` }
-              : {}),
-            stars: payload.stars ?? 0,
-            ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
-            previewImageUrl: snapshotUrl,
-            avatarUrl: payload.avatarUrl ?? "",
-            published: true,
-          })
-          .onConflictDoNothing({ target: software.slug })
-          .returning();
+        const explicitOs = extractExplicitSupportedOs(
+          payload.platform,
+          payload.packages.map((pkg) => pkg.os),
+        );
 
-        if (inserted && payload.packages.length > 0) {
-          await upsertPackagesList(inserted.id, payload.version, payload.packages);
-        }
-        if (inserted) {
+        const txResult = await db().transaction(async (tx) => {
+          // Enforce bans, review verdict, software insert, packages write, and review persistence atomically.
+          const effectiveRepoId = payload.review?.repoId ?? payload.githubRepoId;
+          let blockedReason = "";
+          if (normalizedRepoPath) {
+            const [pathBan] = await tx
+              .select({ reason: githubPathBans.reason })
+              .from(githubPathBans)
+              .where(eq(githubPathBans.normalizedPath, normalizedRepoPath))
+              .limit(1);
+            if (pathBan) blockedReason = pathBan.reason || "path_banned";
+          }
+          if (!blockedReason && effectiveRepoId) {
+            const [repoRow] = await tx
+              .select({ autoBlockedAt: githubRepositories.autoBlockedAt, autoBlockReason: githubRepositories.autoBlockReason })
+              .from(githubRepositories)
+              .where(eq(githubRepositories.repoId, effectiveRepoId))
+              .for("update");
+            if (repoRow?.autoBlockedAt) blockedReason = repoRow.autoBlockReason || "repo_blocked";
+          }
+
+          let reviewId: string | null = null;
+          if (payload.review) {
+            reviewId = await saveSoftwareReviewDecisionWithTx(tx, {
+              repoId: payload.review.repoId,
+              fullName: payload.review.fullName,
+              policyVersion: payload.review.policyVersion,
+              evidenceHash: payload.review.evidenceHash,
+              decision: payload.review.decision,
+              reasonCodes: payload.review.reasonCodes,
+              facts: payload.review.facts,
+              reviewerKind: payload.review.reviewerKind,
+            });
+          }
+
+          if (blockedReason) {
+            return { created: false, published: false, softwareId: null, reviewId, blocked: true, decision: "blocked" as const };
+          }
+          if (payload.review && payload.review.decision !== "approved") {
+            return {
+              created: false,
+              published: false,
+              softwareId: null,
+              reviewId,
+              blocked: false,
+              decision: payload.review.decision,
+            };
+          }
+
+          const [inserted] = await tx
+            .insert(software)
+            .values({
+              slug: payload.slug,
+              name: payload.name,
+              ...(payload.displayName ? { displayName: payload.displayName } : {}),
+              summary: payload.summary,
+              description: payload.description,
+              category: resolvedCategory,
+              tags: normalizedTags,
+              repositoryUrl: payload.repositoryUrl,
+              license: payload.license,
+              platform: payload.platform,
+              version: payload.version,
+              officialUrl: payload.officialUrl,
+              sha256: payload.sha256,
+              readme: payload.readme,
+              readmeUpdatedAt: sql`now()`,
+              aiSummary: payload.aiSummary,
+              aiSummaryModel: payload.aiSummaryModel,
+              aiSummaryUpdatedAt: sql`now()`,
+              translations: discoverTranslations,
+              ...(payload.releaseNotes ? { releaseNotes: payload.releaseNotes } : {}),
+              ...(payload.releaseNotesSummary ? { releaseNotesSummary: payload.releaseNotesSummary } : {}),
+              ...(payload.releaseNotes || payload.releaseNotesSummary
+                ? { releaseNotesVersion: payload.version, releaseNotesUpdatedAt: sql`now()` }
+                : {}),
+              stars: payload.stars ?? 0,
+              ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
+              ...(effectiveRepoId ? { githubRepoId: effectiveRepoId } : {}),
+              ...(typeof payload.githubArchived === "boolean" ? { githubArchived: payload.githubArchived } : {}),
+              ...(payload.repoCheckedAt ? { repoCheckedAt: payload.repoCheckedAt } : {}),
+              ...(payload.releaseTag !== undefined ? { releaseTag: payload.releaseTag } : {}),
+              ...(payload.releasePublishedAt !== undefined ? { releasePublishedAt: payload.releasePublishedAt } : {}),
+              ...(payload.releaseCheckedAt ? { releaseCheckedAt: payload.releaseCheckedAt } : {}),
+              ...(payload.packagesComplete ? { packagesCheckedVersion: payload.version, packagesCheckedAt: sql`now()` } : {}),
+              ...(explicitOs.length ? { supportedOs: explicitOs } : {}),
+              ...(payload.uiModes?.length ? { uiModes: payload.uiModes, uiSource: payload.uiSource ?? "review" } : {}),
+              contentModifiedAt: sql`now()`,
+              previewImageUrl: snapshotUrl,
+              avatarUrl: payload.avatarUrl ?? "",
+              published: true,
+            })
+            .onConflictDoNothing({ target: software.slug })
+            .returning({ id: software.id, slug: software.slug, published: software.published });
+
+          if (inserted && payload.packages.length > 0) {
+            await writePackages(tx, inserted.id, payload.version, payload.packages, true, payload.repositoryUrl);
+          }
+
+          return {
+            created: Boolean(inserted),
+            published: Boolean(inserted?.published),
+            softwareId: inserted?.id ?? null,
+            slug: inserted?.slug ?? null,
+            reviewId,
+            blocked: false,
+            decision: payload.review?.decision ?? null,
+          };
+        });
+
+        if (txResult.created && txResult.published && txResult.slug) {
           invalidateCatalogMetaCache();
-          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [inserted.slug]);
+          void scheduleSoftwarePurge(
+            resolvePublicOrigin(c.req.raw),
+            [{ slug: txResult.slug, category: resolvedCategory, tags: normalizedTags }],
+            { pushToSearch: true },
+          );
         }
-        return c.json({ ok: true, created: Boolean(inserted) }, 200);
+        return c.json({ ok: true, ...txResult }, 200);
       }
 
       const [existing] = await db().select().from(software).where(eq(software.slug, payload.slug)).limit(1);
       if (!existing) return c.json({ error: "软件记录不存在" }, 404);
 
       if (payload.action === "meta") {
+        // Drop stale GitHub observations older than the last recorded repo_checked_at.
+        if (payload.repoCheckedAt && existing.repoCheckedAt && Date.parse(payload.repoCheckedAt) < Date.parse(existing.repoCheckedAt)) {
+          return c.json({ ok: true, skipped: "stale_observation" }, 200);
+        }
         const nextPreview = payload.replacePreviewImage
           ? (payload.previewImageUrl ?? "")
           : existing.previewImageUrl || (payload.previewImageUrl ?? "");
@@ -578,10 +730,16 @@ export const workerApi = new Hono()
           .update(software)
           .set({
             stars: payload.stars > 0 ? payload.stars : existing.stars,
-            ...(payload.pushedAt ? { pushedAt: payload.pushedAt } : {}),
+            ...(payload.pushedAt !== undefined && payload.pushedAt !== null ? { pushedAt: payload.pushedAt } : {}),
+            ...(typeof payload.githubArchived === "boolean" ? { githubArchived: payload.githubArchived } : {}),
+            ...(payload.repoCheckedAt ? { repoCheckedAt: payload.repoCheckedAt } : {}),
+            ...(payload.releaseTag !== undefined ? { releaseTag: payload.releaseTag } : {}),
+            ...(payload.releasePublishedAt !== undefined ? { releasePublishedAt: payload.releasePublishedAt } : {}),
+            ...(payload.releaseCheckedAt ? { releaseCheckedAt: payload.releaseCheckedAt } : {}),
+            ...(payload.githubRepoId && !existing.githubRepoId ? { githubRepoId: payload.githubRepoId } : {}),
             ...(nextPreview !== existing.previewImageUrl ? { previewImageUrl: nextPreview } : {}),
             ...(nextAvatar !== existing.avatarUrl ? { avatarUrl: nextAvatar } : {}),
-            updatedAt: sql`now()`,
+            // Routine syncs do not bump content_modified_at (SEO/GEO P0).
           })
           .where(eq(software.id, existing.id));
         invalidateCatalogMetaCache();
@@ -608,11 +766,18 @@ export const workerApi = new Hono()
           ...(payload.releaseNotes !== undefined ? { releaseNotes: payload.releaseNotes } : {}),
           ...(payload.releaseNotesSummary !== undefined ? { releaseNotesSummary: payload.releaseNotesSummary } : {}),
           ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
-        }, { releaseChanged, replaceAll: true });
+        }, {
+          releaseChanged,
+          replaceAll: true,
+          packagesComplete: payload.packagesComplete,
+          packagesCheckedAt: payload.packagesCheckedAt,
+        });
         if (!stored) return c.json({ error: "软件版本已变化，请重新巡检" }, 409);
         if (releaseChanged) {
           invalidateCatalogMetaCache();
-          if (existing.published) notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
+          if (existing.published) {
+            void scheduleSoftwarePurge(resolvePublicOrigin(c.req.raw), [existing], { pushToSearch: true });
+          }
         }
         return c.json({ ok: true, count: payload.packages.length }, 200);
       }
@@ -687,7 +852,11 @@ export const workerApi = new Hono()
         }
         invalidateCatalogMetaCache();
         if (existing.published) {
-          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [existing.slug]);
+          void scheduleSoftwarePurge(
+            resolvePublicOrigin(c.req.raw),
+            locale === "zh" ? [existing, { slug: existing.slug, category: existing.category, tags: nextTags }] : [existing],
+            { pushToSearch: true },
+          );
         }
         return c.json({ ok: true }, 200);
       }
@@ -883,7 +1052,7 @@ export const workerApi = new Hono()
         if (created) {
           invalidateCatalogMetaCache();
           if (created.published) {
-            notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [created.slug]);
+            void scheduleSoftwarePurge(resolvePublicOrigin(c.req.raw), [created], { pushToSearch: true });
           }
         }
         return c.json({ item: created }, 201);
@@ -919,6 +1088,18 @@ export const workerApi = new Hono()
         await ensureTagsInDictionary(normalizedPatchTags);
       }
 
+      const substantiveChanged =
+        (patch.summary !== undefined && patch.summary !== existing.summary) ||
+        (patch.description !== undefined && patch.description !== existing.description) ||
+        (patch.version !== undefined && patch.version !== existing.version) ||
+        (patch.license !== undefined && patch.license !== existing.license) ||
+        (patch.platform !== undefined && patch.platform !== existing.platform) ||
+        (patch.officialUrl !== undefined && patch.officialUrl !== existing.officialUrl);
+
+      if ((patch.published === false && existing.published) || (patch.repositoryUrl && patch.repositoryUrl !== existing.repositoryUrl)) {
+        await banGithubRepoBeforeChange(id, patch.published === false ? "manual_unpublish" : "repo_replaced");
+      }
+
       const updateValues: Record<string, unknown> = {
         ...patch,
         ...(normalizedPatchTags ? { tags: normalizedPatchTags } : {}),
@@ -926,6 +1107,7 @@ export const workerApi = new Hono()
         ...(patch.aiSummary !== undefined && patch.aiSummary !== existing.aiSummary
           ? { aiSummaryUpdatedAt: sql`now()` }
           : {}),
+        ...(substantiveChanged ? { contentModifiedAt: sql`now()` } : {}),
         updatedAt: sql`now()`,
       };
 
@@ -938,8 +1120,12 @@ export const workerApi = new Hono()
         if (!updated) return c.json({ error: "软件记录已变化，请重新加载" }, 409);
         invalidateCatalogMetaCache();
 
-        if (updated.published) {
-          notifySearchEnginesAsync(resolvePublicOrigin(c.req.raw), [updated.slug]);
+        if (existing.published || updated.published) {
+          const isUnpublishing = existing.published && !updated.published;
+          void scheduleSoftwarePurge(resolvePublicOrigin(c.req.raw), [existing, updated], {
+            pushToSearch: updated.published,
+            includeAllWeekly: isUnpublishing,
+          });
         }
         return c.json({ item: updated }, 200);
       } catch (error) {
@@ -958,13 +1144,151 @@ export const workerApi = new Hono()
     }),
     async (c) => {
       const id = Number(c.req.valid("param").id);
+      const [existing] = await db()
+        .select({ slug: software.slug, category: software.category, tags: software.tags, published: software.published })
+        .from(software)
+        .where(eq(software.id, id))
+        .limit(1);
+      await banGithubRepoBeforeChange(id, "manual_delete");
       const [deleted] = await db()
         .delete(software)
         .where(eq(software.id, id))
         .returning({ id: software.id, slug: software.slug });
       if (!deleted) return c.json({ error: "软件记录不存在" }, 404);
       invalidateCatalogMetaCache();
+      if (existing?.published) {
+        void scheduleSoftwarePurge(resolvePublicOrigin(c.req.raw), [existing], {
+          pushToSearch: false,
+          includeAllWeekly: true,
+        });
+      }
       return c.json({ ok: true, id: deleted.id, slug: deleted.slug }, 200);
+    },
+  )
+  .post(
+    "/weekly/claim",
+    zValidator("json", weeklyClaimInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid weekly claim request" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const job = await claimWeeklyJob(c.req.valid("json").kinds);
+      return c.json({ serverTime: new Date().toISOString(), jobs: job ? [job] : [] }, 200);
+    },
+  )
+  .post(
+    "/weekly/heartbeat",
+    zValidator("json", weeklyHeartbeatInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid heartbeat request" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const { key, runToken } = c.req.valid("json");
+      const leaseUntil = await heartbeatWeeklyJob(key, runToken);
+      return leaseUntil ? c.json({ ok: true, leaseUntil }, 200) : c.json({ error: "Lease expired or mismatch" }, 409);
+    },
+  )
+  .post(
+    "/weekly/fail",
+    zValidator("json", weeklyFailInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid fail report" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const res = await failWeeklyJob(c.req.valid("json"));
+      return res.ok ? c.json(res, 200) : c.json({ error: "Lease expired or mismatch" }, 409);
+    },
+  )
+  .post(
+    "/weekly/result",
+    zValidator("json", weeklyResultInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid weekly result payload" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const payload = c.req.valid("json");
+      const res =
+        payload.kind === "board"
+          ? await recordBoardRunResult(payload)
+          : payload.kind === "resolve"
+            ? await recordResolveResult(payload)
+            : payload.kind === "review"
+              ? await completeReviewJob(payload)
+              : await recordStarSampleResult(payload);
+      if (res.conflict) return c.json({ error: "Conflict or expired lease" }, 409);
+      if (res.ok && payload.kind === "review" && payload.decision !== "approved") {
+        const [affected] = await db()
+          .select({ slug: software.slug, category: software.category, tags: software.tags })
+          .from(software)
+          .where(and(eq(software.githubRepoId, payload.repoId), eq(software.published, true)))
+          .limit(1);
+        if (affected) {
+          invalidateCatalogMetaCache();
+          void scheduleSoftwarePurge(resolvePublicOrigin(c.req.raw), [affected], {
+            pushToSearch: false,
+            includeAllWeekly: true,
+          });
+        }
+      }
+      return res.ok ? c.json(res, 200) : c.json({ error: "Job not found" }, 404);
+    },
+  )
+  .post(
+    "/weekly/materials",
+    zValidator("json", weeklyMaterialsInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid materials request" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const { key, runToken, weekStart, inputHash, locale, batch } = c.req.valid("json");
+      // Write batches MUST read strictly from the frozen snapshot bound to (weekStart, inputHash, locale, batch).
+      if (inputHash !== undefined && locale !== undefined && batch !== undefined) {
+        const res = await getWeeklyFrozenBatchMaterials({ key, runToken, weekStart, inputHash, locale, batch });
+        if (res.conflict) return c.json({ error: "Frozen materials conflict or expired lease" }, 409);
+        return res.ok && res.data ? c.json(res.data, 200) : c.json({ error: "Job not found" }, 404);
+      }
+      return c.json(await getWeeklyIssueMaterials(weekStart), 200);
+    },
+  )
+  .post(
+    "/weekly/freeze",
+    zValidator("json", weeklyFreezeInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid freeze payload" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const res = await freezeWeeklyIssue(c.req.valid("json"));
+      if (res.conflict) return c.json({ error: "Freeze conflict or expired lease" }, 409);
+      return res.ok ? c.json(res, 200) : c.json({ error: "Job not found" }, 404);
+    },
+  )
+  .post(
+    "/weekly/checkpoint",
+    zValidator("json", weeklyCheckpointInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid checkpoint payload" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const res = await saveWeeklyDraftCheckpoint(c.req.valid("json"));
+      if (res.conflict) return c.json({ error: "Checkpoint conflict or expired lease" }, 409);
+      return res.ok ? c.json(res, 200) : c.json({ error: "Job not found" }, 404);
+    },
+  )
+  .post(
+    "/weekly/publish",
+    zValidator("json", weeklyPublishInput, (result, c) => {
+      if (!result.success) return c.json({ error: "Invalid publish payload" }, 400);
+      return undefined;
+    }),
+    async (c) => {
+      const payload = c.req.valid("json");
+      const res = await publishWeeklyIssueLocale(payload);
+      if (res.conflict) return c.json({ error: "Publish conflict or expired lease" }, 409);
+      if (res.ok) {
+        invalidateCatalogMetaCache();
+        notifyWeeklyPurgeAsync(resolvePublicOrigin(c.req.raw), payload.weekStart);
+      }
+      return res.ok ? c.json(res, 200) : c.json({ error: "Job not found" }, 404);
     },
   )
   .delete(

@@ -206,6 +206,15 @@ export function localizePathname(pathname: string, locale: SupportedLocale): str
   return clean === "/" ? prefix : `${prefix}${clean}`;
 }
 
+/** Build the same-origin standalone Markdown path for a localized page path (strips query/hash). */
+export function markdownHref(localizedPath: string): string {
+  const withoutHash = localizedPath.split("#", 1)[0] ?? "";
+  const withoutQuery = withoutHash.split("?", 1)[0] ?? "";
+  const normalized = (withoutQuery.startsWith("/") ? withoutQuery : `/${withoutQuery}`).replace(/\/+$/, "");
+  if (!normalized || normalized === "/") return "/md.md";
+  return normalized.startsWith("/md/") ? (normalized.endsWith(".md") ? normalized : `${normalized}.md`) : `/md${normalized}.md`;
+}
+
 export function serializeLocaleCookie(locale: SupportedLocale, isHttps: boolean): string {
   const attrs = [
     `${LOCALE_COOKIE_NAME}=${encodeURIComponent(locale)}`,

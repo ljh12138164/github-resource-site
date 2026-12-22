@@ -1,39 +1,50 @@
-import { and, arrayOverlaps, asc, desc, eq, getTableColumns, ilike, inArray, ne, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, asc, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SupportedLocale } from "@openpick/shared/i18n";
 import {
   findCatalogCategoriesByQuery,
   findCatalogCategory,
-  getCategoryRoleLabel,
   legacyTagCategories,
+  OS_FILTER_TO_DB_NAME,
+  type AdvancedCatalogFilters,
   type CatalogStats,
   type CollectionDetail,
   type CollectionKind,
   type CollectionSummary,
   type CollectionTranslations,
   type CompareSoftwareEntry,
+  type PackageFact,
   type Software,
   type SoftwareListItem,
   type SoftwarePackage,
-  type SoftwareTranslations,
 } from "@openpick/shared/software";
 import {
   CANONICAL_TAGS,
   findCanonicalTagsByQuery,
-  formatPlatformText,
   resolveTagFilter,
 } from "@openpick/shared/taxonomy-i18n";
-import { selectPreferredPackages } from "@openpick/shared/release-packages";
+import {
+  isValidSha256,
+  normalizePackageFormat,
+  selectPreferredPackages,
+  verifyReleasePackageEvidence,
+} from "@openpick/shared/release-packages";
+import { resolveLocalizedSummary, STALE_CHECK_MS } from "@openpick/shared/selection";
 import {
   collections,
   db,
+  githubRepositories,
   software,
   softwareDailyClicks,
   softwarePackages,
+  softwareReviews,
   tagsTable,
 } from "@openpick/server-core/db";
+import { buildCompareHref, curatedComparisons } from "../src/lib/compare-url.ts";
 import { createImageProxyUrl } from "./image-proxy.ts";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
 import { isManagedR2MediaUrl } from "./r2-media.ts";
+
+export { resolveLocalizedSummary };
 
 let pgTrgmAvailablePromise: Promise<boolean> | null = null;
 
@@ -186,7 +197,7 @@ export const queryCatalogStats: () => Promise<CatalogStats> = createTtlCache(asy
   };
 });
 
-export interface PublishedSoftwareFilters {
+export interface PublishedSoftwareFilters extends AdvancedCatalogFilters {
   q?: string;
   category?: string;
   tag?: string;
@@ -195,26 +206,8 @@ export interface PublishedSoftwareFilters {
   page?: number;
   limit?: number;
   locale?: SupportedLocale;
+  asOf?: string;
 }
-
-const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
-
-function clipConciseDescription(raw: string, maxLen = 180): string {
-  const clean = raw.replace(/\s+/g, " ").trim();
-  if (clean.length <= maxLen) return clean;
-  const slice = clean.slice(0, maxLen);
-  const lastStop = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf(", "), slice.lastIndexOf(" "));
-  const cut = lastStop >= maxLen * 0.55 ? slice.slice(0, lastStop).trimEnd() : slice.trimEnd();
-  return /[.!?]$/.test(cut) ? cut : `${cut}…`;
-}
-
-const NON_ZH_SUMMARY_FALLBACK: Record<Exclude<SupportedLocale, "zh">, (role: string, plat: string) => string> = {
-  en: (role, plat) => (plat ? `Open-source ${role} for ${plat}.` : `Open-source ${role} project on GitHub.`),
-  ja: (role, plat) => (plat ? `${plat} 向けのオープンソース ${role}。` : `GitHub で公開されているオープンソース ${role}。`),
-  ko: (role, plat) => (plat ? `${plat}용 오픈소스 ${role}.` : `GitHub에서 제공되는 오픈소스 ${role}.`),
-  es: (role, plat) => (plat ? `${role} de código abierto para ${plat}.` : `${role} de código abierto en GitHub.`),
-  de: (role, plat) => (plat ? `Open-Source-${role} für ${plat}.` : `Open-Source-${role}-Projekt auf GitHub.`),
-};
 
 export function localizedSummaryProjection(locale: SupportedLocale) {
   return {
@@ -224,36 +217,6 @@ export function localizedSummaryProjection(locale: SupportedLocale) {
         ? sql<string | null>`NULL`
         : sql<string | null>`${software.translations}->'en'->>'summary'`,
   };
-}
-
-export function resolveLocalizedSummary(
-  row: {
-    summary: string;
-    description?: string;
-    category: string;
-    platform: string;
-    translations?: SoftwareTranslations;
-    localizedSummary?: string | null;
-    enSummary?: string | null;
-  },
-  locale: SupportedLocale,
-): string {
-  const translated = row.localizedSummary?.trim() || row.translations?.[locale]?.summary?.trim();
-  if (translated) return translated;
-  if (locale === "zh") return row.summary;
-  const enFallback = row.enSummary?.trim() || row.translations?.en?.summary?.trim();
-  if (enFallback) return enFallback;
-  const rawDesc = row.description?.trim() ?? "";
-  if (rawDesc && !CJK_CHAR_RE.test(rawDesc)) {
-    return clipConciseDescription(rawDesc, 180);
-  }
-  const rawSummary = row.summary?.trim() ?? "";
-  if (rawSummary && !CJK_CHAR_RE.test(rawSummary)) {
-    return rawSummary;
-  }
-  const role = getCategoryRoleLabel(row.category, locale);
-  const plat = formatPlatformText(row.platform, locale);
-  return NON_ZH_SUMMARY_FALLBACK[locale](role, plat);
 }
 
 function localizeListRow<
@@ -307,6 +270,7 @@ export interface PublishedSoftwarePage {
   page: number;
   pageSize: number;
   totalPages: number;
+  asOf?: string;
 }
 
 
@@ -338,10 +302,19 @@ function softwareListFieldsFor(locale: SupportedLocale) {
     avatarUrl: software.avatarUrl,
     clickCount: software.clickCount,
     weeklyClicks: weeklyClicksExpr,
+    githubArchived: software.githubArchived,
+    repoCheckedAt: software.repoCheckedAt,
+    releaseTag: software.releaseTag,
+    releasePublishedAt: software.releasePublishedAt,
+    releaseCheckedAt: software.releaseCheckedAt,
+    supportedOs: software.supportedOs,
+    uiModes: software.uiModes,
+    uiSource: software.uiSource,
+    contentModifiedAt: software.contentModifiedAt,
   };
 }
 
-function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: boolean) {
+function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: boolean, asOfIso: string) {
   const { q = "", category = "", tag = "", platform = "" } = filters;
   const resolvedTag = resolveTagFilter(tag);
   const conditions = [eq(software.published, true)];
@@ -383,6 +356,61 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
   if (category) conditions.push(eq(software.category, category));
   if (resolvedTag) conditions.push(sql`${software.tags} @> ARRAY[${resolvedTag}]::text[]`);
   if (platform) conditions.push(ilike(software.platform, `%${escapeLike(platform)}%`));
+
+  if (filters.platforms?.length) {
+    const dbNames = filters.platforms.map((p) => OS_FILTER_TO_DB_NAME[p]);
+    conditions.push(
+      sql`${software.supportedOs} @> ARRAY[${sql.join(dbNames.map((n) => sql`${n}`), sql`, `)}]::text[]`,
+    );
+  }
+  if (filters.minStars !== undefined) {
+    conditions.push(sql`${software.stars} >= ${filters.minStars}`);
+  }
+  if (filters.license) {
+    conditions.push(sql`lower(btrim(${software.license})) = ${filters.license.toLowerCase()}`);
+  }
+  if (filters.ui?.length) {
+    conditions.push(
+      sql`${software.uiModes} && ARRAY[${sql.join(filters.ui.map((u) => sql`${u}`), sql`, `)}]::text[]`,
+    );
+  }
+  if (filters.pushedWithin) {
+    const asOfMs = Date.parse(asOfIso);
+    const staleLowerIso = new Date(asOfMs - STALE_CHECK_MS).toISOString();
+    const pushedLowerIso = new Date(asOfMs - filters.pushedWithin * 24 * 60 * 60 * 1000).toISOString();
+    conditions.push(
+      sql`${software.githubArchived} IS FALSE`,
+      sql`${software.repoCheckedAt} BETWEEN ${staleLowerIso}::timestamptz AND ${asOfIso}::timestamptz`,
+      sql`${software.pushedAt} BETWEEN ${pushedLowerIso}::timestamptz AND ${asOfIso}::timestamptz`,
+    );
+  }
+  if (filters.os || filters.arch || filters.formats?.length || filters.official || filters.sha256) {
+    const pkgConds = [
+      sql`p."softwareId" = ${software.id}`,
+      sql`p.version = ${software.version}`,
+      sql`p.verified_repo_url = ${software.repositoryUrl}`,
+    ];
+    if (filters.os) {
+      pkgConds.push(sql`p.os = ${OS_FILTER_TO_DB_NAME[filters.os]}`);
+    }
+    if (filters.arch) {
+      const archList =
+        filters.arch === "x64" || filters.arch === "arm64" ? [filters.arch, "universal"] : [filters.arch];
+      pkgConds.push(
+        sql`p.verified_arch = ANY(ARRAY[${sql.join(archList.map((a) => sql`${a}`), sql`, `)}]::text[])`,
+      );
+    }
+    if (filters.formats?.length) {
+      pkgConds.push(
+        sql`lower(p.format) = ANY(ARRAY[${sql.join(filters.formats.map((f) => sql`${f}`), sql`, `)}]::text[])`,
+      );
+    }
+    if (filters.sha256) {
+      pkgConds.push(sql`p.sha256 ~ '^[0-9A-Fa-f]{64}$'`);
+    }
+    conditions.push(sql`EXISTS (SELECT 1 FROM software_packages p WHERE ${sql.join(pkgConds, sql` AND `)})`);
+  }
+
   return conditions;
 }
 
@@ -472,30 +500,75 @@ export async function queryPublishedSoftwarePage(
     const legacy = resolveLegacyCatalogFilter(filters.category, await queryCategoryCounts());
     filters = { ...filters, ...legacy, tag: filters.tag || legacy.tag };
   }
+  const asOf = filters.asOf ?? new Date().toISOString();
   const useTrgm = filters.q?.trim() ? await hasPgTrgmExtension() : false;
-  const conditions = buildCatalogConditions(filters, useTrgm);
-  const orderBy = buildCatalogOrder(filters.sort, filters.q, useTrgm);
+  const conditions = buildCatalogConditions(filters, useTrgm, asOf);
+  const useTrendingJoin = filters.sort === "trending";
+  const listFields = softwareListFieldsFor(locale);
+  const weeklyClicksJoin = db()
+    .select({
+      softwareId: softwareDailyClicks.softwareId,
+      weeklyClicks: sql<number>`sum(${softwareDailyClicks.clicks})::int`.as("weekly_clicks"),
+    })
+    .from(softwareDailyClicks)
+    .where(sql`${softwareDailyClicks.clickDate} >= CURRENT_DATE - interval '6 days'`)
+    .groupBy(softwareDailyClicks.softwareId)
+    .as("wc");
+  const joinedWeeklyClicksExpr = sql<number>`coalesce(${weeklyClicksJoin.weeklyClicks}, 0)`;
+  const orderBy = useTrendingJoin
+    ? [desc(joinedWeeklyClicksExpr), desc(software.clickCount), desc(software.stars), asc(software.id)]
+    : buildCatalogOrder(filters.sort, filters.q, useTrgm);
   const pageSize = Math.min(500, Math.max(1, filters.limit ?? CATALOG_PAGE_SIZE));
   const requestedPage = Math.max(1, filters.page ?? 1);
 
-  const [countRow] = await db()
-    .select({ total: sql<number>`count(*)::int` })
-    .from(software)
-    .where(and(...conditions));
-  const total = countRow?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const page = Math.min(requestedPage, totalPages);
-  const offset = (page - 1) * pageSize;
+  // Use a single repeatable-read snapshot transaction so count and page match under concurrent updates.
+  const hasAdvanced = Boolean(
+    filters.platforms?.length ||
+      filters.minStars !== undefined ||
+      filters.license ||
+      filters.pushedWithin ||
+      filters.ui?.length ||
+      filters.os ||
+      filters.arch ||
+      filters.formats?.length ||
+      filters.official ||
+      filters.sha256,
+  );
 
-  const rows = await db()
-    .select(softwareListFieldsFor(locale))
-    .from(software)
-    .where(and(...conditions))
-    .orderBy(...orderBy)
-    .limit(pageSize)
-    .offset(offset);
+  const runRead = async (executor: ReturnType<typeof db> | Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]) => {
+    const [countRow] = await executor
+      .select({ total: sql<number>`count(*)::int` })
+      .from(software)
+      .where(and(...conditions));
+    const total = countRow?.total ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * pageSize;
 
-  return { items: rows.map((row) => localizeListRow(row, locale)), total, page, pageSize, totalPages };
+    const rows = useTrendingJoin
+      ? await executor
+          .select({ ...listFields, weeklyClicks: joinedWeeklyClicksExpr })
+          .from(software)
+          .leftJoin(weeklyClicksJoin, eq(weeklyClicksJoin.softwareId, software.id))
+          .where(and(...conditions))
+          .orderBy(...orderBy)
+          .limit(pageSize)
+          .offset(offset)
+      : await executor
+          .select(listFields)
+          .from(software)
+          .where(and(...conditions))
+          .orderBy(...orderBy)
+          .limit(pageSize)
+          .offset(offset);
+
+    return { items: rows.map((row) => localizeListRow(row, locale)), total, page, pageSize, totalPages, asOf };
+  };
+
+  if (hasAdvanced) {
+    return db().transaction((tx) => runRead(tx), { accessMode: "read only", isolationLevel: "repeatable read" });
+  }
+  return runRead(db());
 }
 
 export async function queryPublishedSoftware(filters: PublishedSoftwareFilters = {}): Promise<SoftwareListItem[]> {
@@ -533,28 +606,157 @@ export async function queryPublishedSoftwareItem(slug: string, locale: Supported
   });
 }
 
+function buildVerifiedPackageFacts(
+  item: Pick<typeof software.$inferSelect, "repositoryUrl" | "version">,
+  packages: readonly SoftwarePackage[],
+): PackageFact[] {
+  const seen = new Set<string>();
+  const facts: PackageFact[] = [];
+  for (const pkg of packages) {
+    if (pkg.version !== item.version) continue;
+    const ev = verifyReleasePackageEvidence(item.repositoryUrl, item.version, pkg);
+    if (!ev.validSource) continue;
+    const format = normalizePackageFormat(pkg.format, pkg.fileName);
+    const hasSha256 = isValidSha256(pkg.sha256);
+    const arch = pkg.verifiedArch || ev.verifiedArch || null;
+    const key = `${pkg.os}|${arch ?? ""}|${format}|${hasSha256 ? 1 : 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    facts.push({ os: pkg.os, arch, format, hasSha256 });
+  }
+  return facts.sort((a, b) => a.os.localeCompare(b.os) || (a.arch ?? "").localeCompare(b.arch ?? "") || a.format.localeCompare(b.format));
+}
+
+export async function querySoftwareOgSummary(
+  slug: string,
+  locale: SupportedLocale = "zh",
+): Promise<{
+  item: {
+    slug: string;
+    name: string;
+    displayName?: string;
+    summary: string;
+    category: string;
+    platform: string;
+    version: string;
+    license: string;
+    stars: number;
+  };
+  packageCount: number;
+} | null> {
+  const [row] = await db()
+    .select({
+      id: software.id,
+      slug: software.slug,
+      name: software.name,
+      displayName: software.displayName,
+      summary: software.summary,
+      description: software.description,
+      category: software.category,
+      platform: software.platform,
+      version: software.version,
+      license: software.license,
+      stars: software.stars,
+      ...localizedSummaryProjection(locale),
+    })
+    .from(software)
+    .where(and(eq(software.slug, slug), eq(software.published, true)))
+    .limit(1);
+  if (!row) return null;
+
+  const pkgRows = await db()
+    .select({
+      version: softwarePackages.version,
+      os: softwarePackages.os,
+      arch: softwarePackages.arch,
+      fileName: softwarePackages.fileName,
+    })
+    .from(softwarePackages)
+    .where(eq(softwarePackages.softwareId, row.id));
+
+  const displayName = row.displayName?.trim();
+  return {
+    item: {
+      slug: row.slug,
+      name: displayName || row.name,
+      ...(displayName ? { displayName } : {}),
+      summary: resolveLocalizedSummary(row, locale),
+      category: row.category,
+      platform: row.platform,
+      version: row.version,
+      license: row.license,
+      stars: row.stars,
+    },
+    packageCount: selectPreferredPackages(pkgRows).length,
+  };
+}
+
+export async function queryCollectionsMatchingSoftware(
+  entries: ReadonlyArray<{ slug: string; category: string; tags: readonly string[] }>,
+): Promise<string[]> {
+  if (!entries.length) return [];
+  const colRows = await db()
+    .select({
+      slug: collections.slug,
+      filterCategory: collections.filterCategory,
+      filterTags: collections.filterTags,
+      featuredSlugs: collections.featuredSlugs,
+    })
+    .from(collections)
+    .where(eq(collections.published, true));
+  const matched = new Set<string>();
+  for (const col of colRows) {
+    const featured = new Set(col.featuredSlugs ?? []);
+    const filterCat = (col.filterCategory ?? "").trim();
+    const filterTags = new Set((col.filterTags ?? []).map((t) => t.trim()).filter(Boolean));
+    for (const entry of entries) {
+      if (
+        featured.has(entry.slug) ||
+        (filterCat && entry.category === filterCat) ||
+        (filterTags.size > 0 && entry.tags.some((t) => filterTags.has(t)))
+      ) {
+        matched.add(col.slug);
+        break;
+      }
+    }
+  }
+  return Array.from(matched);
+}
+
 export async function querySoftwareDetail(
   slug: string,
   locale: SupportedLocale = "zh",
 ): Promise<{
   item: Software;
   packages: SoftwarePackage[];
+  allPackages: SoftwarePackage[];
+  collections: Array<{ slug: string; title: string; kind: CollectionKind }>;
+  curatedComparisons: Array<{ slugs: string[]; href: string; guide: string }>;
   aiSummaryHtml: string;
   readmeHtml: string;
   releaseNotesSummaryHtml: string;
   releaseNotesHtml: string;
 } | null> {
+  const asOf = new Date().toISOString();
   const item = await queryPublishedSoftwareItem(slug, locale);
   if (!item) return null;
-  const packages = await db()
-    .select()
-    .from(softwarePackages)
-    .where(eq(softwarePackages.softwareId, item.id))
-    .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName));
+  const [packages, memberCollections, memberComparisons] = await Promise.all([
+    db()
+      .select()
+      .from(softwarePackages)
+      .where(eq(softwarePackages.softwareId, item.id))
+      .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName)),
+    queryCollectionsForSoftware(item.slug, locale),
+    queryCuratedComparisonsForSoftware(item.slug, locale),
+  ]);
+  const packagesComplete = Boolean(item.packagesCheckedVersion === item.version && item.packagesCheckedAt);
 
   return {
-    item,
+    item: { ...item, asOf, packagesComplete },
     packages: selectPreferredPackages(packages),
+    allPackages: packages,
+    collections: memberCollections,
+    curatedComparisons: memberComparisons,
     aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
     readmeHtml: renderSafeMarkdownHtml(item.readme || item.description, item.repositoryUrl),
     releaseNotesSummaryHtml: item.releaseNotesSummary
@@ -564,28 +766,48 @@ export async function querySoftwareDetail(
   };
 }
 
+const GENERIC_RELATED_TAGS = new Set(["开发工具", "终端命令行", "系统工具", "效率工具"]);
+
 export async function queryRelatedSoftware(
   item: Software,
   limit = 6,
   locale: SupportedLocale = "zh",
 ): Promise<SoftwareListItem[]> {
   const tagSet = new Set(item.tags ?? []);
+  const specificTags = [...tagSet].filter((t) => !GENERIC_RELATED_TAGS.has(t));
+  // Filter published, unblocked, and explicitly approved software BEFORE ranking/LIMIT 200 so rejected/high-star noise cannot crowd out peers.
   const rows = await db()
-    .select(softwareListFieldsFor(locale))
+    .select({
+      ...softwareListFieldsFor(locale),
+    })
     .from(software)
+    .innerJoin(githubRepositories, and(eq(githubRepositories.repoId, software.githubRepoId), isNull(githubRepositories.autoBlockedAt)))
+    .innerJoin(
+      softwareReviews,
+      and(
+        eq(softwareReviews.id, githubRepositories.currentReviewId),
+        eq(softwareReviews.repoId, githubRepositories.repoId),
+        eq(softwareReviews.decision, "approved"),
+      ),
+    )
     .where(and(
       eq(software.published, true),
       ne(software.slug, item.slug),
-      or(eq(software.category, item.category), tagSet.size ? arrayOverlaps(software.tags, [...tagSet]) : undefined),
+      or(
+        eq(software.category, item.category),
+        specificTags.length ? arrayOverlaps(software.tags, specificTags) : undefined,
+      ),
     ))
     .orderBy(desc(software.stars), asc(software.id))
     .limit(200);
   return rows
     .map((entry) => {
-      const sharedTags = (entry.tags ?? []).filter((t) => tagSet.has(t)).length;
+      const sharedSpecific = (entry.tags ?? []).filter((t) => tagSet.has(t) && !GENERIC_RELATED_TAGS.has(t)).length;
       const sameCategory = entry.category === item.category ? 2 : 0;
-      return { entry, score: sharedTags * 3 + sameCategory };
+      const score = sharedSpecific * 4 + sameCategory;
+      return { entry, score };
     })
+    .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
     .slice(0, limit)
     .map((r) => localizeListRow(r.entry, locale));
@@ -627,10 +849,13 @@ export async function queryCompareSoftware(
     pkgMap.set(pkg.softwareId, list);
   }
 
+  const asOf = new Date().toISOString();
   const bySlug = new Map<string, CompareSoftwareEntry>();
   for (const { row, weeklyClicks } of rows) {
     const displayName = row.displayName?.trim();
     const shortRole = row.translations?.[locale]?.shortRole?.trim();
+    const fullPackages = pkgMap.get(row.id) ?? [];
+    const packagesComplete = Boolean(row.packagesCheckedVersion === row.version && row.packagesCheckedAt);
     bySlug.set(row.slug, {
       item: attachImageProxyUrls({
         ...row,
@@ -640,8 +865,13 @@ export async function queryCompareSoftware(
         summary: resolveLocalizedSummary(row, locale),
         readme: "",
         releaseNotes: "",
+        asOf,
+        packagesComplete,
       }),
-      packages: selectPreferredPackages(pkgMap.get(row.id) ?? []),
+      packages: selectPreferredPackages(fullPackages),
+      packageFacts: buildVerifiedPackageFacts(row, fullPackages),
+      packagesComplete,
+      asOf,
       weeklyClicks,
     });
   }
@@ -793,6 +1023,84 @@ export async function queryCollectionDetail(
     updatedAt: col.updatedAt,
     items: matched,
   };
+}
+
+export async function queryCollectionsForSoftware(
+  slug: string,
+  locale: SupportedLocale = "zh",
+): Promise<Array<{ slug: string; title: string; kind: CollectionKind }>> {
+  const [colRows, allPublishedRows] = await Promise.all([
+    db()
+      .select()
+      .from(collections)
+      .where(eq(collections.published, true))
+      .orderBy(asc(collections.sortOrder), asc(collections.id)),
+    db()
+      .select({
+        slug: software.slug,
+        category: software.category,
+        tags: software.tags,
+      })
+      .from(software)
+      .where(eq(software.published, true))
+      .orderBy(...collectionOrder),
+  ]);
+  const bySlug = new Map(allPublishedRows.map((row) => [row.slug, row]));
+  const result: Array<{ slug: string; title: string; kind: CollectionKind }> = [];
+  for (const col of colRows) {
+    const matched = matchCollectionItems(col, bySlug);
+    if (matched.length < 2) continue;
+    if (col.slug === "1password-alternatives" && matched.every((m) => m.slug === "maigret")) continue;
+    if (matched.some((m) => m.slug === slug)) {
+      const loc = localizeCollectionRow(col, locale);
+      result.push({
+        slug: col.slug,
+        title: loc.title,
+        kind: (col.kind === "alternative" ? "alternative" : "collection") as CollectionKind,
+      });
+    }
+  }
+  return result;
+}
+
+export async function queryCuratedComparisonsForSoftware(
+  slug: string,
+  locale: SupportedLocale = "zh",
+): Promise<Array<{ slugs: string[]; href: string; guide: string }>> {
+  const matching = curatedComparisons.filter((entry) => (entry.slugs as readonly string[]).includes(slug));
+  if (!matching.length) return [];
+  const allSlugs = Array.from(new Set(matching.flatMap((entry) => [...entry.slugs])));
+  const pubRows = await db()
+    .select({ slug: software.slug })
+    .from(software)
+    .where(and(eq(software.published, true), inArray(software.slug, allSlugs)));
+  const pubSet = new Set(pubRows.map((r) => r.slug));
+  return matching
+    .filter((entry) => entry.slugs.every((s) => pubSet.has(s)))
+    .map((entry) => ({
+      slugs: [...entry.slugs],
+      href: buildCompareHref(entry.slugs, locale),
+      guide: entry.guides[locale] ?? entry.guides.en,
+    }));
+}
+
+export async function queryAvailableCuratedComparisons(
+  locale: SupportedLocale = "zh",
+): Promise<Array<{ slugs: string[]; href: string; guide: string; names: string[] }>> {
+  const allSlugs = Array.from(new Set(curatedComparisons.flatMap((entry) => [...entry.slugs])));
+  const pubRows = await db()
+    .select({ slug: software.slug, name: software.name, displayName: software.displayName })
+    .from(software)
+    .where(and(eq(software.published, true), inArray(software.slug, allSlugs)));
+  const bySlug = new Map(pubRows.map((r) => [r.slug, r.displayName?.trim() || r.name]));
+  return curatedComparisons
+    .filter((entry) => entry.slugs.every((s) => bySlug.has(s)))
+    .map((entry) => ({
+      slugs: [...entry.slugs],
+      href: buildCompareHref(entry.slugs, locale),
+      guide: entry.guides[locale] ?? entry.guides.en,
+      names: entry.slugs.map((s) => bySlug.get(s) ?? s),
+    }));
 }
 
 export async function recordDailySoftwareClick(softwareId: number): Promise<void> {

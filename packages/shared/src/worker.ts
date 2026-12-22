@@ -68,6 +68,66 @@ export const workerPackageInput = z.object({
 
 export type WorkerPackageInput = z.infer<typeof workerPackageInput>;
 
+function isRealIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  return Number.isFinite(dt.getTime()) && dt.toISOString().slice(0, 10) === value;
+}
+
+export const githubRepoIdSchema = z.string().regex(/^[1-9]\d{0,18}$/);
+export const isoDateSchema = z.string().refine(isRealIsoDate, "日期必须为有效的 YYYY-MM-DD");
+export const mondayIsoDateSchema = isoDateSchema.refine((value) => {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d!)).getUTCDay() === 1;
+}, "期号必须是周一日期");
+export const weeklyListQuery = z.object({
+  lang: workerLocaleSchema.optional(),
+  page: z
+    .string()
+    .regex(/^[1-9]\d*$/, "page must be a positive integer")
+    .refine((v) => {
+      const n = Number(v);
+      return Number.isSafeInteger(n) && n <= 1000;
+    }, "page out of range")
+    .optional(),
+});
+export const weeklyWeekStartParam = z.object({
+  weekStart: mondayIsoDateSchema,
+});
+export const weeklyJobKindSchema = z.enum([
+  "board",
+  "resolve",
+  "review",
+  "stars",
+  "issue",
+  "write",
+  "publish",
+]);
+export type WeeklyJobKind = z.infer<typeof weeklyJobKindSchema>;
+
+export const utilityReviewEvidenceSchema = z.strictObject({
+  audience: z.string().trim().max(300),
+  task: z.string().trim().max(400),
+  entry: z.string().trim().max(400),
+  steps: z.array(z.string().trim().max(300)).max(10),
+  expectedResult: z.string().trim().max(300),
+  limitations: z.string().trim().max(400),
+  evidenceRefs: z.array(z.string().trim().min(1).max(80)).max(20),
+});
+
+export const weeklyReviewMetaSchema = z.object({
+  repoId: githubRepoIdSchema,
+  fullName: z.string().trim().min(3).max(200),
+  source: z.enum(["wide", "trending", "size_recheck"]),
+  policyVersion: z.string().trim().min(1).max(40),
+  evidenceHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  decision: z.enum(["approved", "needs_review", "rejected"]),
+  reasonCodes: z.array(z.string().trim().min(1).max(64)).max(20),
+  facts: z.record(z.string(), z.unknown()).default({}),
+  reviewerKind: z.enum(["auto", "human"]).default("auto"),
+});
+
 export const workerIngestInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("wiki-embedding"), slug: slugSchema, revision: z.uuid(),
     model: z.string().max(100), vector: z.array(z.number().min(-1).max(1)).length(1024).refine((v) => v.some((x) => x !== 0)) }),
@@ -97,6 +157,17 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     releaseNotesSummary: z.string().max(8_000).optional(),
     displayName: z.string().trim().max(100).optional(),
     shortRole: z.string().trim().max(64).optional(),
+    githubRepoId: githubRepoIdSchema.optional(),
+    githubArchived: z.boolean().nullable().optional(),
+    repoCheckedAt: z.string().trim().max(64).optional(),
+    releaseTag: z.string().trim().max(80).nullable().optional(),
+    releasePublishedAt: z.string().trim().max(64).nullable().optional(),
+    releaseCheckedAt: z.string().trim().max(64).optional(),
+    packagesComplete: z.boolean().optional(),
+    uiModes: z.array(z.enum(["gui", "cli", "web"])).max(3).optional(),
+    uiSource: z.enum(["manual", "review", "inferred"]).optional(),
+    source: z.enum(["wide", "trending", "size_recheck"]).optional(),
+    review: weeklyReviewMetaSchema.optional(),
     translations: z
       .partialRecord(
         workerLocaleSchema,
@@ -120,6 +191,13 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     replacePreviewImage: z.boolean().optional(),
     avatarUrl: z.string().trim().max(2000).optional(),
     replaceAvatarUrl: z.boolean().optional(),
+    githubRepoId: githubRepoIdSchema.optional(),
+    githubArchived: z.boolean().nullable().optional(),
+    repoCheckedAt: z.string().trim().max(64).optional(),
+    releaseTag: z.string().trim().max(80).nullable().optional(),
+    releasePublishedAt: z.string().trim().max(64).nullable().optional(),
+    releaseCheckedAt: z.string().trim().max(64).optional(),
+    observedAt: z.string().trim().max(64).optional(),
   }),
   z.object({
     action: z.literal("packages"),
@@ -132,6 +210,8 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     releaseNotesSummary: z.string().max(8_000).optional(),
     isNewLatestRelease: z.boolean(),
     previousVersion: z.string().trim().min(1).max(80).optional(),
+    packagesComplete: z.boolean().optional(),
+    packagesCheckedAt: z.string().trim().max(64).optional(),
     packages: z.array(workerPackageInput).max(200),
   }),
   z.object({
@@ -251,3 +331,181 @@ export interface WorkerSoftwareDetailResponse {
   item: Software;
   packages: SoftwarePackage[];
 }
+
+export const weeklyDraftOutputSchema = z.strictObject({
+  locale: workerLocaleSchema,
+  intro: z.string().trim().max(160),
+  cards: z.array(
+    z.strictObject({
+      ref: z.string().regex(/^s[1-9]\d*$/),
+      summary: z.string().trim().min(1).max(240),
+      evidence: z.array(z.string().regex(/^s[1-9]\d*\.(?:summary|platform|days|delta|pushed)$/)).min(1).max(5),
+    }),
+  ),
+});
+
+export type WeeklyDraftOutput = z.infer<typeof weeklyDraftOutputSchema>;
+
+const weeklyJobLeaseSchema = {
+  key: z.string().trim().min(1).max(200),
+  runToken: z.uuid(),
+};
+
+export const weeklyClaimInput = z.strictObject({
+  kinds: z.array(weeklyJobKindSchema).min(1).max(7),
+});
+
+export const weeklyHeartbeatInput = z.strictObject(weeklyJobLeaseSchema);
+
+export const weeklyFailInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  errorCode: z.string().trim().min(1).max(80),
+  terminal: z.enum(["retry_wait", "failed", "no_material", "missed"]).optional(),
+  retryAfterSeconds: z.number().int().min(0).max(86_400).optional(),
+  metrics: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const weeklyBoardResultInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  kind: z.literal("board"),
+  boardDay: isoDateSchema,
+  fetchedAt: z.string().trim().min(1).max(64),
+  status: z.enum(["valid", "valid_empty"]),
+  sourceUrl: z.string().trim().url().max(300),
+  bodyHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  items: z.array(
+    z.strictObject({
+      sourcePosition: z.number().int().min(1).max(200),
+      observedName: z.string().trim().min(3).max(200),
+    }),
+  ).max(200),
+});
+
+export const weeklyResolveResultInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  kind: z.literal("resolve"),
+  runId: z.string().regex(/^[1-9]\d*$/),
+  sourcePosition: z.number().int().min(1).max(200),
+  repoId: githubRepoIdSchema,
+  fullName: z.string().trim().min(3).max(200),
+  verifiedAt: z.string().trim().min(1).max(64),
+  publicVisible: z.boolean(),
+  archived: z.boolean(),
+  boardDay: isoDateSchema,
+});
+
+export const weeklyStarsResultInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  kind: z.literal("stars"),
+  repoId: githubRepoIdSchema,
+  sampleDay: isoDateSchema,
+  stars: z.number().int().min(0).max(100_000_000),
+  sampledAt: z.string().trim().min(1).max(64),
+});
+
+export const weeklyMaterialsInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  weekStart: isoDateSchema,
+  inputHash: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
+  locale: workerLocaleSchema.optional(),
+  batch: z.number().int().min(0).max(100).optional(),
+});
+
+export const weeklyFreezeInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  weekStart: isoDateSchema,
+  weekEnd: isoDateSchema,
+  snapshotAt: z.string().trim().min(1).max(64),
+  inputHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  promptVersion: z.string().trim().min(1).max(40),
+  templateVersion: z.string().trim().min(1).max(40),
+  coveredDays: z.array(isoDateSchema).max(7),
+  missingDays: z.array(isoDateSchema).max(7),
+  sourceRunIds: z.array(z.string().regex(/^[1-9]\d*$/)).max(14),
+  boardSoftwareIds: z.array(z.number().int().positive()),
+  newSoftwareIds: z.array(z.number().int().positive()),
+  growthSoftwareIds: z.array(z.number().int().positive()),
+  emptyReason: z.string().trim().max(120).optional(),
+  items: z.array(
+    z.strictObject({
+      softwareId: z.number().int().positive(),
+      repoId: githubRepoIdSchema,
+      reviewId: z.string().regex(/^[1-9]\d*$/).nullable(),
+      visibilityRevision: z.number().int().min(0),
+      slug: slugSchema,
+      name: z.string().trim().min(1).max(120),
+      repositoryUrl: z.string().trim().url().max(300),
+      platform: z.string().trim().max(100),
+      pushedAt: z.string().trim().max(64).nullable(),
+      daysOnBoard: z.number().int().min(0).max(7),
+      firstDay: isoDateSchema.nullable(),
+      lastDay: isoDateSchema.nullable(),
+      firstPos: z.number().int().min(1).nullable(),
+      boardDays: z.array(isoDateSchema).max(7),
+      startStars: z.number().int().min(0).nullable(),
+      startSampledAt: z.string().trim().max(64).nullable(),
+      endStars: z.number().int().min(0).nullable(),
+      endSampledAt: z.string().trim().max(64).nullable(),
+      delta7d: z.number().int().nullable(),
+      firstPublishedAt: z.string().trim().max(64).nullable(),
+      summaries: z.record(workerLocaleSchema, z.string().max(400)),
+    }),
+  ),
+});
+
+export const weeklyCheckpointInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  weekStart: isoDateSchema,
+  inputHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  locale: workerLocaleSchema,
+  batch: z.number().int().min(0).max(100),
+  totalBatches: z.number().int().min(1).max(100),
+  intro: z.string().trim().max(160).default(""),
+  cards: z.array(
+    z.strictObject({
+      ref: z.string().regex(/^s[1-9]\d*$/),
+      summary: z.string().trim().min(1).max(240),
+      evidence: z.array(z.string().min(1).max(80)).min(1).max(5),
+    }),
+  ),
+  model: z.string().trim().max(120).default(""),
+  skippedEmpty: z.boolean().default(false),
+  metrics: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const weeklyPublishInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  weekStart: isoDateSchema,
+  inputHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  locale: workerLocaleSchema,
+  title: z.string().trim().min(1).max(160),
+});
+
+export const weeklyReviewResultInput = z.strictObject({
+  ...weeklyJobLeaseSchema,
+  kind: z.literal("review"),
+  repoId: githubRepoIdSchema,
+  fullName: z.string().trim().min(3).max(200),
+  policyVersion: z.string().trim().min(1).max(40),
+  evidenceHash: z.string().regex(/^[0-9a-f]{64}$/i),
+  decision: z.enum(["approved", "needs_review", "rejected"]),
+  reasonCodes: z.array(z.string().trim().min(1).max(64)).max(20),
+  facts: z.record(z.string(), z.unknown()).default({}),
+  reviewerKind: z.enum(["auto", "human"]).default("auto"),
+});
+
+export const weeklyResultInput = z.discriminatedUnion("kind", [
+  weeklyBoardResultInput,
+  weeklyResolveResultInput,
+  weeklyStarsResultInput,
+  weeklyReviewResultInput,
+]);
+
+export type WeeklyFailInput = z.infer<typeof weeklyFailInput>;
+export type WeeklyBoardResultInput = z.infer<typeof weeklyBoardResultInput>;
+export type WeeklyResolveResultInput = z.infer<typeof weeklyResolveResultInput>;
+export type WeeklyStarsResultInput = z.infer<typeof weeklyStarsResultInput>;
+export type WeeklyReviewResultInput = z.infer<typeof weeklyReviewResultInput>;
+export type WeeklyFreezeInput = z.infer<typeof weeklyFreezeInput>;
+export type WeeklyCheckpointInput = z.infer<typeof weeklyCheckpointInput>;
+export type WeeklyPublishInput = z.infer<typeof weeklyPublishInput>;

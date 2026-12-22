@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Globe, Monitor, Moon, Rss, Search, Sparkles, Sun } from "lucide-react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Flame, Globe, Monitor, Moon, Newspaper, Rss, Search, Sparkles, Sun, TrendingUp } from "lucide-react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import {
@@ -166,6 +166,150 @@ function LanguageSwitcher() {
   );
 }
 
+function RankingsMenu({
+  isTrendingView,
+  isGithubBoardView,
+  isWeeklyView,
+  pathname,
+  search,
+}: {
+  isTrendingView: boolean;
+  isGithubBoardView: boolean;
+  isWeeklyView: boolean;
+  pathname: string;
+  search: string;
+}) {
+  const { t } = useTranslation();
+  const { localizePath } = useLocale();
+  const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<{ left: number } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const active = isTrendingView || isGithubBoardView || isWeeklyView;
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname, search]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    const updatePosition = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const menuWidth = Math.min(252, Math.max(0, window.innerWidth - 16));
+      const minLeft = 8;
+      const maxLeft = Math.max(minLeft, window.innerWidth - menuWidth - 8);
+      const desiredViewportLeft = Math.min(maxLeft, Math.max(minLeft, rect.left));
+      // Offset relative to trigger wrapper so wrapped mobile rows never clip left or right.
+      setMenuStyle({ left: desiredViewportLeft - rect.left });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const entries = [
+    {
+      to: localizePath("/trending"),
+      label: t("nav.dailyBoard"),
+      desc: t("nav.dailyBoardDesc"),
+      selected: isGithubBoardView,
+      icon: Flame,
+    },
+    {
+      to: localizePath("/weekly"),
+      label: t("nav.weeklyDigest"),
+      desc: t("nav.weeklyDigestDesc"),
+      selected: isWeeklyView,
+      icon: Newspaper,
+    },
+    {
+      to: localizePath("/catalog?sort=trending"),
+      label: t("nav.trending"),
+      desc: t("nav.trendingDesc"),
+      selected: isTrendingView,
+      icon: TrendingUp,
+    },
+  ] as const;
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-active={active}
+        className="nav-channel inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm font-medium cursor-pointer"
+      >
+        <span>{t("nav.rankings")}</span>
+        <ChevronDown
+          size={13}
+          className={`text-ink-muted shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label={t("nav.rankings")}
+          style={menuStyle ? { left: `${menuStyle.left}px`, right: "auto" } : { left: 0 }}
+          className="surface-card absolute top-full mt-1.5 z-50 w-[252px] max-w-[calc(100vw-16px)] rounded-xl border border-ink-faint bg-surface-elevated p-1.5 shadow-lg"
+        >
+          {entries.map(({ to, label, desc, selected, icon: Icon }) => (
+            <Link
+              key={to}
+              to={to}
+              role="menuitem"
+              aria-current={selected ? "page" : undefined}
+              onClick={() => setOpen(false)}
+              className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors ${
+                selected ? "bg-signal-bg text-signal-hover" : "text-ink hover:bg-surface-focus"
+              }`}
+            >
+              <Icon
+                size={15}
+                className={`mt-0.5 shrink-0 ${selected ? "text-signal-hover" : "text-ink-muted"}`}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex flex-col gap-0.5">
+                <span className="text-xs font-semibold leading-snug">{label}</span>
+                <span className="text-[11px] font-normal leading-snug text-ink-muted">{desc}</span>
+              </span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function NotFound() {
   const { t } = useTranslation();
   const { localizePath } = useLocale();
@@ -233,6 +377,8 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
   const { strippedPathname } = extractLocaleFromPathname(pathname);
   const isHome = strippedPathname === "/";
   const isTrendingView = strippedPathname === "/catalog" && params.get("sort") === "trending";
+  const isGithubBoardView = strippedPathname === "/trending";
+  const isWeeklyView = strippedPathname === "/weekly" || strippedPathname.startsWith("/weekly/");
   const isStarsView = strippedPathname === "/catalog" && params.get("sort") === "stars";
   const isCollectionsView = strippedPathname === "/collections" || strippedPathname.startsWith("/collections/");
   const isCompareView = strippedPathname === "/compare" || strippedPathname.startsWith("/compare/");
@@ -293,8 +439,8 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
       <header className="site-header sticky top-0 z-40 border-b border-ink-faint">
-        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 min-h-[58px] py-2 min-[1120px]:py-0 flex flex-wrap min-[1120px]:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="contents min-[1120px]:flex min-[1120px]:items-center min-[1120px]:gap-5 min-[1120px]:min-w-0">
+        <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 min-h-[60px] py-2 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="contents lg:flex lg:items-center lg:gap-6 lg:min-w-0">
             <Link
               className="flex items-center gap-2.5 group shrink-0 whitespace-nowrap"
               to={localizePath("/")}
@@ -313,7 +459,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
             </Link>
 
             <nav
-              className="order-last w-full min-[1120px]:order-none min-[1120px]:w-auto flex items-center flex-wrap min-[1120px]:flex-nowrap gap-1 pt-1 min-[1120px]:pt-0 border-t border-ink-faint min-[1120px]:border-t-0"
+              className="order-last w-full lg:order-none lg:w-auto flex items-center flex-wrap lg:flex-nowrap gap-1 pt-1.5 lg:pt-0 border-t border-ink-faint lg:border-t-0"
               aria-label={t("nav.mainAria")}
             >
               <Link
@@ -337,15 +483,15 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
               >
                 {t("nav.collections")}
               </Link>
+              <RankingsMenu
+                isTrendingView={isTrendingView}
+                isGithubBoardView={isGithubBoardView}
+                isWeeklyView={isWeeklyView}
+                pathname={pathname}
+                search={search}
+              />
               <Link
-                className="nav-channel hidden md:inline-flex whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm font-medium"
-                data-active={isTrendingView}
-                to={localizePath("/catalog?sort=trending")}
-              >
-                {t("nav.trending")}
-              </Link>
-              <Link
-                className="nav-channel hidden lg:inline-flex whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm font-medium"
+                className="nav-channel whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm font-medium"
                 data-active={isCompareView}
                 to={localizePath("/compare")}
               >
@@ -368,12 +514,14 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="keycap-secondary inline-flex items-center gap-2 h-8 px-2.5 sm:px-3 rounded-[9px] text-xs text-ink-muted hover:text-ink cursor-pointer"
+              className="keycap-secondary inline-flex items-center justify-between gap-2 h-8 px-2.5 sm:px-3 min-[1120px]:min-w-[148px] rounded-[9px] text-xs text-ink-muted hover:text-ink cursor-pointer"
               aria-label={t("nav.searchAria")}
             >
-              <Search size={14} aria-hidden="true" />
-              <span className="hidden sm:inline">{t("nav.searchShortcut")}…</span>
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-ink-faint bg-well font-mono text-xs text-ink-muted">
+              <span className="inline-flex items-center gap-2">
+                <Search size={14} aria-hidden="true" />
+                <span className="hidden sm:inline">{t("nav.searchShortcut")}…</span>
+              </span>
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-ink-faint bg-well font-mono text-[10px] leading-none text-ink-muted">
                 ⌘K
               </kbd>
             </button>
@@ -502,6 +650,12 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
               </Link>
               <Link to={localizePath("/compare")} className="hover:text-ink transition-colors">
                 {t("nav.compare")}
+              </Link>
+              <Link to={localizePath("/trending")} className="hover:text-ink transition-colors">
+                {t("nav.dailyBoard")}
+              </Link>
+              <Link to={localizePath("/weekly")} className="hover:text-ink transition-colors">
+                {t("nav.weeklyDigest")}
               </Link>
               <Link to={localizePath("/about")} className="hover:text-ink transition-colors">
                 {t("footer.about")}

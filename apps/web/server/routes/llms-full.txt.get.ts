@@ -119,7 +119,7 @@ export default defineHandler(async (event) => {
     meta.title,
     "",
     "Markdown: /md" + localizePathname("/software/{slug}", locale) + ".md · Accept: text/markdown",
-    "Markdown: " + ["/collections", "/collections/{slug}", "/compare", "/compare/{a}-vs-{b}", "/compare/{a}-vs-{b}-vs-{c}"]
+    "Markdown: " + ["/collections", "/collections/{slug}", "/compare", "/compare/{a}-vs-{b}", "/compare/{a}-vs-{b}-vs-{c}", "/weekly/{weekStart}"]
       .map((path) => "/md" + localizePathname(path, locale) + ".md").join(" · "),
     "",
     meta.desc(rows.length, llmsUrl),

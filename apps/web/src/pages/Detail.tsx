@@ -19,10 +19,12 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
-import { isChineseLocale, type SupportedLocale } from "@openpick/shared/i18n";
-import { getCategoryLabel, type SoftwareListItem, type SoftwarePackage } from "@openpick/shared/software";
-import { formatLicenseText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
+import { isChineseLocale, localizePathname, type SupportedLocale } from "@openpick/shared/i18n";
+import { evaluateMaintenance } from "@openpick/shared/selection";
+import { getCategoryLabel, type CollectionKind, type SoftwareListItem, type SoftwarePackage } from "@openpick/shared/software";
+import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { DownloadGuide } from "../components/DownloadGuide.tsx";
+import { MarkdownActions } from "../components/MarkdownActions.tsx";
 import { imageReferrerPolicy, ProjectAvatar } from "../components/ProjectAvatar.tsx";
 import { ReadmeViewer } from "../components/ReadmeViewer.tsx";
 import { InterfaceBadge, SoftwareCard } from "../components/SoftwareCard.tsx";
@@ -53,7 +55,7 @@ import {
 } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
 import { applyDetailSeo, buildCatalogUrl, buildDetailFaqItems, getSiteDefaultTitle } from "../lib/seo.ts";
-import { useInitialData } from "../lib/ssr-data.ts";
+import { useInitialData, type CuratedComparisonLink } from "../lib/ssr-data.ts";
 import { indexedLicenseName, publicGitHubRepository } from "../lib/software-provenance.ts";
 
 type DetailResponse = InferResponseType<(typeof api.api.software)[":slug"]["$get"], 200>;
@@ -117,6 +119,9 @@ export default function Detail() {
 
   const [item, setItem] = useState<Item | null>(() => (matchedDetail?.item as Item | undefined) ?? null);
   const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
+  const [allPackages, setAllPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.allPackages ?? matchedDetail?.packages ?? []);
+  const [memberCollections, setMemberCollections] = useState<Array<{ slug: string; title: string; kind: CollectionKind }>>(() => matchedDetail?.collections ?? []);
+  const [memberComparisons, setMemberComparisons] = useState<CuratedComparisonLink[]>(() => matchedDetail?.curatedComparisons ?? []);
   const [aiSummaryHtml, setAiSummaryHtml] = useState<string>(() => matchedDetail?.aiSummaryHtml ?? "");
   const [readmeHtml, setReadmeHtml] = useState<string>(() => matchedDetail?.readmeHtml ?? "");
   const [releaseNotesSummaryHtml, setReleaseNotesSummaryHtml] = useState<string>(
@@ -203,6 +208,9 @@ export default function Detail() {
     setError("");
     setItem(null);
     setPackages([]);
+    setAllPackages([]);
+    setMemberCollections([]);
+    setMemberComparisons([]);
     setAiSummaryHtml("");
     setReadmeHtml("");
     setReleaseNotesSummaryHtml("");
@@ -224,7 +232,11 @@ export default function Detail() {
         if (!cancelled) {
           setItem(data.item);
           const loadedPkgs = (data.packages ?? []) as SoftwarePackage[];
+          const loadedAllPkgs = ((data as { allPackages?: SoftwarePackage[] }).allPackages ?? loadedPkgs) as SoftwarePackage[];
           setPackages(loadedPkgs);
+          setAllPackages(loadedAllPkgs);
+          setMemberCollections(((data as { collections?: Array<{ slug: string; title: string; kind: CollectionKind }> }).collections ?? []));
+          setMemberComparisons(((data as { curatedComparisons?: CuratedComparisonLink[] }).curatedComparisons ?? []));
           setAiSummaryHtml(data.aiSummaryHtml ?? "");
           setReadmeHtml(data.readmeHtml ?? "");
           setReleaseNotesSummaryHtml(data.releaseNotesSummaryHtml ?? "");
@@ -277,10 +289,11 @@ export default function Detail() {
   }
 
   const latestVersionPackages = useMemo(() => {
-    if (!item?.version) return packages;
-    const exact = packages.filter((p) => p.version === item.version);
-    return exact.length > 0 ? exact : packages;
-  }, [packages, item]);
+    const source = allPackages.length > 0 ? allPackages : packages;
+    if (!item?.version) return source;
+    const exact = source.filter((p) => p.version === item.version);
+    return exact.length > 0 ? exact : source;
+  }, [allPackages, packages, item]);
 
   const recommendedPackages = useMemo(
     () => (device ? matchPackagesForDevice(latestVersionPackages, device) : []),
@@ -451,6 +464,11 @@ export default function Detail() {
                   </>
                 )}
               </button>
+              <MarkdownActions
+                locale={locale}
+                localizedPath={localizePathname(`/software/${encodeURIComponent(item.slug)}`, locale)}
+                aiPromptBody={`${displayName} (${item.version})\n${item.summary}\n${formatPlatformText(item.platform, locale)} · ${formatLicenseText(item.license, locale)}\n${item.repositoryUrl}`}
+              />
             </div>
           )}
         </nav>
@@ -882,14 +900,14 @@ export default function Detail() {
 
                       {device &&
                         device.os !== "Unknown" &&
-                        platformMatchesDevice(item.platform, device.os) === false &&
+                        platformMatchesDevice(item.platform, device.os, item.supportedOs) === false &&
                         recommendedPackages.length === 0 && (
                           <div className="px-3.5 py-2.5 rounded-xl border border-signal/30 bg-signal-bg/60 text-xs leading-relaxed text-ink-muted">
                             <strong className="text-ink">{t("detail.platformNoteLabel")} </strong>
                             {t("detail.platformNoteFull", {
                               device: device.label,
                               name: displayName,
-                              platform: item.platform,
+                              platform: formatPlatformText(item.platform, locale),
                             })}
                           </div>
                         )}
@@ -1026,6 +1044,49 @@ export default function Detail() {
                     );
                   })()}
 
+                  {/* Crawlable backlinks to parent collections and curated comparisons */}
+                  {(memberCollections.length > 0 || memberComparisons.length > 0) && (
+                    <Card className="p-5 sm:p-6 flex flex-col gap-3">
+                      {memberCollections.length > 0 && (
+                        <div className="flex flex-col gap-2">
+                          <h2 className="m-0 text-sm font-bold text-ink">
+                            {isChineseLocale(locale) ? "所属专题与替代合集" : "Collections & Alternatives"}
+                          </h2>
+                          <div className="flex flex-wrap gap-2">
+                            {memberCollections.map((col) => (
+                              <Link
+                                key={col.slug}
+                                to={localizePath(`/collections/${encodeURIComponent(col.slug)}`)}
+                                className="channel-key rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink hover:text-signal-hover"
+                              >
+                                {col.title}
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {memberComparisons.length > 0 && (
+                        <div className="flex flex-col gap-2 pt-2 border-t border-ink-faint">
+                          <h2 className="m-0 text-sm font-bold text-ink">
+                            {isChineseLocale(locale) ? "精选横向对比" : "Curated Comparisons"}
+                          </h2>
+                          <div className="flex flex-col gap-2">
+                            {memberComparisons.map((cmp) => (
+                              <Link
+                                key={cmp.href}
+                                to={cmp.href}
+                                className="channel-key rounded-lg px-3 py-2 text-xs text-ink hover:text-signal-hover flex flex-col gap-0.5"
+                              >
+                                <span className="font-semibold">{cmp.slugs.join(" vs ")}</span>
+                                <span className="text-ink-muted">{cmp.guide}</span>
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </Card>
+                  )}
+
                   {/* Clean Topic Tags Section */}
                   {item.tags && item.tags.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1096,6 +1157,44 @@ export default function Detail() {
                           {formatLicenseText(item.license, locale)}
                         </dd>
                       </div>
+                      {(() => {
+                        const maint = evaluateMaintenance(item, item.asOf ?? new Date().toISOString());
+                        return (
+                          <>
+                            {maint.archived === true && (
+                              <div className="flex items-center">
+                                <dt className="text-ink-muted shrink-0">{isChineseLocale(locale) ? "仓库状态" : "Repo status"}</dt>
+                                <span className="leader-line" aria-hidden="true" />
+                                <dd className="m-0 font-semibold text-signal-hover shrink-0">
+                                  {isChineseLocale(locale) ? "已归档" : "Archived"}
+                                </dd>
+                              </div>
+                            )}
+                            {maint.pushedAt && (
+                              <div className="flex items-center">
+                                <dt className="text-ink-muted shrink-0">{isChineseLocale(locale) ? "最近推送" : "Last push"}</dt>
+                                <span className="leader-line" aria-hidden="true" />
+                                <dd className="m-0 font-mono text-ink shrink-0">
+                                  <time dateTime={maint.pushedAt}>{maint.pushedAt.slice(0, 10)}</time>
+                                  {maint.repoStale ? (isChineseLocale(locale) ? " (待复核)" : " (stale)") : ""}
+                                </dd>
+                              </div>
+                            )}
+                            {maint.releaseTag && (
+                              <div className="flex items-center">
+                                <dt className="text-ink-muted shrink-0">{isChineseLocale(locale) ? "最新正式版" : "Latest release"}</dt>
+                                <span className="leader-line" aria-hidden="true" />
+                                <dd className="m-0 font-mono text-ink shrink-0 max-w-[60%] truncate">
+                                  {maint.releaseTag}
+                                  {maint.releasePublishedAt ? (
+                                    <> · <time dateTime={maint.releasePublishedAt}>{maint.releasePublishedAt.slice(0, 10)}</time></>
+                                  ) : null}
+                                </dd>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                       <div className="flex items-center">
                         <dt className="text-ink-muted shrink-0">{t("detail.metaClicks")}</dt>
                         <span className="leader-line" aria-hidden="true" />

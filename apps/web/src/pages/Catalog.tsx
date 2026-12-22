@@ -24,8 +24,18 @@ import {
   getCategoryIntro,
   getCategoryLabel,
   getCategorySlug,
+  hasAdvancedCatalogFilters,
+  PACKAGE_ARCH_FILTER_VALUES,
+  PACKAGE_FORMAT_FILTER_VALUES,
+  parseCatalogSearchParams,
+  PUSHED_WITHIN_VALUES,
+  serializeCatalogFilters,
+  SUPPORTED_OS_FILTER_VALUES,
+  UI_MODE_FILTER_VALUES,
+  type AdvancedCatalogFilters,
   type CatalogStats,
   type SoftwareListItem,
+  type SupportedOsFilter,
 } from "@openpick/shared/software";
 import { formatPlatformText, getTagLabel, resolveTagFilter } from "@openpick/shared/taxonomy-i18n";
 import { SoftwareCard } from "../components/SoftwareCard.tsx";
@@ -41,9 +51,133 @@ import { type CatalogSort, useInitialData } from "../lib/ssr-data.ts";
 
 const CATALOG_PAGE_SIZE = 48;
 const HOT_CATEGORY_LIMIT = 6;
+const ADV_FILTER_COPY: Record<
+  SupportedLocale,
+  {
+    toggle: string;
+    clearAll: string;
+    resetInvalid: string;
+    mustSupportOs: string;
+    interface: string;
+    maintenance: string;
+    any: string;
+    activePushedWithin: (days: number) => string;
+    minStars: string;
+    installerOs: string;
+    arch: string;
+    officialFlags: string;
+    officialBuild: string;
+    sha256: string;
+    formats: string;
+  }
+> = {
+  zh: {
+    toggle: "高级筛选",
+    clearAll: "清除全部条件",
+    resetInvalid: "移除无效条件",
+    mustSupportOs: "必须同时支持系统",
+    interface: "界面形态",
+    maintenance: "维护状态",
+    any: "不限",
+    activePushedWithin: (d) => `未归档且近 ${d} 天有推送`,
+    minStars: "最少 Stars",
+    installerOs: "安装包目标系统",
+    arch: "安装包架构",
+    officialFlags: "官方包选项",
+    officialBuild: "当前版官方包",
+    sha256: "提供 SHA-256",
+    formats: "格式",
+  },
+  en: {
+    toggle: "Advanced Filters",
+    clearAll: "Clear all",
+    resetInvalid: "Reset invalid",
+    mustSupportOs: "Must support OS",
+    interface: "Interface",
+    maintenance: "Maintenance",
+    any: "Any",
+    activePushedWithin: (d) => `Active & pushed ≤ ${d}d`,
+    minStars: "Min Stars",
+    installerOs: "Installer OS",
+    arch: "Architecture",
+    officialFlags: "Official package flags",
+    officialBuild: "Official build",
+    sha256: "SHA-256",
+    formats: "Formats",
+  },
+  ja: {
+    toggle: "詳細フィルター",
+    clearAll: "すべて解除",
+    resetInvalid: "無効な条件を解除",
+    mustSupportOs: "必須対応 OS",
+    interface: "UI 形態",
+    maintenance: "メンテナンス状況",
+    any: "指定なし",
+    activePushedWithin: (d) => `非アーカイブ・${d}日以内に更新`,
+    minStars: "最小 Stars",
+    installerOs: "インストーラー OS",
+    arch: "アーキテクチャ",
+    officialFlags: "公式パッケージ条件",
+    officialBuild: "現行版公式ビルド",
+    sha256: "SHA-256 あり",
+    formats: "形式",
+  },
+  ko: {
+    toggle: "고급 필터",
+    clearAll: "모두 지우기",
+    resetInvalid: "잘못된 조건 초기화",
+    mustSupportOs: "필수 지원 OS",
+    interface: "UI 형태",
+    maintenance: "유지보수 상태",
+    any: "전체",
+    activePushedWithin: (d) => `비보관 · 최근 ${d}일 내 푸시`,
+    minStars: "최소 Stars",
+    installerOs: "설치 파일 OS",
+    arch: "아키텍처",
+    officialFlags: "공식 패키지 옵션",
+    officialBuild: "현재 버전 공식 빌드",
+    sha256: "SHA-256 제공",
+    formats: "형식",
+  },
+  es: {
+    toggle: "Filtros avanzados",
+    clearAll: "Limpiar todo",
+    resetInvalid: "Restablecer inválidos",
+    mustSupportOs: "Debe soportar OS",
+    interface: "Interfaz",
+    maintenance: "Mantenimiento",
+    any: "Cualquiera",
+    activePushedWithin: (d) => `Activo y push ≤ ${d}d`,
+    minStars: "Mínimo Stars",
+    installerOs: "OS del instalador",
+    arch: "Arquitectura",
+    officialFlags: "Paquetes oficiales",
+    officialBuild: "Compilación oficial",
+    sha256: "SHA-256",
+    formats: "Formatos",
+  },
+  de: {
+    toggle: "Erweiterte Filter",
+    clearAll: "Alle löschen",
+    resetInvalid: "Ungültige zurücksetzen",
+    mustSupportOs: "Muss OS unterstützen",
+    interface: "Oberfläche",
+    maintenance: "Wartungsstatus",
+    any: "Beliebig",
+    activePushedWithin: (d) => `Aktiv & Push ≤ ${d}T`,
+    minStars: "Min. Stars",
+    installerOs: "Installer-OS",
+    arch: "Architektur",
+    officialFlags: "Offizielle Pakete",
+    officialBuild: "Offizielles Build",
+    sha256: "SHA-256",
+    formats: "Formate",
+  },
+};
+
 const PLATFORM_OPTIONS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 
-function buildCatalogPageHref(params: {
+function buildCatalogPageHref(params: AdvancedCatalogFilters & {
   locale: SupportedLocale;
   q: string;
   category: string;
@@ -54,13 +188,24 @@ function buildCatalogPageHref(params: {
 }): string {
   const categorySlug = params.category ? getCategorySlug(params.category) : undefined;
   const basePath = categorySlug ? `/category/${encodeURIComponent(categorySlug)}` : "/catalog";
-  const next = new URLSearchParams();
-  if (params.q.trim()) next.set("q", params.q.trim());
-  if (!categorySlug && params.category) next.set("category", params.category);
-  if (params.tag) next.set("tag", params.tag);
-  if (params.platform) next.set("platform", params.platform);
-  if (params.sort !== "default") next.set("sort", params.sort);
-  if (params.page > 1) next.set("page", String(params.page));
+  const next = serializeCatalogFilters({
+    q: params.q.trim() || undefined,
+    category: !categorySlug && params.category ? params.category : undefined,
+    tag: params.tag || undefined,
+    platform: params.platform && !params.platforms?.length ? params.platform : undefined,
+    platforms: params.platforms,
+    minStars: params.minStars,
+    license: params.license,
+    pushedWithin: params.pushedWithin,
+    ui: params.ui,
+    os: params.os,
+    arch: params.os ? params.arch : undefined,
+    formats: params.os ? params.formats : undefined,
+    official: params.official,
+    sha256: params.sha256,
+    sort: params.sort !== "default" ? params.sort : undefined,
+    page: params.page > 1 ? params.page : undefined,
+  });
   const qs = next.toString();
   const localizedBase = localizePathname(basePath, params.locale);
   return qs ? `${localizedBase}?${qs}` : localizedBase;
@@ -87,18 +232,22 @@ export default function Catalog() {
   const { t } = useTranslation();
   const { locale } = useLocale();
 
+  const parsedQuery = useMemo(() => parseCatalogSearchParams(searchParams), [searchParams]);
+  const advFilters: AdvancedCatalogFilters = useMemo(
+    () => (parsedQuery.ok ? parsedQuery.value : {}),
+    [parsedQuery],
+  );
+  const invalidFilterMsg = !parsedQuery.ok ? `${parsedQuery.field}: ${parsedQuery.message}` : "";
+  const hasAdv = hasAdvancedCatalogFilters(advFilters);
   const routeCategory = categorySlug ? findCategoryBySlug(categorySlug) ?? "" : "";
-  const activeQuery = searchParams.get("q") ?? "";
-  const category = routeCategory || (searchParams.get("category") ?? "");
-  const activeTag = resolveTagFilter(searchParams.get("tag") ?? "");
-  const platform = searchParams.get("platform") ?? "";
-  const rawSort = searchParams.get("sort");
-  const sort: CatalogSort =
-    rawSort === "stars" || rawSort === "clicks" || rawSort === "updated" || rawSort === "trending"
-      ? rawSort
-      : "default";
-  const parsedPage = Number.parseInt(searchParams.get("page") ?? "1", 10);
-  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+  const activeQuery = parsedQuery.ok ? (parsedQuery.value.q ?? "") : (searchParams.get("q") ?? "");
+  const category = routeCategory || (parsedQuery.ok ? (parsedQuery.value.category ?? "") : (searchParams.get("category") ?? ""));
+  const activeTag = resolveTagFilter(parsedQuery.ok ? (parsedQuery.value.tag ?? "") : (searchParams.get("tag") ?? ""));
+  const platform = parsedQuery.ok ? (parsedQuery.value.platform ?? "") : (searchParams.get("platform") ?? "");
+  const sort: CatalogSort = parsedQuery.ok ? (parsedQuery.value.sort ?? "default") : "default";
+  const page = parsedQuery.ok ? (parsedQuery.value.page ?? 1) : 1;
+  const advKey = serializeCatalogFilters(advFilters).toString();
+  const [advOpen, setAdvOpen] = useState(hasAdv);
 
   const initialData = useInitialData();
   const matchedInitial =
@@ -109,7 +258,16 @@ export default function Catalog() {
     initialData.query.tag === activeTag &&
     initialData.query.platform === platform &&
     initialData.query.sort === sort &&
-    initialData.query.page === page
+    initialData.query.page === page &&
+    serializeCatalogFilters(initialData.query).toString() === serializeCatalogFilters({
+      ...advFilters,
+      q: activeQuery.trim() || undefined,
+      category: category || undefined,
+      tag: activeTag || undefined,
+      platform: platform || undefined,
+      sort: sort !== "default" ? sort : undefined,
+      page: page > 1 ? page : undefined,
+    }).toString()
       ? initialData
       : null;
 
@@ -148,7 +306,7 @@ export default function Catalog() {
   const slashFocusAtRef = useRef<number>(0);
   const skipInitialMetaRef = useRef(Boolean(matchedInitial));
   const hydratedQueryKey = matchedInitial
-    ? `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${sort}:${page}`
+    ? `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${sort}:${page}:${advKey}`
     : "";
   const hydratedListKeyRef = useRef<string>(hydratedQueryKey);
 
@@ -168,7 +326,7 @@ export default function Catalog() {
   );
 
   const applyFilter = useCallback(
-    (patch: {
+    (patch: Partial<AdvancedCatalogFilters> & {
       q?: string;
       category?: string;
       tag?: string;
@@ -176,18 +334,30 @@ export default function Catalog() {
       sort?: CatalogSort;
       page?: number;
     }) => {
+      const mergedOs = "os" in patch ? patch.os : advFilters.os;
+      const mergedPlatforms = "platforms" in patch ? patch.platforms : advFilters.platforms;
       const nextUrl = buildCatalogPageHref({
         locale,
         q: patch.q !== undefined ? patch.q : activeQuery,
         category: patch.category !== undefined ? patch.category : category,
         tag: patch.tag !== undefined ? patch.tag : activeTag,
-        platform: patch.platform !== undefined ? patch.platform : platform,
+        platform: mergedPlatforms?.length ? "" : (patch.platform !== undefined ? patch.platform : platform),
+        platforms: mergedPlatforms,
+        minStars: "minStars" in patch ? patch.minStars : advFilters.minStars,
+        license: "license" in patch ? patch.license : advFilters.license,
+        pushedWithin: "pushedWithin" in patch ? patch.pushedWithin : advFilters.pushedWithin,
+        ui: "ui" in patch ? patch.ui : advFilters.ui,
+        os: mergedOs,
+        arch: mergedOs ? ("arch" in patch ? patch.arch : advFilters.arch) : undefined,
+        formats: mergedOs ? ("formats" in patch ? patch.formats : advFilters.formats) : undefined,
+        official: "official" in patch ? patch.official : advFilters.official,
+        sha256: "sha256" in patch ? patch.sha256 : advFilters.sha256,
         sort: patch.sort !== undefined ? patch.sort : sort,
         page: patch.page !== undefined ? patch.page : 1,
       });
       navigate(nextUrl, { replace: true });
     },
-    [locale, activeQuery, category, activeTag, platform, sort, navigate],
+    [locale, activeQuery, category, activeTag, platform, sort, advFilters, navigate],
   );
 
   useEffect(() => {
@@ -243,24 +413,28 @@ export default function Catalog() {
       plat: string,
       srt: CatalogSort,
       pg: number,
+      adv: AdvancedCatalogFilters,
       signal?: AbortSignal,
     ) => {
       setLoading(true);
       setError("");
       try {
+        const serialized = serializeCatalogFilters(adv);
+        const queryObj: Record<string, string> = {
+          lang: loc,
+          ...(q.trim() ? { q: q.trim() } : {}),
+          ...(cat ? { category: cat } : {}),
+          ...(tag ? { tag } : {}),
+          ...(plat && !adv.platforms?.length ? { platform: plat } : {}),
+          ...(srt !== "default" ? { sort: srt } : {}),
+          page: String(pg),
+          limit: String(CATALOG_PAGE_SIZE),
+        };
+        for (const [k, v] of serialized.entries()) {
+          if (!(k in queryObj)) queryObj[k] = v;
+        }
         const response = await api.api.software.$get(
-          {
-            query: {
-              lang: loc,
-              ...(q.trim() ? { q: q.trim() } : {}),
-              ...(cat ? { category: cat } : {}),
-              ...(tag ? { tag } : {}),
-              ...(plat ? { platform: plat } : {}),
-              ...(srt !== "default" ? { sort: srt } : {}),
-              page: String(pg),
-              limit: String(CATALOG_PAGE_SIZE),
-            },
-          },
+          { query: queryObj },
           { init: { signal } },
         );
         if (!response.ok) {
@@ -288,16 +462,23 @@ export default function Catalog() {
   );
 
   useEffect(() => {
-    const key = `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${sort}:${page}`;
+    const key = `${locale}:${activeQuery.trim()}:${category}:${activeTag}:${platform}:${sort}:${page}:${advKey}`;
     if (hydratedListKeyRef.current === key) {
       hydratedListKeyRef.current = "";
       return;
     }
     hydratedListKeyRef.current = "";
+    if (invalidFilterMsg) {
+      setItems([]);
+      setMatchedTotal(0);
+      setLoading(false);
+      setError(invalidFilterMsg);
+      return;
+    }
     const controller = new AbortController();
-    void loadCatalog(locale, activeQuery, category, activeTag, platform, sort, page, controller.signal);
+    void loadCatalog(locale, activeQuery, category, activeTag, platform, sort, page, advFilters, controller.signal);
     return () => controller.abort();
-  }, [locale, activeQuery, category, activeTag, platform, sort, page, loadCatalog]);
+  }, [locale, activeQuery, category, activeTag, platform, sort, page, advKey, advFilters, invalidFilterMsg, loadCatalog]);
 
   useEffect(() => {
     const categoryCount = category ? categoryCounts?.[category] ?? matchedTotal : undefined;
@@ -309,8 +490,9 @@ export default function Catalog() {
       page,
       totalPages,
       categoryCount,
+      hasAdvancedFilters: hasAdv,
     });
-  }, [items, activeTag, category, categoryCounts, matchedTotal, pathname, locale, activeQuery, platform, page, totalPages]);
+  }, [items, activeTag, category, categoryCounts, matchedTotal, pathname, locale, activeQuery, platform, page, totalPages, hasAdv]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -707,6 +889,243 @@ export default function Catalog() {
               </div>
             </div>
           </form>
+
+          {/* Advanced Multi-Criteria Evidence Filters */}
+          {(() => {
+            const advCopy = ADV_FILTER_COPY[locale] ?? ADV_FILTER_COPY.en;
+            return (
+          <div className="mt-3 pt-3 border-t border-ink-faint flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={advOpen}
+                onClick={() => setAdvOpen((prev) => !prev)}
+                className="channel-key inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink cursor-pointer"
+              >
+                <span>{advCopy.toggle}</span>
+                {hasAdv && (
+                  <span className="rounded-full bg-signal-bg px-1.5 py-0.5 font-mono text-[10px] text-signal-hover">
+                    {Array.from(serializeCatalogFilters(advFilters).keys()).length}
+                  </span>
+                )}
+              </button>
+              {hasAdv && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs text-ink-muted hover:text-ink underline cursor-pointer"
+                >
+                  {advCopy.clearAll}
+                </button>
+              )}
+            </div>
+
+            {invalidFilterMsg && (
+              <div role="alert" className="rounded-lg border border-signal/40 bg-signal-bg/50 px-3 py-2 text-xs text-ink flex items-center justify-between gap-2">
+                <span>{invalidFilterMsg}</span>
+                <button type="button" onClick={handleResetFilters} className="text-signal-hover underline cursor-pointer">
+                  {advCopy.resetInvalid}
+                </button>
+              </div>
+            )}
+
+            {advOpen && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 text-xs">
+                <div className="flex flex-col gap-1.5 sm:col-span-2 lg:col-span-5">
+                  <span className="font-semibold text-ink-muted">{advCopy.mustSupportOs}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SUPPORTED_OS_FILTER_VALUES.map((osVal) => {
+                      const active = advFilters.platforms?.includes(osVal) ?? false;
+                      return (
+                        <button
+                          key={osVal}
+                          type="button"
+                          aria-pressed={active}
+                          data-active={active}
+                          onClick={() => {
+                            const next = active
+                              ? (advFilters.platforms ?? []).filter((p) => p !== osVal)
+                              : [...(advFilters.platforms ?? []), osVal];
+                            applyFilter({ platforms: next.length ? next : undefined });
+                          }}
+                          className="channel-key rounded-md px-2 py-1 text-[11px] font-mono cursor-pointer"
+                        >
+                          {osVal}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5 lg:col-span-3">
+                  <span className="font-semibold text-ink-muted">{advCopy.interface}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {UI_MODE_FILTER_VALUES.map((uiVal) => {
+                      const active = advFilters.ui?.includes(uiVal) ?? false;
+                      return (
+                        <button
+                          key={uiVal}
+                          type="button"
+                          aria-pressed={active}
+                          data-active={active}
+                          onClick={() => {
+                            const next = active
+                              ? (advFilters.ui ?? []).filter((u) => u !== uiVal)
+                              : [...(advFilters.ui ?? []), uiVal];
+                            applyFilter({ ui: next.length ? next : undefined });
+                          }}
+                          className="channel-key rounded-md px-2 py-1 text-[11px] font-mono uppercase cursor-pointer"
+                        >
+                          {uiVal}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <label className="flex flex-col gap-1.5 lg:col-span-4">
+                  <span className="font-semibold text-ink-muted">{advCopy.maintenance}</span>
+                  <select
+                    value={advFilters.pushedWithin ? String(advFilters.pushedWithin) : ""}
+                    onChange={(e) =>
+                      applyFilter({
+                        pushedWithin: e.target.value ? (Number(e.target.value) as 30 | 90 | 365) : undefined,
+                      })
+                    }
+                    className="h-8 rounded-lg border border-ink-faint bg-well px-2 text-xs text-ink"
+                  >
+                    <option value="">{advCopy.any}</option>
+                    {PUSHED_WITHIN_VALUES.map((days) => (
+                      <option key={days} value={days}>
+                        {advCopy.activePushedWithin(days)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1.5 lg:col-span-2">
+                  <span className="font-semibold text-ink-muted">{advCopy.minStars}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10_000_000}
+                    value={advFilters.minStars ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      applyFilter({ minStars: raw === "" ? undefined : Math.max(0, Math.floor(Number(raw) || 0)) });
+                    }}
+                    placeholder="0"
+                    className="h-8 rounded-lg border border-ink-faint bg-well px-2 font-mono text-xs text-ink"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 lg:col-span-3">
+                  <span className="font-semibold text-ink-muted">SPDX License</span>
+                  <input
+                    type="text"
+                    value={advFilters.license ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      applyFilter({ license: raw || undefined });
+                    }}
+                    placeholder="MIT / Apache-2.0"
+                    className="h-8 rounded-lg border border-ink-faint bg-well px-2 font-mono text-xs text-ink"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 lg:col-span-2">
+                  <span className="font-semibold text-ink-muted">{advCopy.installerOs}</span>
+                  <select
+                    value={advFilters.os ?? ""}
+                    onChange={(e) =>
+                      applyFilter({
+                        os: (e.target.value || undefined) as SupportedOsFilter | undefined,
+                      })
+                    }
+                    className="h-8 rounded-lg border border-ink-faint bg-well px-2 text-xs text-ink"
+                  >
+                    <option value="">{advCopy.any}</option>
+                    {SUPPORTED_OS_FILTER_VALUES.map((osVal) => (
+                      <option key={osVal} value={osVal}>
+                        {osVal}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1.5 lg:col-span-2">
+                  <span className="font-semibold text-ink-muted">{advCopy.arch}</span>
+                  <select
+                    disabled={!advFilters.os}
+                    value={advFilters.arch ?? ""}
+                    onChange={(e) =>
+                      applyFilter({
+                        arch: (e.target.value || undefined) as AdvancedCatalogFilters["arch"],
+                      })
+                    }
+                    className="h-8 rounded-lg border border-ink-faint bg-well px-2 text-xs text-ink disabled:opacity-50"
+                  >
+                    <option value="">{advCopy.any}</option>
+                    {PACKAGE_ARCH_FILTER_VALUES.map((archVal) => (
+                      <option key={archVal} value={archVal}>
+                        {archVal}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="flex flex-col gap-1.5 sm:col-span-2 lg:col-span-3">
+                  <span className="font-semibold text-ink-muted">{advCopy.officialFlags}</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(advFilters.official)}
+                        onChange={(e) => applyFilter({ official: e.target.checked ? true : undefined })}
+                      />
+                      <span>{advCopy.officialBuild}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(advFilters.sha256)}
+                        onChange={(e) => applyFilter({ sha256: e.target.checked ? true : undefined })}
+                      />
+                      <span>{advCopy.sha256}</span>
+                    </label>
+                  </div>
+                </div>
+
+                {advFilters.os && (
+                  <div className="sm:col-span-2 lg:col-span-12 flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-ink-muted mr-1">{advCopy.formats}:</span>
+                    {PACKAGE_FORMAT_FILTER_VALUES.slice(0, 12).map((fmt) => {
+                      const active = advFilters.formats?.includes(fmt) ?? false;
+                      return (
+                        <button
+                          key={fmt}
+                          type="button"
+                          aria-pressed={active}
+                          data-active={active}
+                          onClick={() => {
+                            const next = active
+                              ? (advFilters.formats ?? []).filter((f) => f !== fmt)
+                              : [...(advFilters.formats ?? []), fmt];
+                            applyFilter({ formats: next.length ? next : undefined });
+                          }}
+                          className="channel-key rounded-md px-2 py-0.5 text-[11px] font-mono cursor-pointer"
+                        >
+                          {fmt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+            );
+          })()}
         </Card>
 
         {/* SoftRack Category Matrix Dialog */}
@@ -1122,7 +1541,7 @@ export default function Catalog() {
                 variant="outline"
                 size="sm"
                 onClick={() =>
-                  void loadCatalog(locale, activeQuery, category, activeTag, platform, sort, page)
+                  void loadCatalog(locale, activeQuery, category, activeTag, platform, sort, page, advFilters)
                 }
               >
                 {t("common.retry")}
@@ -1197,6 +1616,7 @@ export default function Catalog() {
                     <Button asChild variant="outline" size="sm">
                       <Link
                         to={buildCatalogPageHref({
+                          ...advFilters,
                           locale,
                           q: activeQuery,
                           category,
@@ -1232,6 +1652,7 @@ export default function Catalog() {
                         >
                           <Link
                             to={buildCatalogPageHref({
+                              ...advFilters,
                               locale,
                               q: activeQuery,
                               category,
@@ -1253,6 +1674,7 @@ export default function Catalog() {
                     <Button asChild variant="outline" size="sm">
                       <Link
                         to={buildCatalogPageHref({
+                          ...advFilters,
                           locale,
                           q: activeQuery,
                           category,

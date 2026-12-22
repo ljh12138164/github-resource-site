@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, ne, notInArray, or, sql } from "drizzle-orm";
+import { verifyReleasePackageEvidence } from "@openpick/shared/release-packages";
 import { CANONICAL_TAGS, isCanonicalTag, normalizeTagName } from "@openpick/shared/taxonomy-i18n";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
@@ -50,23 +51,45 @@ export async function upsertPackagesList(
   softwareId: number,
   version: string,
   packages: CatalogPackage[],
-  options?: { replaceAll?: boolean },
+  options?: { replaceAll?: boolean; repositoryUrl?: string },
 ) {
   if (!packages.length) return;
-  await db().transaction((tx) => writePackages(tx, softwareId, version, packages, options?.replaceAll));
+  await db().transaction((tx) =>
+    writePackages(tx, softwareId, version, packages, options?.replaceAll, options?.repositoryUrl),
+  );
 }
 
-async function writePackages(
+export async function writePackages(
   tx: CatalogTransaction,
   softwareId: number,
   version: string,
   packages: CatalogPackage[],
   replaceAll?: boolean,
+  knownRepositoryUrl?: string,
 ) {
   if (!packages.length) return;
+  let repositoryUrl = knownRepositoryUrl;
+  if (!repositoryUrl) {
+    const [row] = await tx
+      .select({ repositoryUrl: software.repositoryUrl })
+      .from(software)
+      .where(eq(software.id, softwareId))
+      .limit(1);
+    repositoryUrl = row?.repositoryUrl ?? "";
+  }
   for (const pkg of packages) {
     const detectedArch = classifyReleaseAsset(pkg.fileName, pkg.os)?.arch;
     const arch = detectedArch === "arm32" || detectedArch === "x86" ? detectedArch : pkg.arch;
+    // Compute verification strictly from DB repositoryUrl; never trust remote client flags.
+    const verified = verifyReleasePackageEvidence(repositoryUrl, version, {
+      version,
+      os: pkg.os,
+      arch,
+      format: pkg.format,
+      fileName: pkg.fileName,
+      officialUrl: pkg.officialUrl,
+      sha256: pkg.sha256,
+    });
     await tx
       .insert(softwarePackages)
       .values({
@@ -79,6 +102,8 @@ async function writePackages(
         sizeLabel: pkg.sizeLabel,
         officialUrl: pkg.officialUrl,
         sha256: pkg.sha256,
+        verifiedRepoUrl: verified.verifiedRepoUrl,
+        verifiedArch: verified.verifiedArch,
       })
       .onConflictDoUpdate({
         target: [softwarePackages.softwareId, softwarePackages.version, softwarePackages.fileName],
@@ -88,6 +113,8 @@ async function writePackages(
           format: pkg.format,
           sizeLabel: pkg.sizeLabel,
           officialUrl: pkg.officialUrl,
+          verifiedRepoUrl: verified.verifiedRepoUrl,
+          verifiedArch: verified.verifiedArch,
           ...(pkg.sha256 ? { sha256: pkg.sha256 } : {}),
           updatedAt: sql`now()`,
         },
@@ -106,6 +133,38 @@ async function writePackages(
   }
 }
 
+function buildPackageContentSignature(
+  repositoryUrl: string,
+  version: string,
+  rows: ReadonlyArray<{
+    os: string;
+    arch: string;
+    format: string;
+    fileName: string;
+    sizeLabel: string;
+    officialUrl: string;
+    sha256: string;
+    verifiedRepoUrl: string | null;
+    verifiedArch: string | null;
+  }>,
+): string {
+  const norm = rows
+    .filter((r) => verifyReleasePackageEvidence(repositoryUrl, version, { version, ...r }).validSource)
+    .map((r) =>
+      JSON.stringify([
+        r.os,
+        r.verifiedArch ?? "",
+        r.format.toLowerCase(),
+        r.fileName,
+        r.sizeLabel,
+        r.officialUrl,
+        r.sha256.trim().toLowerCase(),
+      ]),
+    )
+    .sort();
+  return norm.join("\n");
+}
+
 export async function storeReleasePackages(
   item: Pick<typeof software.$inferSelect, "id" | "version">,
   version: string,
@@ -116,17 +175,60 @@ export async function storeReleasePackages(
       "officialUrl" | "sha256" | "readme" | "previewImageUrl" | "releaseNotes" | "releaseNotesSummary" | "releaseNotesVersion"
     >
   >,
-  options?: { releaseChanged?: boolean; replaceAll?: boolean },
+  options?: { releaseChanged?: boolean; replaceAll?: boolean; packagesComplete?: boolean; packagesCheckedAt?: string },
 ): Promise<boolean> {
   if (!packages.length) return false;
   return db().transaction(async (tx) => {
     const [current] = await tx.select().from(software).where(eq(software.id, item.id)).for("update");
     if (!current || current.version !== item.version) return false;
-    await writePackages(tx, item.id, version, packages, options?.replaceAll);
+    const prevRows = await tx
+      .select({
+        os: softwarePackages.os,
+        arch: softwarePackages.arch,
+        format: softwarePackages.format,
+        fileName: softwarePackages.fileName,
+        sizeLabel: softwarePackages.sizeLabel,
+        officialUrl: softwarePackages.officialUrl,
+        sha256: softwarePackages.sha256,
+        verifiedRepoUrl: softwarePackages.verifiedRepoUrl,
+        verifiedArch: softwarePackages.verifiedArch,
+      })
+      .from(softwarePackages)
+      .where(and(eq(softwarePackages.softwareId, item.id), eq(softwarePackages.version, current.version)));
+    const prevSig = buildPackageContentSignature(current.repositoryUrl, current.version, prevRows);
+
+    await writePackages(tx, item.id, version, packages, options?.replaceAll, current.repositoryUrl);
+
+    const nextRows = await tx
+      .select({
+        os: softwarePackages.os,
+        arch: softwarePackages.arch,
+        format: softwarePackages.format,
+        fileName: softwarePackages.fileName,
+        sizeLabel: softwarePackages.sizeLabel,
+        officialUrl: softwarePackages.officialUrl,
+        sha256: softwarePackages.sha256,
+        verifiedRepoUrl: softwarePackages.verifiedRepoUrl,
+        verifiedArch: softwarePackages.verifiedArch,
+      })
+      .from(softwarePackages)
+      .where(and(eq(softwarePackages.softwareId, item.id), eq(softwarePackages.version, version)));
+    const nextSig = buildPackageContentSignature(current.repositoryUrl, version, nextRows);
+    const packagesChanged = prevSig !== nextSig;
+
+    const completePatch =
+      options?.packagesComplete === true
+        ? {
+            packagesCheckedVersion: version,
+            packagesCheckedAt: options.packagesCheckedAt ?? new Date().toISOString(),
+          }
+        : {};
     if (options?.releaseChanged && version !== current.version) {
       await tx.update(software).set({
         ...update,
+        ...completePatch,
         version,
+        contentModifiedAt: sql`now()`,
         ...(update.readme !== undefined ? { readmeUpdatedAt: sql`now()` } : {}),
         ...(update.releaseNotes !== undefined || update.releaseNotesSummary !== undefined
           ? { releaseNotesVersion: version, releaseNotesUpdatedAt: sql`now()` }
@@ -134,7 +236,20 @@ export async function storeReleasePackages(
         updatedAt: sql`now()`,
       }).where(eq(software.id, item.id));
     } else if (!current.sha256 && update.sha256) {
-      await tx.update(software).set({ sha256: update.sha256, updatedAt: sql`now()` }).where(eq(software.id, item.id));
+      await tx.update(software).set({
+        sha256: update.sha256,
+        ...completePatch,
+        ...(packagesChanged ? { contentModifiedAt: sql`now()` } : {}),
+        updatedAt: sql`now()`,
+      }).where(eq(software.id, item.id));
+    } else if (options?.packagesComplete === true || packagesChanged) {
+      await tx
+        .update(software)
+        .set({
+          ...completePatch,
+          ...(packagesChanged ? { contentModifiedAt: sql`now()` } : {}),
+        })
+        .where(eq(software.id, item.id));
     }
     return true;
   });
