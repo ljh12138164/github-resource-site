@@ -377,6 +377,25 @@ test("generateWeeklyDraftBatch supports local success, Gemini fallback, refusal,
     cards: [{ ref: "s42", summary: "适合在同一局域网内传输文件。", evidence: ["s42.summary"] }],
   });
 
+  let requestBody = "";
+  const local = await generateWeeklyDraftBatch({
+    ...req, cards: req.cards.map((card) => ({ ...card, delta7d: null, pushedAt: null })),
+  }, {
+    localBaseUrl: "http://127.0.0.1:8080/v1",
+    resolveLocalModel: async () => "local-m",
+    geminiToken: "",
+    fetchImpl: async (_url, init) => {
+      requestBody = String(init?.body);
+      return Response.json({ choices: [{ message: { content: goodJson } }] });
+    },
+  });
+  assert.equal(local.ok, true);
+  const request = JSON.parse(requestBody);
+  assert.equal(request.response_format.type, "json_object");
+  assert.equal(request.chat_template_kwargs.enable_thinking, false);
+  assert.deepEqual(JSON.parse(request.messages[1].content).cards[0].allowedEvidence,
+    ["s42.summary", "s42.platform", "s42.days"]);
+
   // 1. Local timeout -> Gemini fallback succeeds on attempt 1.
   let localCalls = 0;
   let geminiCalls = 0;

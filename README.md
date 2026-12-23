@@ -30,6 +30,14 @@ pnpm desktop:tauri:build
 
 Tauri 不会把访问凭证编进应用。从 Finder 使用时，可在本机 `~/.config/openpick/worker.env` 配置现有 Worker 所需环境变量，不要把该文件提交到 Git。构建本身不需要生产配置；本地测试请使用隔离的应用数据与测试端点。首次启动且没有现有设置时，导入旧版 OpenPick Worker 的桌面设置，保留旧版历史文件。工具链见 [Tauri 官方前置条件](https://v2.tauri.app/start/prerequisites/)。
 
+### Mac 周刊采集
+
+在一台常驻 Mac 的 `~/.config/openpick/worker.env` 设置 `WEEKLY_CONSUMER_ENABLED=1`，完全退出并重新打开桌面应用。仅常驻模式消费周刊任务，单次运行和试跑均不消费。确认 `weekly_scheduler_state.last_poll_at` 持续刷新，再按需启用数据库的 `board_enabled`、`stars_enabled`、`issue_enabled`
+
+北京时间每天 22:00 抓取全球日榜，次日 00:00–00:30 采集跟踪仓库的 Star，每周一 09:00 汇总上周。窗口内 Mac 需要唤醒且能联网。首次部署没有历史观测时不补造数据
+
+本地写稿使用 `LLM_URL`。启用 Gemini 回退需在同一文件中配置 `GEMINI_EDGE_URL`、`WEEKLY_GEMINI_MODEL` 和专用的 `WEEKLY_GEMINI_TOKEN`，请勿将真实令牌写入仓库
+
 ## 模板来源
 
 实际执行官方生成器后接入业务，未手写替代模板：
