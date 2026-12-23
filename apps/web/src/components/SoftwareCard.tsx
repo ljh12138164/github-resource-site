@@ -165,7 +165,7 @@ export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }
             {pushedLabel ? t("card.updated") : t("card.version")}
           </dt>
           <span className="leader-line" aria-hidden="true" />
-          <dd className="m-0 font-mono tabular-nums text-ink-muted shrink-0 truncate max-w-[55%]">
+          <dd className="m-0 font-mono tabular-nums text-ink-muted shrink-0 truncate max-w-[55%]" suppressHydrationWarning>
             {pushedLabel || item.version}
           </dd>
         </div>

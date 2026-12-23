@@ -459,7 +459,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
             </Link>
 
             <nav
-              className="order-last w-full lg:order-none lg:w-auto flex items-center flex-wrap lg:flex-nowrap gap-1 pt-1.5 lg:pt-0 border-t border-ink-faint lg:border-t-0"
+              className="order-last w-full lg:order-none lg:w-auto flex items-center flex-nowrap overflow-x-auto lg:overflow-visible gap-1 pt-1.5 lg:pt-0 border-t border-ink-faint lg:border-t-0"
               aria-label={t("nav.mainAria")}
             >
               <Link
@@ -515,7 +515,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
               type="button"
               onClick={() => setCommandOpen(true)}
               className="keycap-secondary inline-flex items-center justify-between gap-2 h-8 px-2.5 sm:px-3 min-[1120px]:min-w-[148px] rounded-[9px] text-xs text-ink-muted hover:text-ink cursor-pointer"
-              aria-label={t("nav.searchAria")}
+              aria-label={`${t("nav.searchShortcut")}… ⌘K`}
             >
               <span className="inline-flex items-center gap-2">
                 <Search size={14} aria-hidden="true" />

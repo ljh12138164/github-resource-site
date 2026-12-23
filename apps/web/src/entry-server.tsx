@@ -721,6 +721,13 @@ export default {
 
     if (
       status === 200 &&
+      !hasPrefix &&
+      !isBot
+    ) {
+      // Cloudflare Free ignores Vary: Accept-Language, Cookie; never edge-cache unprefixed browser HTML.
+      responseHeaders["cloudflare-cdn-cache-control"] = "private, no-store";
+    } else if (
+      status === 200 &&
       (strippedPathname === "/catalog" || strippedPathname.startsWith("/category/")) &&
       !url.search &&
       !request.headers.has("authorization")

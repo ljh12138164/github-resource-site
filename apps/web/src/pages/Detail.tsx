@@ -351,6 +351,7 @@ export default function Detail() {
               : "-translate-y-2 opacity-0 pointer-events-none"
           }`}
           aria-hidden={!stickyBarVisible}
+          inert={!stickyBarVisible}
         >
           <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 h-12 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1114,7 +1115,7 @@ export default function Detail() {
                           {item.stars > 0 ? formatExactNumber(item.stars) : "—"}
                         </span>
                       </div>
-                      <div className="mt-1.5 font-mono text-[11px] text-ink-muted">
+                      <div className="mt-1.5 font-mono text-[11px] text-ink-muted" suppressHydrationWarning>
                         GitHub Stars{pushedLabel ? ` · ${t("detail.activeAt", { date: pushedLabel })}` : ""}
                       </div>
                       {starTrendRepositoryPath && (
