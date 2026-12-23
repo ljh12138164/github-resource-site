@@ -206,17 +206,17 @@ html[data-theme="light"] {
     box-shadow: var(--shadow-card);
   }
 
-  /* Machined hardware keycaps with tactile depress travel */
+  /* Machined hardware keycaps with tactile depress travel (5.14:1 WCAG AA contrast) */
   .keycap-primary {
-    background-color: var(--accent-signal);
+    background-color: #c83b07;
     color: #ffffff;
     border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: var(--shadow-keycap-primary);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 0 #8a2704, 0 8px 20px -6px rgba(200, 59, 7, 0.36);
     transition: transform 90ms ease-out, background-color 140ms ease-out, box-shadow 90ms ease-out;
   }
 
   .keycap-primary:hover:not(:disabled) {
-    background-color: var(--accent-signal-hover);
+    background-color: #b53506;
   }
 
   .keycap-primary:active:not(:disabled) {

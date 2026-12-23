@@ -63,6 +63,8 @@ export function ProjectAvatar({
         <img
           src={src}
           alt={t("avatar.iconAlt", { name })}
+          width={44}
+          height={44}
           loading={eager ? "eager" : "lazy"}
           decoding="async"
           referrerPolicy={imageReferrerPolicy(src)}

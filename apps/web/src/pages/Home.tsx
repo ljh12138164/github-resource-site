@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -28,10 +26,6 @@ import { cleanLicense, formatExactNumber, formatStarCount, parsePlatforms } from
 import { useLocale } from "../lib/locale.tsx";
 import { applyCatalogSeo, buildCatalogUrl, hasLegacyCatalogQuery } from "../lib/seo.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
-
-if (typeof window !== "undefined") {
-  gsap.registerPlugin(ScrollTrigger);
-}
 
 const SHOWCASE_INTERVAL_MS = 5500;
 const HOME_CATEGORY_TILES = 11;
@@ -64,6 +58,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   const heroRef = useRef<HTMLElement>(null);
   const showcaseCardRef = useRef<HTMLDivElement>(null);
   const showcaseContentRef = useRef<HTMLDivElement>(null);
+  const gsapRef = useRef<typeof import("gsap").default | null>(null);
   const hydratedLocaleRef = useRef<string | null>(matchedHome ? locale : null);
 
   useEffect(() => {
@@ -177,27 +172,41 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   useEffect(() => {
     if (!pageRef.current) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const ctx = gsap.context(() => {
-      gsap.utils.toArray<HTMLElement>(".home-scroll-section").forEach((section) => {
-        gsap.from(section, {
-          y: 22,
-          opacity: 0,
-          duration: 0.56,
-          ease: "power3.out",
-          clearProps: "transform,opacity",
-          scrollTrigger: {
-            trigger: section,
-            start: "top 86%",
-            once: true,
-          },
-        });
-      });
-    }, pageRef);
-    return () => ctx.revert();
+    let disposed = false;
+    let revert: (() => void) | undefined;
+    void Promise.all([import("gsap"), import("gsap/ScrollTrigger")])
+      .then(([{ default: gsap }, { ScrollTrigger }]) => {
+        if (disposed || !pageRef.current) return;
+        gsap.registerPlugin(ScrollTrigger);
+        gsapRef.current = gsap;
+        const ctx = gsap.context(() => {
+          gsap.utils.toArray<HTMLElement>(".home-scroll-section").forEach((section) => {
+            gsap.from(section, {
+              y: 22,
+              opacity: 0,
+              duration: 0.56,
+              ease: "power3.out",
+              clearProps: "transform,opacity",
+              scrollTrigger: {
+                trigger: section,
+                start: "top 86%",
+                once: true,
+              },
+            });
+          });
+        }, pageRef);
+        revert = () => ctx.revert();
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      revert?.();
+    };
   }, []);
 
   useEffect(() => {
-    if (!showcaseContentRef.current || !activeShowcase) return;
+    const gsap = gsapRef.current;
+    if (!gsap || !showcaseContentRef.current || !activeShowcase) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const tween = gsap.fromTo(
       showcaseContentRef.current,
@@ -225,7 +234,8 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
   }, []);
 
   const handleShowcasePointerMove = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const gsap = gsapRef.current;
+    if (!gsap || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const card = showcaseCardRef.current;
     if (!card) return;
     const rect = card.getBoundingClientRect();
@@ -242,8 +252,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
 
   const handleShowcasePointerLeave = () => {
     setShowcasePaused(false);
+    const gsap = gsapRef.current;
     const card = showcaseCardRef.current;
-    if (!card) return;
+    if (!gsap || !card) return;
     gsap.to(card, {
       rotateY: 0,
       rotateX: 0,
@@ -428,8 +439,10 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                             <img
                               src={activeSnapshotSrc}
                               alt={t("home.snapshotAlt", { name: activeShowcaseName })}
-                              loading={showcaseIndex === 0 ? "eager" : "lazy"}
-                              fetchPriority={showcaseIndex === 0 ? "high" : "auto"}
+                              width={640}
+                              height={400}
+                              loading="eager"
+                              fetchPriority={activeShowcaseIdx === 0 ? "high" : "auto"}
                               decoding="async"
                               referrerPolicy={imageReferrerPolicy(activeSnapshotSrc)}
                               onError={() => {
@@ -442,7 +455,7 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
                                   setFailedSnapshots((prev) => ({ ...prev, [activeShowcase.slug]: true }));
                                 }
                               }}
-                              className="block max-w-full max-h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-[1.015]"
+                              className="block w-auto h-auto max-w-full max-h-full object-contain rounded-lg transition-transform duration-300 group-hover:scale-[1.015]"
                             />
                           </div>
                         ) : (
