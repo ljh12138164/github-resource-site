@@ -229,6 +229,28 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
       "content-type": "application/json",
       authorization: `Bearer ${process.env.WORKER_TOKEN}`,
     };
+    // A pre-migration software row has no repository parent until the first meta sync.
+    const metaSlug = "wk-existing";
+    const metaRepo = "910000004";
+    await db().insert(software).values({
+      slug: metaSlug, name: "Existing", summary: "Existing", description: "Existing",
+      category: "系统工具", license: "MIT", platform: "Windows", version: "1.0.0",
+      repositoryUrl: "https://github.com/TestOrg/Existing/",
+      officialUrl: "https://github.com/TestOrg/Existing", published: false,
+    });
+    const syncMeta = () => workerApi.request("/ingest", {
+      method: "POST", headers: authHeaders,
+      body: JSON.stringify({ action: "meta", slug: metaSlug, stars: 10, githubRepoId: metaRepo,
+        repoCheckedAt: new Date().toISOString(), githubArchived: false }),
+    });
+    assert.equal((await syncMeta()).status, 200);
+    assert.equal((await syncMeta()).status, 200);
+    const [binding] = await client`SELECT r.full_name, s.published FROM software s
+      JOIN github_repositories r ON r.repo_id = s.github_repo_id
+      WHERE s.slug = ${metaSlug} AND r.repo_id = ${metaRepo}`;
+    assert.equal(binding?.full_name, "TestOrg/Existing");
+    assert.equal(binding?.published, false);
+
     const baseDiscover = {
       action: "discover",
       slug: "review-rejected",
