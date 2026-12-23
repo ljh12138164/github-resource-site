@@ -15,7 +15,7 @@ import { RouteProgressFallback, TopProgressBar } from "./components/TopProgressB
 import { getClientI18n } from "./i18n/index.ts";
 import { CompareProvider } from "./lib/compare.tsx";
 import { LocaleProvider, useLocale } from "./lib/locale.tsx";
-import { deferredPages, warmDeferredPages, type LoadedPage } from "./lib/page-routes.ts";
+import { deferredPages, type LoadedPage } from "./lib/page-routes.ts";
 import {
   buildCatalogUrl,
   SITE_BRAND_EN,
@@ -113,7 +113,7 @@ function LanguageSwitcher() {
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={t("nav.langLabel")}
+        aria-label={`${t("nav.langLabel")}: ${activeCfg.shortLabel}`}
         title={activeCfg.nativeLabel}
         className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] border border-ink-faint bg-well text-ink hover:border-border-hover hover:bg-surface-focus transition-colors cursor-pointer whitespace-nowrap"
       >
@@ -387,8 +387,6 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
   const isCatalogMain =
     (strippedPathname === "/catalog" && !isStarsView && !isTrendingView) ||
     strippedPathname.startsWith("/category/");
-
-  useEffect(() => (isHome ? warmDeferredPages() : undefined), [isHome]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
