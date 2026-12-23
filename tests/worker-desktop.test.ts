@@ -36,6 +36,10 @@ test("worker-desktop env-loader parses .env safely, allowlists worker keys, and 
   assert.equal("EMPTY_KEY" in parsed, false);
 
   assert.equal(isWorkerEnvKey("SITE_URL"), true);
+  for (const key of ["WEEKLY_CONSUMER_ENABLED", "GEMINI_EDGE_URL", "WEEKLY_GEMINI_MODEL", "WEEKLY_GEMINI_TOKEN"]) {
+    assert.equal(isWorkerEnvKey(key), true, key);
+  }
+  assert.equal(isWorkerEnvKey("WEEKLY_ADMIN_TOKEN"), false);
   assert.equal(isWorkerEnvKey("XUNLEI_LOGIN_PASSWORD"), false);
   assert.equal(isWorkerEnvKey("BAIDU_COOKIE"), false);
   assert.equal(isWorkerEnvKey("AI_BAIDU_ENABLED"), false);
