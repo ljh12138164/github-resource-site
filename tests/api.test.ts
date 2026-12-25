@@ -945,13 +945,14 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   process.env.INDEXNOW_KEY = "openpick-indexnow-key-1234";
   process.env.CLOUDFLARE_API_TOKEN = "cf-purge-test-token";
   process.env.CLOUDFLARE_ZONE_ID = "zone-12345";
+  const {
+    buildCloudflarePurgeUrls,
+    buildWeeklyPurgeUrls,
+    CF_PURGE_BATCH_SIZE,
+    purgeCloudflareFiles,
+    resetBaiduQuotaCircuit,
+  } = await import("../apps/web/server/search-push.ts");
   try {
-    const {
-      buildCloudflarePurgeUrls,
-      buildWeeklyPurgeUrls,
-      CF_PURGE_BATCH_SIZE,
-      purgeCloudflareFiles,
-    } = await import("../apps/web/server/search-push.ts");
     const calls: Array<{ url: string; body: string }> = [];
     const mockFetch = (async (input, init) => {
       const url = String(input);
@@ -1056,7 +1057,28 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
     );
     assert.equal(quotaRes.baidu?.ok, false);
     assert.equal(quotaRes.baidu?.quotaExhausted, true);
+
+    // Subsequent pushes on the same Beijing day trip the circuit breaker without calling Baidu again
+    let skippedBaiduCalls = 0;
+    const skippedRes = await pushUrlsToSearchEngines(
+      [`${origin}/software/localsend`],
+      origin,
+      (async (input) => {
+        if (String(input).startsWith("http://data.zz.baidu.com/")) {
+          skippedBaiduCalls++;
+          return new Response("unexpected", { status: 500 });
+        }
+        if (String(input).includes("/purge_cache")) {
+          return new Response(JSON.stringify({ success: true, errors: [] }), { status: 200 });
+        }
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    );
+    assert.equal(skippedBaiduCalls, 0);
+    assert.equal(skippedRes.baidu?.quotaExhausted, true);
+    assert.equal(skippedRes.baidu?.skipped, true);
   } finally {
+    resetBaiduQuotaCircuit();
     if (prevBaiduToken === undefined) delete process.env.BAIDU_PUSH_TOKEN;
     else process.env.BAIDU_PUSH_TOKEN = prevBaiduToken;
     if (prevBaiduSite === undefined) delete process.env.BAIDU_PUSH_SITE;

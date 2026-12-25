@@ -12,6 +12,7 @@ export default defineConfig({
   preset: "bun",
   handlers: [
     { route: "/.well-known/mcp/server-card.json", method: "GET", handler: "./server/mcp-server-card.ts" },
+    { route: "/.well-known/ard.json", method: "GET", handler: "./server/ai-catalog.ts" },
     { route: "/.well-known/ai-catalog.json", method: "GET", handler: "./server/ai-catalog.ts" },
   ],
   compressPublicAssets: {

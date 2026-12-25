@@ -364,7 +364,8 @@ let database: ReturnType<typeof drizzle<typeof schema>> | undefined;
 export function pgClient() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not configured");
-  return (connection ??= postgres(url, { max: 5, idle_timeout: 20, connect_timeout: 5 }));
+  const max = Math.max(1, Math.min(10, Number.parseInt(process.env.PG_POOL_MAX ?? "3", 10) || 3));
+  return (connection ??= postgres(url, { max, idle_timeout: 20, connect_timeout: 5 }));
 }
 
 export function db() {

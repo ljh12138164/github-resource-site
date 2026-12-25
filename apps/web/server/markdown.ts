@@ -6,8 +6,8 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
-const MAX_CACHE_ENTRIES = 200;
-const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_CACHE_ENTRIES = 80;
+const MAX_CACHE_BYTES = 3 * 1024 * 1024;
 let cachedBytes = 0;
 const renderedHtmlCache = new Map<string, string>();
 
