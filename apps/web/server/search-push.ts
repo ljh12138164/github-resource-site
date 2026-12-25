@@ -23,8 +23,18 @@ export interface SearchPushResult {
     batchCount?: number;
     failedBatches?: number;
   };
-  baidu?: { ok: boolean; status: number; quotaExhausted?: boolean };
+  baidu?: { ok: boolean; status: number; quotaExhausted?: boolean; skipped?: boolean };
   indexNow?: { ok: boolean; status: number };
+}
+
+let baiduQuotaExhaustedDay = "";
+
+function currentBeijingDay(now = new Date()): string {
+  return new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+}
+
+export function resetBaiduQuotaCircuit(): void {
+  baiduQuotaExhaustedDay = "";
 }
 
 /** 规范化并过滤待推送的公开页面绝对 URL */
@@ -271,29 +281,35 @@ export async function pushUrlsToSearchEngines(
   const baiduToken = process.env.BAIDU_PUSH_TOKEN?.trim();
   const baiduSite = (process.env.BAIDU_PUSH_SITE?.trim() || cleanOrigin).replace(/\/+$/, "");
   if (baiduToken && baiduSite) {
-    tasks.push(
-      (async () => {
-        try {
-          // 百度普通收录接口仅支持 HTTP 且 site 参数需保留原始协议与域名格式
-          const endpoint = `http://data.zz.baidu.com/urls?site=${baiduSite}&token=${encodeURIComponent(baiduToken)}`;
-          const res = await fetchImpl(endpoint, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain; charset=utf-8" },
-            body: urls.join("\n"),
-            signal: AbortSignal.timeout(8_000),
-          });
-          const bodyText = await res.text().catch(() => "");
-          const quotaExhausted = res.status === 400 && /over quota/i.test(bodyText);
-          result.baidu = {
-            ok: res.ok,
-            status: res.status,
-            ...(quotaExhausted ? { quotaExhausted: true } : {}),
-          };
-        } catch {
-          result.baidu = { ok: false, status: 0 };
-        }
-      })(),
-    );
+    const today = currentBeijingDay();
+    if (baiduQuotaExhaustedDay === today) {
+      result.baidu = { ok: false, status: 400, quotaExhausted: true, skipped: true };
+    } else {
+      tasks.push(
+        (async () => {
+          try {
+            // 百度普通收录接口仅支持 HTTP 且 site 参数需保留原始协议与域名格式
+            const endpoint = `http://data.zz.baidu.com/urls?site=${baiduSite}&token=${encodeURIComponent(baiduToken)}`;
+            const res = await fetchImpl(endpoint, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+              body: urls.join("\n"),
+              signal: AbortSignal.timeout(8_000),
+            });
+            const bodyText = await res.text().catch(() => "");
+            const quotaExhausted = res.status === 400 && /over quota/i.test(bodyText);
+            if (quotaExhausted) baiduQuotaExhaustedDay = today;
+            result.baidu = {
+              ok: res.ok,
+              status: res.status,
+              ...(quotaExhausted ? { quotaExhausted: true } : {}),
+            };
+          } catch {
+            result.baidu = { ok: false, status: 0 };
+          }
+        })(),
+      );
+    }
   }
 
   const indexNowKey = process.env.INDEXNOW_KEY?.trim() ?? "";

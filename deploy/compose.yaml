@@ -26,10 +26,11 @@ services:
     image: github-resource-site:${IMAGE_TAG:?}
     pull_policy: never
     restart: unless-stopped
-    mem_limit: 512m
-    memswap_limit: 640m
+    mem_limit: 320m
+    memswap_limit: 448m
     environment:
-      DATABASE_URL: postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site
+      DATABASE_URL: ${SHARED_DATABASE_URL:-postgres://resource:${POSTGRES_PASSWORD}@postgres:5432/resource_site}
+      PG_POOL_MAX: ${PG_POOL_MAX:-3}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?}
       WORKER_TOKEN: ${WORKER_TOKEN:?}
       WORKER_MEDIA_LIMIT_CONCURRENCY: ${WORKER_MEDIA_LIMIT_CONCURRENCY:-0}
@@ -60,6 +61,7 @@ services:
     networks:
       - default
       - rss-site
+      - shared-pg
     ports:
       - "127.0.0.1:18105:3000"
 
@@ -70,3 +72,6 @@ networks:
   rss-site:
     external: true
     name: rss-site_default
+  shared-pg:
+    external: true
+    name: rss-site_database

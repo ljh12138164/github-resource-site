@@ -26,8 +26,8 @@ interface RetrievedSource {
   revision: string;
 }
 
-const CACHE_TTL_MS = 5 * 60_000;
-const MAX_CACHED_LOCALES = 2;
+const CACHE_TTL_MS = 3 * 60_000;
+const MAX_CACHED_LOCALES = 1;
 
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 const common = new Set([
