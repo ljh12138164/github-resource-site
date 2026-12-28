@@ -299,7 +299,7 @@ export default function CollectionDetail() {
                             <td className="px-5 py-3 font-semibold whitespace-nowrap">
                               <Link
                                 to={localizePath(`/software/${encodeURIComponent(item.slug)}`)}
-                                className="text-ink hover:text-signal-hover hover:underline underline-offset-4"
+                                className="inline-flex min-h-6 items-center text-ink hover:text-signal-hover hover:underline underline-offset-4"
                               >
                                 {displayName}
                               </Link>
@@ -308,7 +308,7 @@ export default function CollectionDetail() {
                                   href={repository}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="mt-1 block w-fit text-[11px] font-normal text-ink-muted underline underline-offset-2 hover:text-signal-hover"
+                                  className="mt-1 flex min-h-6 w-fit items-center text-[11px] font-normal text-ink-muted underline underline-offset-2 hover:text-signal-hover"
                                 >
                                   {t("detail.sourceRepo")}
                                 </a>

@@ -207,8 +207,24 @@ export const PUBLISHER_SAME_AS = [
   "https://ljhboard.cn",
   "https://blog.ljhboard.cn/",
   "https://token.ljhboard.cn/",
+  "https://cloud.ljhboard.cn/",
+  "https://price.ljhboard.cn/",
   "https://github.com/ljh12138164",
 ];
+
+export const AUTHOR_ENTITY_ID = "https://ljhboard.cn/about#person";
+
+export function buildAuthorSchema(): Record<string, unknown> {
+  return {
+    "@type": "Person",
+    "@id": AUTHOR_ENTITY_ID,
+    name: "LJH",
+    url: "https://ljhboard.cn/about",
+    jobTitle: "Independent Software Engineer",
+    description: "Independent developer maintaining SoftRack, CloudTape, and PriceTape.",
+    sameAs: ["https://ljhboard.cn/about", "https://github.com/ljh12138164"],
+  };
+}
 
 const CATEGORY_SCHEMA_MAP: Record<string, string> = {
   开发工具: "DeveloperApplication",
@@ -293,12 +309,13 @@ function formatShortPlatforms(raw: string, locale: SupportedLocale): string {
   return labels.slice(0, 3).join("/");
 }
 
-function buildPublisherSchema(origin: string, locale: SupportedLocale): Record<string, unknown> {
+export function buildPublisherSchema(origin: string, locale: SupportedLocale): Record<string, unknown> {
   return {
     "@type": "Organization",
     "@id": PUBLISHER_ENTITY_ID,
     name: (SITE_SEO_META[locale] ?? SITE_SEO_META.en).siteName,
     alternateName: [SITE_BRAND_ZH, SITE_BRAND_EN],
+    description: getSiteDefaultDesc(locale),
     url: `${origin}${localizePathname("/", locale)}`,
     ...(origin ? { logo: `${origin}${SITE_ICON_URL}` } : {}),
     sameAs: PUBLISHER_SAME_AS,
@@ -1044,6 +1061,8 @@ export function buildDetailSeo(
     isAccessibleForFree: true,
     inLanguage: LOCALE_CONFIGS[locale].htmlLang,
     url: canonicalUrl,
+    publisher: buildPublisherSchema(origin, locale),
+    author: buildAuthorSchema(),
     ...(repository ? { sameAs: [repository], subjectOf: { "@id": sourceId } } : {}),
     offers: {
       "@type": "Offer",
@@ -1194,6 +1213,7 @@ export function buildCollectionsIndexSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
+        author: buildAuthorSchema(),
       },
       {
         "@context": "https://schema.org",
@@ -1300,6 +1320,7 @@ export function buildCollectionDetailSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
+        author: buildAuthorSchema(),
       },
       {
         "@context": "https://schema.org",
@@ -1479,6 +1500,7 @@ export function buildCompareSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
+        author: buildAuthorSchema(),
       },
     ],
   };
