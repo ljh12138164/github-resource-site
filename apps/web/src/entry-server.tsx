@@ -167,7 +167,7 @@ const LOCALE_INIT_SCRIPT = `(function(){try{var k="openpick-lang",c="openpick_la
 
 const SUMMARY_STREAM_INIT_SCRIPT = `(function(){try{var prefs=${NON_DEFAULT_LOCALE_LIST},p=location.pathname,loc="en",stripped=p;for(var i=0;i<prefs.length;i++){var px="/"+prefs[i];if(p===px||p.indexOf(px+"/")===0){loc=prefs[i];stripped=p.slice(px.length)||"/";break;}}if(stripped.indexOf("/software/")!==0)return;var slug=decodeURIComponent(stripped.slice("/software/".length)).replace(/\\/+$/,"").toLowerCase();if(!slug||navigator.webdriver)return;if(/bot|crawl|spider|slurp|lighthouse|oai-searchbot|chatgpt-user|perplexity|claude/i.test(navigator.userAgent||""))return;if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;var raw=localStorage.getItem("openpick:ai-summary-seen:v1"),seen=raw?JSON.parse(raw):[];if(!Array.isArray(seen)||seen.indexOf(slug+":"+loc)===-1){document.documentElement.dataset.summaryStream="pending";setTimeout(function(){delete document.documentElement.dataset.summaryStream;},4000);}}catch(e){}})();`;
 
-const UMAMI_ANALYTICS_SCRIPT = `<script defer src="/stats/script.js" data-host-url="/stats" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f"></script>`;
+const UMAMI_ANALYTICS_SCRIPT = `<script defer src="https://analytics.ljhboard.cn/script.js" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f"></script>`;
 
 const SITE_SUBTITLE_BY_LOCALE: Record<SupportedLocale, string> = {
   zh: `${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
