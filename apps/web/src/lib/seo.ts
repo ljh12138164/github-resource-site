@@ -212,20 +212,6 @@ export const PUBLISHER_SAME_AS = [
   "https://github.com/ljh12138164",
 ];
 
-export const AUTHOR_ENTITY_ID = "https://ljhboard.cn/about#person";
-
-export function buildAuthorSchema(): Record<string, unknown> {
-  return {
-    "@type": "Person",
-    "@id": AUTHOR_ENTITY_ID,
-    name: "LJH",
-    url: "https://ljhboard.cn/about",
-    jobTitle: "Independent Software Engineer",
-    description: "Independent developer maintaining SoftRack, CloudTape, and PriceTape.",
-    sameAs: ["https://ljhboard.cn/about", "https://github.com/ljh12138164"],
-  };
-}
-
 const CATEGORY_SCHEMA_MAP: Record<string, string> = {
   开发工具: "DeveloperApplication",
   终端命令行: "DeveloperApplication",
@@ -1062,7 +1048,6 @@ export function buildDetailSeo(
     inLanguage: LOCALE_CONFIGS[locale].htmlLang,
     url: canonicalUrl,
     publisher: buildPublisherSchema(origin, locale),
-    author: buildAuthorSchema(),
     ...(repository ? { sameAs: [repository], subjectOf: { "@id": sourceId } } : {}),
     offers: {
       "@type": "Offer",
@@ -1213,7 +1198,6 @@ export function buildCollectionsIndexSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
-        author: buildAuthorSchema(),
       },
       {
         "@context": "https://schema.org",
@@ -1320,7 +1304,6 @@ export function buildCollectionDetailSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
-        author: buildAuthorSchema(),
       },
       {
         "@context": "https://schema.org",
@@ -1500,7 +1483,6 @@ export function buildCompareSeo(
         url: canonicalUrl,
         inLanguage: LOCALE_CONFIGS[locale].htmlLang,
         publisher: buildPublisherSchema(origin, locale),
-        author: buildAuthorSchema(),
       },
     ],
   };
