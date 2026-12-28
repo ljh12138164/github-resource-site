@@ -64,7 +64,6 @@ import {
   SITE_ICON_URL,
   SITE_SUBTITLE,
   SITE_SUBTITLE_EN,
-  buildAuthorSchema,
   buildCatalogSeo,
   buildCollectionDetailSeo,
   buildCollectionsIndexSeo,
@@ -612,7 +611,6 @@ export default {
             url: canonicalUrl,
             inLanguage: LOCALE_CONFIGS[locale].htmlLang,
             publisher: buildPublisherSchema(origin, locale),
-            author: buildAuthorSchema(),
           },
           {
             "@context": "https://schema.org",
