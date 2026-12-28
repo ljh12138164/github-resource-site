@@ -204,12 +204,10 @@ export function hasLegacyCatalogQuery(params: URLSearchParams): boolean {
 }
 
 export const PUBLISHER_SAME_AS = [
-  "https://ljhboard.cn",
   "https://blog.ljhboard.cn/",
   "https://token.ljhboard.cn/",
   "https://cloud.ljhboard.cn/",
   "https://price.ljhboard.cn/",
-  "https://github.com/ljh12138164",
 ];
 
 const CATEGORY_SCHEMA_MAP: Record<string, string> = {

@@ -19,9 +19,9 @@ jobs:
           - 55432:5432
         options: --health-cmd "pg_isready -U resource -d resource_site" --health-interval 5s --health-timeout 3s --health-retries 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -56,7 +56,7 @@ jobs:
             deploy/server/openpick-deploy-gate \
             deploy/server/openpick-deploy.sudoers \
             deploy/server/software.ljhboard.cn.conf
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: openpick-release
@@ -74,7 +74,7 @@ jobs:
       group: openpick-production
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: openpick-release
       - name: Deploy on Alibaba Cloud ECS

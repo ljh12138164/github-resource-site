@@ -96,8 +96,18 @@ html[data-theme="light"] {
   --font-cjk: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --font-display: "Phudu", var(--font-cjk);
   --font-sans-title: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", monospace;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Fallback", monospace;
   --breakpoint-ledger: 900px;
+}
+
+/* Metric-matched fallback for JetBrains Mono (UPM 1000, asc 1020, desc 300, width 600) to avoid font-swap CLS */
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Liberation Mono"), local("Courier New"), local("DejaVu Sans Mono"), local("Menlo");
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  size-adjust: 100%;
 }
 
 @layer base {

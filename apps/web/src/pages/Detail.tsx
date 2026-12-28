@@ -749,7 +749,8 @@ export default function Detail() {
                           <img
                             src={snapshotSrc}
                             alt={t("detail.snapshotAlt", { name: displayName })}
-                            loading="eager"
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy={imageReferrerPolicy(snapshotSrc)}
                             onError={() => {
                               if (usingSnapshotProxy) {
