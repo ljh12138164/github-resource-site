@@ -14,6 +14,7 @@ import {
   DEFAULT_LOCALE,
   extractLocaleFromPathname,
   getFeedHref,
+  getLocaleQuerySuffix,
   isSearchOrAiBotUserAgent,
   LOCALE_CONFIGS,
   localizePathname,
@@ -63,18 +64,21 @@ import {
   SITE_ICON_URL,
   SITE_SUBTITLE,
   SITE_SUBTITLE_EN,
+  buildAuthorSchema,
   buildCatalogSeo,
   buildCollectionDetailSeo,
   buildCollectionsIndexSeo,
   buildCompareSeo,
   buildDetailSeo,
   buildNotFoundSeo,
+  buildPublisherSchema,
   buildTrendingSeo,
   buildWeeklyArchiveSeo,
   buildWeeklyDetailSeo,
   hasLegacyCatalogQuery,
   type SeoMetadata,
 } from "./lib/seo.ts";
+import jetbrainsMono400Url from "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2?url";
 import { buildEarlyHintsLinkHeader, SECURITY_HEADERS } from "./lib/early-hints.ts";
 import { loadInitialPage, type LoadedPage } from "./lib/page-routes.ts";
 import { InitialDataProvider, type CatalogSort, type InitialPageData } from "./lib/ssr-data.ts";
@@ -229,6 +233,7 @@ function buildHeadHtml(
     `<link rel="alternate" type="application/atom+xml" title="${escapeHtml(`${siteName} Atom`)}" href="${atomHref}" />`,
     `<link rel="preconnect" href="https://avatars.githubusercontent.com" crossorigin />`,
     `<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />`,
+    `<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(jetbrainsMono400Url)}" crossorigin />`,
     `<title>${escapeHtml(seo.title)}</title>`,
     `<script>${THEME_INIT_SCRIPT}${LOCALE_INIT_SCRIPT}${SUMMARY_STREAM_INIT_SCRIPT}</script>`,
     UMAMI_ANALYTICS_SCRIPT,
@@ -594,10 +599,40 @@ export default {
         title: aboutMeta.title,
         description: aboutMeta.description,
         canonicalUrl,
+        image: origin ? `${origin}/og/site.png${getLocaleQuerySuffix(locale)}` : undefined,
         robots: "index, follow",
         locale,
         alternates: buildHreflangAlternates(origin, "/about"),
-        jsonLd: [],
+        jsonLd: [
+          {
+            "@context": "https://schema.org",
+            "@type": "AboutPage",
+            name: aboutMeta.title,
+            description: aboutMeta.description,
+            url: canonicalUrl,
+            inLanguage: LOCALE_CONFIGS[locale].htmlLang,
+            publisher: buildPublisherSchema(origin, locale),
+            author: buildAuthorSchema(),
+          },
+          {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            itemListElement: [
+              {
+                "@type": "ListItem",
+                position: 1,
+                name: locale === "zh" ? SITE_BRAND_NAME : SITE_BRAND_EN,
+                item: `${origin}${localizePathname("/", locale)}`,
+              },
+              {
+                "@type": "ListItem",
+                position: 2,
+                name: aboutMeta.title,
+                item: canonicalUrl,
+              },
+            ],
+          },
+        ],
       };
     } else if (strippedPathname === "/chat") {
       initialData = { route: "chat", locale };

@@ -30,7 +30,7 @@ export default defineHandler(async (event) => {
     const outHeaders = new Headers();
     const contentType = res.headers.get("content-type");
     if (contentType) outHeaders.set("content-type", contentType);
-    outHeaders.set("cache-control", isScript ? "public, max-age=3600, s-maxage=86400" : "no-store");
+    outHeaders.set("cache-control", isScript ? "public, max-age=86400, s-maxage=604800" : "no-store");
 
     return new Response(method === "HEAD" ? null : res.body, {
       status: res.status,

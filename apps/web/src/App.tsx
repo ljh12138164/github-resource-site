@@ -449,7 +449,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
               {isZh ? (
                 <span className="flex items-baseline gap-1.5">
                   <span className="font-display text-lg font-bold tracking-tight text-ink">{SITE_BRAND_ZH}</span>
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                  <span className="hidden sm:inline font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
                     {SITE_BRAND_EN}
                   </span>
                 </span>
