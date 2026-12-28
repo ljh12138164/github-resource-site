@@ -1107,7 +1107,7 @@ test("SEO helpers resolve proxied HTTPS origin and emit canonical catalog/detail
   assert.match(entryServerSrc, /type="application\/rss\+xml"[^>]*href="\$\{rssHref\}"/);
   assert.match(entryServerSrc, /LOCALE_INIT_SCRIPT/);
   assert.match(entryServerSrc, /SUMMARY_STREAM_INIT_SCRIPT/);
-  assert.match(entryServerSrc, /src="\/stats\/script\.js" data-host-url="\/stats"/);
+  assert.match(entryServerSrc, /src="https:\/\/analytics\.ljhboard\.cn\/script\.js"/);
   assert.doesNotMatch(entryServerSrc, /DIRECTION_CONTRACT_COMMENT/);
 });
 

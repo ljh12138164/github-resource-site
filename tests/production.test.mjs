@@ -166,7 +166,8 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(html, /hreflang="x-default"/);
   assert.match(html, /<div id="root">.+<\/div>/s);
   assert.match(html, /id="__INITIAL_DATA__"/);
-  assert.match(html, /src="\/stats\/script\.js" data-host-url="\/stats"/);
+  assert.match(html, /src="https:\/\/analytics\.ljhboard\.cn\/script\.js"/);
+  assert.doesNotMatch(html, /data-host-url="\/stats"/);
   assert.match(html, /name="baidu-site-verification" content="codeva-iemohIq8PX"/);
   assert.match(html, /LocalSend/);
   const footer = html.match(/<footer\b[^>]*>.*?<\/footer>/s)?.[0] ?? "";
