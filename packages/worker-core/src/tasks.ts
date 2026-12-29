@@ -25,7 +25,7 @@ import {
   summarizeReadmeWithLocalModel,
   summarizeReleaseNotesWithLocalModel,
 } from "@openpick/server-core/summarize";
-import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, type WorkerIngestInput } from "@openpick/shared/worker";
+import { MAX_README_LENGTH, PACKAGE_SYNC_BATCH_SIZE, SAFE_PACKAGE_FILE_NAME_RE, type WorkerIngestInput } from "@openpick/shared/worker";
 import type { SupportedLocale } from "@openpick/shared/i18n";
 import type { SoftwareTranslations } from "@openpick/shared/software";
 import { embedText, embeddingVersion } from "@openpick/server-core/embedding";
@@ -86,6 +86,8 @@ const discoverRepoCooldown = new Map<string, number>();
 const metaSyncCooldown = new Map<string, number>();
 const packageNoReleaseCooldown = new Map<string, number>();
 const summaryCooldown = new Map<string, number>();
+const embeddingCooldown = new Map<string, number>();
+let warnedMissingEmbedUrl = false;
 let nextDiscoverAllowedAt = 0;
 
 export function isInCooldown(map: Map<string, number>, key: string, now = Date.now()): boolean {
@@ -507,7 +509,9 @@ export async function syncMetaStage(
       const relPatch = latestRel.ok
         ? latestRel.status === "found"
           ? { releaseTag: latestRel.tagName, releasePublishedAt: latestRel.publishedAt, releaseCheckedAt: latestRel.checkedAt }
-          : { releaseTag: null, releasePublishedAt: null, releaseCheckedAt: latestRel.checkedAt }
+          : apiOk
+            ? { releaseTag: null, releasePublishedAt: null, releaseCheckedAt: latestRel.checkedAt }
+            : {}
         : {};
       await db()
         .update(software)
@@ -565,10 +569,15 @@ export async function summarizeWithLangChainStage(
   const nonZhLocales = config.summaryLocales.filter((loc) => loc !== "zh");
   const needsWork = or(
     ...(config.summaryLocales.includes("zh") ? [
-      eq(software.aiSummary, ""),
-      sql`cardinality(${software.tags}) = 0`,
-      isNull(software.aiSummaryUpdatedAt),
-      lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
+      and(
+        ne(software.readme, ""),
+        or(
+          eq(software.aiSummary, ""),
+          sql`cardinality(${software.tags}) = 0`,
+          isNull(software.aiSummaryUpdatedAt),
+          lt(software.aiSummaryUpdatedAt, software.readmeUpdatedAt),
+        ),
+      ),
     ] : []),
     ...nonZhLocales.map(
       (loc) => sql`(
@@ -744,6 +753,16 @@ interface RemoteWorkerState {
     avatarUrl?: string;
     readme: string;
   }>;
+  approvedTrendingTargets?: Array<{
+    repoId: string;
+    fullName: string;
+    reviewId: string;
+    policyVersion: string;
+    evidenceHash: string;
+    reasonCodes: string[];
+    facts: Record<string, unknown>;
+    reviewerKind: "auto" | "human";
+  }>;
   r2PublicUrl?: string;
 }
 
@@ -893,11 +912,18 @@ async function postRemoteIngest(config: WorkerConfig, payload: WorkerIngestInput
 }
 
 async function updateEmbeddingStage(config: WorkerConfig, isStopping: () => boolean, remoteTargets?: WikiTarget[]) {
-  const base = process.env.EMBED_URL;
-  if (!base || config.dryRun || isStopping()) return;
+  const base = process.env.EMBED_URL?.trim();
+  if (!base || config.dryRun || isStopping()) {
+    if (!base && !config.dryRun && !warnedMissingEmbedUrl) {
+      warnedMissingEmbedUrl = true;
+      workerLogger.warn("wiki", "未配置 EMBED_URL，跳过向量生成阶段");
+    }
+    return;
+  }
   const targets = config.siteUrl ? remoteTargets ?? [] : await pendingEmbeddings(config.summarizeLimit, config.targetSlug);
   for (const { slug, revision, source } of targets) {
     if (isStopping()) break;
+    if (!config.targetSlug && isInCooldown(embeddingCooldown, slug)) continue;
     try {
       const vector = Array.from(await embedText(base, source, 15_000));
       if (isStopping()) break;
@@ -906,11 +932,13 @@ async function updateEmbeddingStage(config: WorkerConfig, isStopping: () => bool
       } else {
         await saveEmbedding(slug, revision, vector);
       }
+      embeddingCooldown.delete(slug);
     } catch (error) {
       if (error instanceof RemoteIngestError && error.status === 409 && !error.body.includes("Embedding model mismatch")) {
         workerLogger.info("wiki", `向量版本已变更，跳过 ${slug}`);
         continue;
       }
+      markCooldown(embeddingCooldown, slug, 30 * 60_000);
       workerLogger.warn("wiki", `向量更新失败 ${slug}`, { error: String(error) });
     }
   }
@@ -975,19 +1003,96 @@ async function runRemoteAiStages(
 
   if (shouldRunDiscoverStage(config)) {
     workerStatus.setPhase("discover");
-    const { candidates, rateLimited } = await discoverGithubSoftwareWithAi({
-      existingSlugs: new Set([
-        ...state.existingSlugs,
-        ...collectActiveCooldownKeys(discoverSlugCooldown),
-      ]),
-      existingRepos: new Set([
-        ...state.existingRepos,
-        ...collectActiveCooldownKeys(discoverRepoCooldown),
-      ]),
-      maxResults: config.discoverLimit,
-      cacheDir: config.reviewOutDir,
-      isStopping,
-    });
+    const existingSlugSet = new Set([
+      ...state.existingSlugs,
+      ...collectActiveCooldownKeys(discoverSlugCooldown),
+    ]);
+    const existingRepoSet = new Set([
+      ...state.existingRepos,
+      ...collectActiveCooldownKeys(discoverRepoCooldown),
+    ]);
+
+    type IngestCandidate = Awaited<ReturnType<typeof discoverGithubSoftwareWithAi>>["candidates"][number] & {
+      source?: "wide" | "trending";
+      review?: {
+        repoId: string;
+        fullName: string;
+        source: "trending";
+        policyVersion: string;
+        evidenceHash: string;
+        decision: "approved";
+        reasonCodes: string[];
+        facts: Record<string, unknown>;
+        reviewerKind: "auto" | "human";
+      };
+    };
+
+    const trendingCandidates: IngestCandidate[] = [];
+    const rawTrending = (state.approvedTrendingTargets ?? []).filter(
+      (t) => !existingRepoSet.has(`https://github.com/${t.fullName.toLowerCase()}`),
+    );
+    const trendingQuota = rawTrending.length > 0 ? Math.max(1, Math.floor(config.discoverLimit / 2)) : 0;
+    for (const target of rawTrending.slice(0, trendingQuota)) {
+      if (isStopping()) break;
+      const repoUrl = `https://github.com/${target.fullName}`;
+      const repoName = target.fullName.split("/")[1] ?? target.fullName;
+      const slug = repoName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (!slug || existingSlugSet.has(slug)) continue;
+      const apiMeta = await fetchGithubRepoApiMetadata(repoUrl).catch(() => null);
+      if (!apiMeta?.ok || apiMeta.data.archived || apiMeta.data.disabled) continue;
+      const rel = await fetchGithubReleasePackages(repoUrl).catch(() => ({ tag: "latest", packages: [] }));
+      const version = rel.tag || "latest";
+      const officialUrl =
+        rel.tag && rel.tag !== "latest"
+          ? `${apiMeta.data.htmlUrl}/releases/tag/${encodeURIComponent(rel.tag)}`
+          : apiMeta.data.htmlUrl;
+      const softwareType = typeof target.facts.softwareType === "string" ? target.facts.softwareType : "desktop";
+      trendingCandidates.push({
+        slug,
+        name: repoName,
+        description: apiMeta.data.description || repoName,
+        repositoryUrl: apiMeta.data.htmlUrl,
+        license: apiMeta.data.licenseSpdx || "Open Source",
+        platform: "Cross-platform",
+        version,
+        officialUrl,
+        stars: apiMeta.data.stars,
+        pushedAt: apiMeta.data.pushedAt,
+        ogImage: "",
+        readme: "",
+        githubRepoId: Number(target.repoId),
+        softwareType: softwareType as IngestCandidate["softwareType"],
+        packages: rel.packages,
+        source: "trending",
+        review: {
+          repoId: target.repoId,
+          fullName: apiMeta.data.fullName,
+          source: "trending",
+          policyVersion: target.policyVersion,
+          evidenceHash: target.evidenceHash,
+          decision: "approved",
+          reasonCodes: target.reasonCodes,
+          facts: target.facts,
+          reviewerKind: target.reviewerKind,
+        },
+      });
+      existingSlugSet.add(slug);
+      existingRepoSet.add(apiMeta.data.htmlUrl.toLowerCase());
+    }
+
+    const wideLimit = Math.max(0, config.discoverLimit - trendingCandidates.length);
+    const { candidates: wideCandidates, rateLimited } =
+      wideLimit > 0
+        ? await discoverGithubSoftwareWithAi({
+            existingSlugs: existingSlugSet,
+            existingRepos: existingRepoSet,
+            maxResults: wideLimit,
+            cacheDir: config.reviewOutDir,
+            isStopping,
+          })
+        : { candidates: [], rateLimited: false };
+
+    const candidates: IngestCandidate[] = [...trendingCandidates, ...wideCandidates];
     workerStatus.setQueue(
       "discover",
       candidates.map((c) => c.slug),
@@ -1086,28 +1191,30 @@ async function runRemoteAiStages(
           if (rehostedAvatar) avatarUrl = rehostedAvatar;
           hostedReadme = readmeRes.readme;
         }
+        hostedReadme = hostedReadme.slice(0, MAX_README_LENGTH);
+        const safePackages = cand.packages
+          .filter((pkg) => SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName))
+          .slice(0, 200);
         const uiModes =
           cand.softwareType === "cli"
             ? (["cli"] as const)
             : cand.softwareType === "web_app"
               ? (["web"] as const)
-              : cand.softwareType === "desktop" || cand.softwareType === "mobile"
-                ? (["gui"] as const)
-                : undefined;
+              : undefined;
         await postRemoteIngest(config, {
           action: "discover",
           slug: cand.slug,
-          name: cand.name,
+          name: cand.name.slice(0, 120),
           summary: (oneLineSummary || cand.description).slice(0, 190),
-          ...(shortRole ? { shortRole } : {}),
-          description: cand.description,
+          ...(shortRole ? { shortRole: shortRole.slice(0, 64) } : {}),
+          description: cand.description.slice(0, 2000),
           category,
           tags: finalTags,
-          repositoryUrl: cand.repositoryUrl,
-          license: cand.license,
-          platform: cand.platform,
-          version: cand.version,
-          officialUrl: cand.officialUrl,
+          repositoryUrl: cand.repositoryUrl.slice(0, 300),
+          license: (cand.license || "Open Source").slice(0, 60),
+          platform: cand.platform.slice(0, 80),
+          version: cand.version.slice(0, 80),
+          officialUrl: (cand.officialUrl.startsWith("https://") ? cand.officialUrl : cand.repositoryUrl).slice(0, 500),
           sha256: primarySha,
           readme: hostedReadme,
           aiSummary,
@@ -1117,11 +1224,13 @@ async function runRemoteAiStages(
           pushedAt: cand.pushedAt ?? null,
           ...(cand.githubRepoId ? { githubRepoId: String(cand.githubRepoId) } : {}),
           repoCheckedAt: new Date().toISOString(),
+          ...(safePackages.length > 0 ? { packagesComplete: cand.packages.length < 200 } : {}),
           ...(uiModes ? { uiModes: [...uiModes], uiSource: "review" as const } : {}),
-          source: "wide" as const,
+          source: cand.source ?? ("wide" as const),
+          ...(cand.review ? { review: cand.review } : {}),
           previewImageUrl: snapshotUrl,
           avatarUrl,
-          packages: cand.packages,
+          packages: safePackages,
         });
         discovered++;
         if (cand.packages.length === 0) {
@@ -1142,11 +1251,16 @@ async function runRemoteAiStages(
         if (cand.githubRepoId && persistRejection) {
           await recordDiscoverRejection(config.reviewOutDir, cand.githubRepoId, cand.name, `入库总结失败：${msg}`).catch(() => {});
         }
+        const isServer500 = error instanceof RemoteIngestError && error.status === 500;
         workerStatus.upsertQueueItem(
           "discover",
           cand.slug,
           "failed",
-          isTransientSiteError(error) ? `网络/回写临时超时，稍后重试: ${msg}` : msg,
+          isServer500
+            ? `服务端内部错误 (HTTP 500): ${msg}`
+            : isTransientSiteError(error)
+              ? `网络/回写临时超时，稍后重试: ${msg}`
+              : msg,
         );
         workerLogger.warn("discover", `candidate skipped: ${cand.slug}`, {
           error: msg,
@@ -1190,6 +1304,7 @@ async function runRemoteAiStages(
         });
         finalReadme = res.readme;
       }
+      finalReadme = finalReadme.slice(0, MAX_README_LENGTH);
       await postRemoteIngest(config, { action: "readme", slug: item.slug, readme: finalReadme });
       mutatedWikiSlugs.add(item.slug);
       readmesSynced++;
@@ -1204,6 +1319,7 @@ async function runRemoteAiStages(
     }
   }
 
+  let summarizeAborted = false;
   if (isLlmConfigured()) {
     workerStatus.setPhase("summarize");
     for (const item of targets) {
@@ -1256,14 +1372,20 @@ async function runRemoteAiStages(
           const reason = invalid ? "内容校验失败，冷却 30 分钟" : "服务异常";
           workerStatus.upsertQueueItem("summarize", item.slug, "failed", `${targetLocale} · ${reason} · ${msg}`, targetLocale);
           workerLogger.warn("langchain", `summarization failed for ${item.slug} (${targetLocale})`, { error: msg });
-          if (!invalid) return { discovered, readmesSynced, summarized, llmFailed: llmFailed + 1 };
+          if (!invalid) {
+            llmFailed += 1;
+            summarizeAborted = true;
+            break;
+          }
           break;
         } finally {
           workerStatus.clearCurrentTask("summarize");
         }
       }
+      if (summarizeAborted) break;
     }
 
+    if (!summarizeAborted) {
     for (const item of state.releaseNotesTargets ?? []) {
       if (isStopping()) break;
       if (config.dryRun) continue;
@@ -1319,12 +1441,13 @@ async function runRemoteAiStages(
         workerStatus.clearCurrentTask("summarize");
       }
     }
+    }
   }
 
-  const wikiTargets = !config.dryRun && !isStopping() && isLlmConfigured()
+  const wikiTargets = !summarizeAborted && !config.dryRun && !isStopping() && isLlmConfigured()
     ? await fetchRemoteWikiTargets(config, "wiki", state.wikiTargets, mutatedWikiSlugs)
-    : state.wikiTargets;
-  const wiki = await updateWikiStage(config, isStopping, wikiTargets);
+    : [];
+  const wiki = summarizeAborted ? { updated: 0, failed: 0 } : await updateWikiStage(config, isStopping, wikiTargets);
   const embeddingTargets = !config.dryRun && !isStopping() && process.env.EMBED_URL
     ? await fetchRemoteWikiTargets(config, "embedding", state.wikiEmbeddingTargets, mutatedWikiSlugs)
     : state.wikiEmbeddingTargets;
@@ -1439,6 +1562,11 @@ async function runRemotePackagesAndMetaStages(
             // Preserve existing README on transient failure.
           }
         }
+        const safePackages = packages.filter((pkg) => SAFE_PACKAGE_FILE_NAME_RE.test(pkg.fileName)).slice(0, 200);
+        if (!safePackages.length) {
+          workerStatus.upsertQueueItem("packages", item.slug, "skipped", "无合规安装包文件名");
+          return;
+        }
         await postRemoteIngest(config, {
           action: "packages",
           slug: item.slug,
@@ -1448,7 +1576,9 @@ async function runRemotePackagesAndMetaStages(
           readme,
           isNewLatestRelease,
           previousVersion: item.version,
-          packages,
+          packagesComplete: packages.length < 200,
+          packagesCheckedAt: new Date().toISOString(),
+          packages: safePackages,
         });
         packagesSynced++;
         workerStatus.upsertQueueItem("packages", item.slug, "done", `${tag} · ${packages.length} 个包`);
@@ -1486,7 +1616,9 @@ async function runRemotePackagesAndMetaStages(
       const relPayload = latestRel.ok
         ? latestRel.status === "found"
           ? { releaseTag: latestRel.tagName, releasePublishedAt: latestRel.publishedAt, releaseCheckedAt: latestRel.checkedAt }
-          : { releaseTag: null, releasePublishedAt: null, releaseCheckedAt: latestRel.checkedAt }
+          : apiOk
+            ? { releaseTag: null, releasePublishedAt: null, releaseCheckedAt: latestRel.checkedAt }
+            : {}
         : {};
       let nextPreviewUrl = snapshot.url;
       let replacePreviewImage = snapshot.replace;

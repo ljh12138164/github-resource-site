@@ -528,3 +528,62 @@ test("review regressions: S01 real dates, F05 ARM64/AVX2, F16 strict RSS, F20 re
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("review regressions: confidence gating, cross-platform partial supportedOs, stale manifest, and historical size-recheck regex", async () => {
+  const { isPackagesManifestComplete } = await import("@openpick/shared/selection");
+  const { platformMatchesDevice } = await import("../apps/web/src/lib/device.ts");
+  const { selectEligibleSizeRecheckEntries } = await import("@openpick/worker-core/discover");
+
+  // 1. Medium confidence cannot auto-approve.
+  assert.equal(
+    evaluateUtilityReviewDecision(
+      {
+        verdict: "approve",
+        canRunStandalone: true,
+        softwareType: "cli",
+        distributionChannels: ["github_release"],
+        confidence: "medium",
+        reason: "Medium confidence CLI",
+        utilityEvidence: {
+          audience: "Devs",
+          task: "Format files",
+          entry: "fmt-cli",
+          steps: ["Run fmt-cli"],
+          expectedResult: "Formatted output",
+          limitations: "None",
+          evidenceRefs: ["readme"],
+        },
+      },
+      ["readme"],
+    ).decision,
+    "needs_review",
+  );
+
+  // 2. Generic cross-platform app with partial supportedOs returns null (unknown) instead of false (mismatch).
+  assert.equal(platformMatchesDevice("跨平台", "Windows", ["Linux"]), null);
+  assert.equal(platformMatchesDevice("跨平台", "Linux", ["Linux"]), true);
+  assert.equal(platformMatchesDevice("Linux", "Windows", ["Linux"]), false);
+
+  // 3. Stale (>14 days) packagesCheckedAt is not considered complete.
+  assert.equal(
+    isPackagesManifestComplete(
+      { version: "1.0.0", packagesCheckedVersion: "1.0.0", packagesCheckedAt: "2026-12-01T00:00:00Z" },
+      "2026-12-29T00:00:00Z",
+    ),
+    false,
+  );
+  assert.equal(
+    isPackagesManifestComplete(
+      { version: "1.0.0", packagesCheckedVersion: "1.0.0", packagesCheckedAt: "2026-12-20T00:00:00Z" },
+      "2026-12-29T00:00:00Z",
+    ),
+    true,
+  );
+
+  // 4. Historical size-recheck reasons with "体积/上限/网盘镜像" match.
+  const eligible = selectEligibleSizeRecheckEntries([
+    { githubRepoId: 10, fullName: "o/big", verdict: "prefilter_reject", canRunStandalone: false, softwareType: "desktop", confidence: "high", canIndex: false, reason: "安装包体积超过 500 MB 上限", reviewedAt: "2026-12-01T00:00:00Z" },
+    { githubRepoId: 11, fullName: "o/mirror", verdict: "prefilter_reject", canRunStandalone: false, softwareType: "desktop", confidence: "high", canIndex: false, reason: "网盘镜像受限", reviewedAt: "2026-12-01T00:00:00Z" },
+  ]);
+  assert.deepEqual(eligible.map((e) => e.fullName), ["o/big", "o/mirror"]);
+});

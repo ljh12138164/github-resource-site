@@ -493,7 +493,7 @@ export async function discoverGithubSoftwareWithAi(options: {
   return { candidates: results, rateLimited, reviewedCount: aiReviews };
 }
 
-const SOLE_SIZE_OR_MIRROR_REJECT_RE = /^(?:安装包超过\s*500\s*MB|文件体积过大|超出体积上限|无可用镜像|镜像上传失败|镜像限制|size_limit|package_too_large|mirror_limit)$/i;
+const SOLE_SIZE_OR_MIRROR_REJECT_RE = /^(?:安装包(?:体积)?超过\s*500\s*MB(?:\s*上限)?|文件体积过大|超出体积上限|无可用镜像|镜像上传失败|镜像限制|网盘镜像.*|size_limit|package_too_large|mirror_limit)$/i;
 
 /** Filter historical `ai-discover-cache.jsonl` strictly for single-reason volume/mirror prefilter rejections. */
 export function selectEligibleSizeRecheckEntries(

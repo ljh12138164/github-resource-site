@@ -22,8 +22,28 @@ export function asFetchBody(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 
 export const MAX_README_LENGTH = 180_000;
 
-/** 仅允许单段安全文件名，禁止路径分隔符、`..` 及隐藏文件前缀 */
-export const SAFE_PACKAGE_FILE_NAME_RE = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._+@() -]{0,199}$/;
+/** 仅允许单段安全文件名，禁止路径分隔符、`..` 及隐藏文件前缀（允许 Debian 版本号中的 `~`） */
+export const SAFE_PACKAGE_FILE_NAME_RE = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._+@()~ -]{0,199}$/;
+
+function isSafeHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+const httpsUrlField = (maxLen: number) =>
+  z.string().trim().url().max(maxLen).refine(isSafeHttpsUrl, "仅允许无凭据的 HTTPS 地址");
+
+const optionalHttpsUrlField = (maxLen: number) =>
+  z
+    .string()
+    .trim()
+    .max(maxLen)
+    .refine((v) => v === "" || isSafeHttpsUrl(v), "仅允许空字符串或无凭据的 HTTPS 地址")
+    .optional();
 
 const GITHUB_RELEASE_ASSET_HOSTS = new Set([
   "objects.githubusercontent.com",
@@ -140,19 +160,19 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     description: z.string().trim().max(2000),
     category: z.string().trim().min(1).max(40),
     tags: z.array(z.string().trim().min(1).max(24)).min(1).max(4),
-    repositoryUrl: z.string().trim().url().max(300),
+    repositoryUrl: httpsUrlField(300),
     license: z.string().trim().min(1).max(60),
     platform: z.string().trim().min(1).max(80),
     version: z.string().trim().min(1).max(80),
-    officialUrl: z.string().trim().url().max(500),
+    officialUrl: httpsUrlField(500),
     sha256: z.string().trim().max(128).default(""),
     readme: z.string().max(MAX_README_LENGTH),
     aiSummary: z.string().min(1).max(19_000),
     aiSummaryModel: z.string().trim().min(1).max(120),
     stars: z.number().int().min(0).max(10_000_000).optional(),
     pushedAt: z.string().trim().max(64).nullable().optional(),
-    previewImageUrl: z.string().trim().max(2000).optional(),
-    avatarUrl: z.string().trim().max(2000).optional(),
+    previewImageUrl: optionalHttpsUrlField(2000),
+    avatarUrl: optionalHttpsUrlField(2000),
     releaseNotes: z.string().max(40_000).optional(),
     releaseNotesSummary: z.string().max(8_000).optional(),
     displayName: z.string().trim().max(100).optional(),
@@ -187,9 +207,9 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     slug: slugSchema,
     stars: z.number().int().min(0).max(10_000_000),
     pushedAt: z.string().trim().max(64).nullable().optional(),
-    previewImageUrl: z.string().trim().max(2000).optional(),
+    previewImageUrl: optionalHttpsUrlField(2000),
     replacePreviewImage: z.boolean().optional(),
-    avatarUrl: z.string().trim().max(2000).optional(),
+    avatarUrl: optionalHttpsUrlField(2000),
     replaceAvatarUrl: z.boolean().optional(),
     githubRepoId: githubRepoIdSchema.optional(),
     githubArchived: z.boolean().nullable().optional(),
@@ -203,7 +223,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     action: z.literal("packages"),
     slug: slugSchema,
     version: z.string().trim().min(1).max(80),
-    officialUrl: z.string().trim().url().max(500),
+    officialUrl: httpsUrlField(500),
     sha256: z.string().trim().max(128).default(""),
     readme: z.string().max(MAX_README_LENGTH).optional(),
     releaseNotes: z.string().max(40_000).optional(),
@@ -405,7 +425,7 @@ export const weeklyStarsResultInput = z.strictObject({
 
 export const weeklyMaterialsInput = z.strictObject({
   ...weeklyJobLeaseSchema,
-  weekStart: isoDateSchema,
+  weekStart: mondayIsoDateSchema,
   inputHash: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
   locale: workerLocaleSchema.optional(),
   batch: z.number().int().min(0).max(100).optional(),
@@ -413,7 +433,7 @@ export const weeklyMaterialsInput = z.strictObject({
 
 export const weeklyFreezeInput = z.strictObject({
   ...weeklyJobLeaseSchema,
-  weekStart: isoDateSchema,
+  weekStart: mondayIsoDateSchema,
   weekEnd: isoDateSchema,
   snapshotAt: z.string().trim().min(1).max(64),
   inputHash: z.string().regex(/^[0-9a-f]{64}$/i),
@@ -455,7 +475,7 @@ export const weeklyFreezeInput = z.strictObject({
 
 export const weeklyCheckpointInput = z.strictObject({
   ...weeklyJobLeaseSchema,
-  weekStart: isoDateSchema,
+  weekStart: mondayIsoDateSchema,
   inputHash: z.string().regex(/^[0-9a-f]{64}$/i),
   locale: workerLocaleSchema,
   batch: z.number().int().min(0).max(100),
@@ -475,7 +495,7 @@ export const weeklyCheckpointInput = z.strictObject({
 
 export const weeklyPublishInput = z.strictObject({
   ...weeklyJobLeaseSchema,
-  weekStart: isoDateSchema,
+  weekStart: mondayIsoDateSchema,
   inputHash: z.string().regex(/^[0-9a-f]{64}$/i),
   locale: workerLocaleSchema,
   title: z.string().trim().min(1).max(160),

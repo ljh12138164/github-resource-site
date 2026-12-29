@@ -92,7 +92,10 @@ function availableModel(config: NonNullable<ReturnType<typeof modelConfig>>) {
     headers: { Authorization: `Bearer ${config.key}` },
     signal: AbortSignal.timeout(3_000),
   }).then(async (response) => {
-    if (!response.ok) return;
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return;
+    }
     const payload = z.object({
       data: z.array(z.object({ id: z.string().min(1), aliases: z.array(z.string()).optional() })),
     }).safeParse(await response.json());
@@ -158,7 +161,7 @@ export const softwareChat = new Hono()
         const question = messages.at(-1)!.content;
         const history = messages.slice(0, -1);
         const previous = question.length <= 24 ? history.filter((message) => message.role === "user").at(-1)?.content : undefined;
-        const sources = await retrieveSoftware(question, previous, locale);
+        const sources = await retrieveSoftware(question, previous, locale, signal);
         await send("sources", {
           items: sources.map(({ slug, name, summary, platform, previewImageUrl }) => {
             const preview = previewImageUrl.startsWith("https://") && isSafeExternalImageUrl(previewImageUrl)

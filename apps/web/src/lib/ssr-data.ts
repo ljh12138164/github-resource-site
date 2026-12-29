@@ -117,6 +117,7 @@ export type InitialPageData =
       route: "not-found";
       locale: SupportedLocale;
       pathname: string;
+      search?: string;
     };
 
 const InitialDataContext = createContext<InitialPageData | null>(null);

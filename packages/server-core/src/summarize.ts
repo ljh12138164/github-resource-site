@@ -10,6 +10,8 @@ import { traceLlmCall } from "./phoenix-trace.ts";
 
 let cachedModelId = "";
 let cachedModelBase = "";
+let cachedModelExpiresAt = 0;
+const MODEL_ID_CACHE_TTL_MS = 5 * 60_000;
 export const preferredChatModelId = "MiniCPM5-15B-A2.5B";
 
 export function offersPreferredChatModel({ id, aliases }: { id?: string; aliases?: string[] }): boolean {
@@ -59,7 +61,7 @@ function buildV1BaseUrl(rawBase: string): string {
 
 /** 自动探测 `/v1/models` 返回的当前在线模型 ID 并缓存，方便在 Mac 端热切换模型后免改配置直接生效 */
 export async function resolveModelId(v1Base = buildV1BaseUrl(getLlmBaseUrl())): Promise<string> {
-  if (cachedModelId && cachedModelBase === v1Base) return cachedModelId;
+  if (cachedModelId && cachedModelBase === v1Base && cachedModelExpiresAt > Date.now()) return cachedModelId;
   try {
     const res = await fetch(`${v1Base}/models`, {
       headers: getAuthHeaders(),
@@ -73,6 +75,7 @@ export async function resolveModelId(v1Base = buildV1BaseUrl(getLlmBaseUrl())): 
       if (modelId) {
         cachedModelId = modelId;
         cachedModelBase = v1Base;
+        cachedModelExpiresAt = Date.now() + MODEL_ID_CACHE_TTL_MS;
         return modelId;
       }
     }
@@ -422,8 +425,7 @@ export const llmSummaryPayloadSchema = z.object({
   tags: z
     .array(z.string().trim().min(2))
     .min(1, "至少需要 1 个软件类型标签")
-    .max(4)
-    .transform((list) => Array.from(new Set(list.filter((tag) => tag.length <= 12)))),
+    .transform((list) => Array.from(new Set(list.filter((tag) => tag.length <= 12))).slice(0, 4)),
   aiSummary: z.string().trim().min(1, "缺少项目概要正文").max(19_000),
 });
 
@@ -433,10 +435,9 @@ export const localizedSummaryPayloadSchema = z.object({
   category: z.string().trim().optional().catch(undefined),
   tags: z
     .array(z.string().trim().min(1))
-    .max(4)
     .optional()
     .default([])
-    .transform((list) => Array.from(new Set(list.filter((tag) => tag.length <= 24)))),
+    .transform((list) => Array.from(new Set(list.filter((tag) => tag.length <= 24))).slice(0, 4)),
   aiSummary: z.string().trim().min(1, "Missing AI summary body").max(19_000),
 });
 
@@ -448,18 +449,22 @@ export function parseLlmSummaryJson(rawText: string, locale: SupportedLocale = "
   const limit = locale === "zh" ? ZH_ONE_LINE_SUMMARY_LIMIT : LOCALIZED_ONE_LINE_SUMMARY_LIMIT;
   const schema = locale === "zh" ? llmSummaryPayloadSchema : localizedSummaryPayloadSchema;
 
-  if (
-    !parsedJson ||
-    typeof parsedJson !== "object" ||
-    !("oneLineSummary" in parsedJson) ||
-    typeof parsedJson.oneLineSummary !== "string"
-  ) {
+  if (!parsedJson || typeof parsedJson !== "object") {
     return schema.parse(parsedJson);
   }
 
-  const oneLineSummary = parsedJson.oneLineSummary.trim();
+  const normalized: Record<string, unknown> = { ...(parsedJson as Record<string, unknown>) };
+  if (typeof normalized.aiSummary === "string" && normalized.aiSummary.trim().length > 19_000) {
+    normalized.aiSummary = normalized.aiSummary.trim().slice(0, 19_000);
+  }
+
+  if (typeof normalized.oneLineSummary !== "string") {
+    return schema.parse(normalized);
+  }
+
+  const oneLineSummary = normalized.oneLineSummary.trim();
   if (oneLineSummary.length <= limit) {
-    return schema.parse(parsedJson);
+    return schema.parse(normalized);
   }
 
   // Keep the other valid fields: shortening this generated display string needs no second model call.
@@ -467,7 +472,7 @@ export function parseLlmSummaryJson(rawText: string, locale: SupportedLocale = "
   const prefix = oneLineSummary.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
   const wordBoundary = prefix.search(/\s+\S*$/u);
   const shortened = wordBoundary >= prefix.length - 20 ? prefix.slice(0, wordBoundary) : prefix;
-  return schema.parse({ ...parsedJson, oneLineSummary: shortened.trimEnd() + "…" });
+  return schema.parse({ ...normalized, oneLineSummary: shortened.trimEnd() + "…" });
 }
 
 export const llmSummaryResultSchema = z.object({
@@ -746,7 +751,7 @@ export async function generateWikiScenario(source: string): Promise<string> {
         ["system", "仅根据资料，写一句用户寻找此软件时会说的中文用途短语，省略软件名，不超过40字。只输出短语。"],
         ["human", source],
       ]);
-      const parsed = z.string().trim().min(1).max(160).parse(stripReasoningBlocks(result));
+      const parsed = z.string().trim().min(1).max(160).parse(stripReasoningBlocks(result).trim().slice(0, 160));
       ctx.setOutput(parsed);
       return parsed;
     },
@@ -906,7 +911,7 @@ export function evaluateUtilityReviewDecision(
   ) {
     return { decision: "rejected", reasonCodes: [review.verdict === "reject" ? "review_reject" : "not_standalone_software"] };
   }
-  if (review.verdict !== "approve" || review.confidence === "low") {
+  if (review.verdict !== "approve" || review.confidence !== "high") {
     return { decision: "needs_review", reasonCodes: [review.verdict === "approve" ? "low_confidence" : "review_pending"] };
   }
   const ev = review.utilityEvidence;
@@ -935,6 +940,19 @@ export interface RepoReviewResult extends RepoReviewPayload {
 /** 提取并校验模型返回的软件收录判定 JSON（兼容偶发 Markdown 代码块包裹、裸换行与尾逗号） */
 export function parseRepoReviewJson(rawText: string): RepoReviewPayload {
   const parsedJson = parseJsonObjectFromLlmOutput(rawText, "模型未返回合法评审 JSON 对象");
+  if (parsedJson && typeof parsedJson === "object") {
+    const normalized: Record<string, unknown> = { ...(parsedJson as Record<string, unknown>) };
+    if (typeof normalized.reason === "string") {
+      normalized.reason = normalized.reason.trim().slice(0, 400);
+    }
+    if (Array.isArray(normalized.distributionChannels)) {
+      normalized.distributionChannels = normalized.distributionChannels
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .map((v) => v.trim().slice(0, 32))
+        .slice(0, 6);
+    }
+    return repoReviewPayloadSchema.parse(normalized);
+  }
   return repoReviewPayloadSchema.parse(parsedJson);
 }
 
@@ -967,10 +985,11 @@ const REPO_REVIEW_PROMPT = ChatPromptTemplate.fromMessages([
       "  <topics>{topics}</topics>",
       "  <description>{description}</description>",
       "  <release_and_file_clues>{clues}</release_and_file_clues>",
+      "  <available_evidence_ids>{evidenceIds}</available_evidence_ids>",
       "</repo>",
       "",
       "<output_format>",
-      "  <rule>仅输出一个合法的 JSON 对象，不要附加 Markdown 代码块或任何解释文字。</rule>",
+      "  <rule>仅输出一个合法的 JSON 对象，不要附加 Markdown 代码块或任何解释文字。当 verdict 为 approve 且提供了 available_evidence_ids 时，必须填写 utilityEvidence，且 evidenceRefs 只能从 available_evidence_ids 中选择。</rule>",
       "  <schema>",
       "    {{",
       "      \"verdict\": \"approve | reject | needs_review\",",
@@ -978,7 +997,16 @@ const REPO_REVIEW_PROMPT = ChatPromptTemplate.fromMessages([
       "      \"softwareType\": \"desktop | cli | self_hosted | mobile | browser_extension | web_app | library | non_software\",",
       "      \"distributionChannels\": [\"github_release\", \"package_manager\", \"docker\", \"store\", \"website\", \"source_only\"],",
       "      \"confidence\": \"high | medium | low\",",
-      "      \"reason\": \"1～2 句简明中文依据，必须点出支撑判定的具体文档或发行线索\"",
+      "      \"reason\": \"1～2 句简明中文依据，必须点出支撑判定的具体文档或发行线索\",",
+      "      \"utilityEvidence\": {{",
+      "        \"audience\": \"目标使用人群\",",
+      "        \"task\": \"能直接完成的具体任务\",",
+      "        \"entry\": \"安装或启动入口（如二进制/命令/桌面安装包/部署方式）\",",
+      "        \"steps\": [\"完成首次任务的简明步骤\"],",
+      "        \"expectedResult\": \"可验证的预期结果\",",
+      "        \"limitations\": \"已知限制或依赖（无则写无明显限制）\",",
+      "        \"evidenceRefs\": [\"从 available_evidence_ids 中选出的支撑证据 ID\"]",
+      "      }}",
       "    }}",
       "  </schema>",
       "</output_format>",
@@ -1001,6 +1029,7 @@ export async function reviewRepoAsSoftwareWithLocalModel(input: {
   description: string;
   clues: string;
   readme: string;
+  evidenceIds?: string[];
 }): Promise<RepoReviewResult> {
   const rawBase = getLlmBaseUrl();
   if (!rawBase) {
@@ -1048,6 +1077,7 @@ export async function reviewRepoAsSoftwareWithLocalModel(input: {
             topics: input.topics.join(", ") || "none",
             description: input.description || "none",
             clues: input.clues || "none",
+            evidenceIds: input.evidenceIds?.length ? input.evidenceIds.join(", ") : "readme",
             readme:
               attempt === 0
                 ? sanitizedReadme || "(empty README)"

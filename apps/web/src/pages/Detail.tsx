@@ -331,7 +331,7 @@ export default function Detail() {
   const interfaceType = useMemo(() => (item ? detectSoftwareInterface(item) : null), [item]);
   const starTrendRepositoryPath = item ? getStarTrendRepositoryPath(item.repositoryUrl) : null;
   const pushedLabel = formatRelativeTime(item?.pushedAt, locale);
-  const verifiedDate = formatIsoDate(item?.updatedAt);
+  const verifiedDate = formatIsoDate(item?.contentModifiedAt);
   const usingSnapshotProxy = Boolean(item?.previewProxyUrl && !snapshotProxyFailed);
   const snapshotSrc = usingSnapshotProxy ? item?.previewProxyUrl : item?.previewImageUrl;
   const hasSnapshot = Boolean(snapshotSrc && !snapshotBroken);

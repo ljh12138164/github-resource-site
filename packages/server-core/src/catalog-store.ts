@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, ne, notInArray, or, sql } from "drizzle-orm";
 import { verifyReleasePackageEvidence } from "@openpick/shared/release-packages";
+import { extractExplicitSupportedOs } from "@openpick/shared/selection";
 import { CANONICAL_TAGS, isCanonicalTag, normalizeTagName } from "@openpick/shared/taxonomy-i18n";
 import { db, software, softwarePackages, tagsTable } from "./db.ts";
 import {
@@ -215,6 +216,11 @@ export async function storeReleasePackages(
       .where(and(eq(softwarePackages.softwareId, item.id), eq(softwarePackages.version, version)));
     const nextSig = buildPackageContentSignature(current.repositoryUrl, version, nextRows);
     const packagesChanged = prevSig !== nextSig;
+    const verifiedOsList = nextRows
+      .filter((r) => verifyReleasePackageEvidence(current.repositoryUrl, version, { version, ...r }).validSource)
+      .map((r) => r.os);
+    const recomputedOs = extractExplicitSupportedOs(current.platform, verifiedOsList);
+    const supportedOsPatch = recomputedOs.length > 0 ? { supportedOs: recomputedOs } : {};
 
     const completePatch =
       options?.packagesComplete === true
@@ -222,11 +228,15 @@ export async function storeReleasePackages(
             packagesCheckedVersion: version,
             packagesCheckedAt: options.packagesCheckedAt ?? new Date().toISOString(),
           }
-        : {};
+        : {
+            packagesCheckedVersion: null,
+            packagesCheckedAt: null,
+          };
     if (options?.releaseChanged && version !== current.version) {
       await tx.update(software).set({
         ...update,
         ...completePatch,
+        ...supportedOsPatch,
         version,
         contentModifiedAt: sql`now()`,
         ...(update.readme !== undefined ? { readmeUpdatedAt: sql`now()` } : {}),
@@ -239,14 +249,16 @@ export async function storeReleasePackages(
       await tx.update(software).set({
         sha256: update.sha256,
         ...completePatch,
+        ...supportedOsPatch,
         ...(packagesChanged ? { contentModifiedAt: sql`now()` } : {}),
         updatedAt: sql`now()`,
       }).where(eq(software.id, item.id));
-    } else if (options?.packagesComplete === true || packagesChanged) {
+    } else {
       await tx
         .update(software)
         .set({
           ...completePatch,
+          ...supportedOsPatch,
           ...(packagesChanged ? { contentModifiedAt: sql`now()` } : {}),
         })
         .where(eq(software.id, item.id));
@@ -297,14 +309,16 @@ export async function syncPackagesForSoftware(
       // Preserve existing README if transient GitHub error occurs.
     }
     const refreshedSnapshot = extractReadmeSnapshotUrl(nextReadme, item.repositoryUrl);
+    const packagesComplete = packages.length < 200;
     await storeReleasePackages(item, tag, packages, {
       officialUrl: nextOfficialUrl,
       sha256: primaryPkg?.sha256 ?? "",
       readme: nextReadme,
       ...(refreshedSnapshot ? { previewImageUrl: refreshedSnapshot } : {}),
-    }, { releaseChanged: true, replaceAll: true });
+    }, { releaseChanged: true, replaceAll: true, packagesComplete });
   } else {
-    await storeReleasePackages(item, tag, packages, { sha256: primaryPkg?.sha256 }, { replaceAll: !options?.targetTag });
+    const packagesComplete = packages.length < 200;
+    await storeReleasePackages(item, tag, packages, { sha256: primaryPkg?.sha256 }, { replaceAll: !options?.targetTag, packagesComplete });
   }
 
   return db()

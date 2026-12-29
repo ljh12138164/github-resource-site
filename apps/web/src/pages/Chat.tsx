@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { localizePathname, SUPPORTED_LOCALES } from "@openpick/shared/i18n";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { LOCALE_CONFIGS, type SupportedLocale } from "@openpick/shared/i18n";
@@ -324,8 +325,10 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
   const allowedByHref = useMemo(() => {
     const map = new Map<string, ChatSourceItem>();
     for (const item of sources ?? []) {
-      map.set(`/software/${encodeURIComponent(item.slug)}`, item);
-      map.set(`/zh/software/${encodeURIComponent(item.slug)}`, item);
+      const encodedPath = `/software/${encodeURIComponent(item.slug)}`;
+      for (const code of SUPPORTED_LOCALES) {
+        map.set(localizePathname(encodedPath, code), item);
+      }
     }
     return map;
   }, [sources]);

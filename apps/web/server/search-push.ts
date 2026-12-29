@@ -10,6 +10,7 @@ const CF_PURGE_MAX_ATTEMPTS = 2;
 const CF_PURGE_RETRY_DELAY_MS = 150;
 
 export interface CloudflarePurgeExtras {
+  categorySlugs?: readonly string[];
   collectionSlugs?: readonly string[];
   comparePairs?: readonly string[];
   weeklyWeekStarts?: readonly string[];
@@ -106,6 +107,15 @@ export function buildCloudflarePurgeUrls(
   out.add(`${cleanOrigin}/atom.xml`);
   out.add(`${cleanOrigin}/llms.txt`);
   out.add(`${cleanOrigin}/llms-full.txt`);
+
+  for (const rawCategorySlug of extras.categorySlugs ?? []) {
+    const catSlug = rawCategorySlug.trim();
+    if (!catSlug) continue;
+    const encoded = encodeURIComponent(catSlug);
+    for (const locale of SUPPORTED_LOCALES) {
+      out.add(`${cleanOrigin}${localizePathname(`/category/${encoded}`, locale)}`);
+    }
+  }
 
   const collectionSlugs = extras.collectionSlugs ?? [];
   if (collectionSlugs.length > 0) {

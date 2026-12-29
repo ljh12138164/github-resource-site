@@ -6,6 +6,7 @@ import { MarkdownActions } from "../components/MarkdownActions.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { useLocale } from "../lib/locale.tsx";
+import { applyWeeklyDetailSeo } from "../lib/seo.ts";
 import type { InferResponseType } from "hono/client";
 import { api } from "../lib/api.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
@@ -109,6 +110,12 @@ export default function WeeklyDetail() {
   const copy = DETAIL_COPY[locale] ?? DETAIL_COPY.en;
 
   useEffect(() => {
+    if (issue) {
+      applyWeeklyDetailSeo(issue, locale);
+    }
+  }, [issue, locale]);
+
+  useEffect(() => {
     if (matched) {
       setIssue(matched);
       setLoading(false);
@@ -180,13 +187,7 @@ export default function WeeklyDetail() {
                   {issue.publishedLocales.map((loc) => (
                     <Link
                       key={loc}
-                      to={localizePath(`/weekly/${encodeURIComponent(issue.weekStart)}`)}
-                      onClick={(e) => {
-                        if (loc !== locale) {
-                          e.preventDefault();
-                          window.location.href = `${LOCALE_CONFIGS[loc].pathPrefix}/weekly/${encodeURIComponent(issue.weekStart)}`;
-                        }
-                      }}
+                      to={localizePath(`/weekly/${encodeURIComponent(issue.weekStart)}`, loc)}
                       className={loc === locale ? "font-semibold text-signal-hover" : "text-ink-muted hover:text-ink"}
                     >
                       {LOCALE_CONFIGS[loc].nativeLabel}

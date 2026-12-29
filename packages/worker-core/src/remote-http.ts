@@ -3,6 +3,18 @@ import { workerLogger } from "./logger.ts";
 const TRANSIENT_SITE_ERROR_RE =
   /timeout|timed out|aborted|fetch failed|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|EAI_AGAIN|ENOTFOUND|UND_ERR_|socket|network|terminated|HTTP\s+(?:408|429|5\d\d)\b/i;
 
+/** 判断线上站点 HTTP 状态码是否属于可自动重试的临时网关/限流故障（不包含确定性应用 500 与 507 配额满） */
+export function isRetryableSiteStatus(status: number): boolean {
+  return (
+    status === 408 ||
+    status === 429 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    (status >= 520 && status <= 530)
+  );
+}
+
 /** 判断线上站点 HTTP 状态码是否属于可重试的临时故障（含 Cloudflare 520–530 回源超时/525 握手失败；排除 507 配额已满） */
 export function isTransientSiteStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status <= 599 && status !== 507);
@@ -94,7 +106,7 @@ export async function fetchSiteWithRetry(
         ...init,
         signal: createAttemptSignal(timeoutMs, options.signal),
       });
-      if (isTransientSiteStatus(res.status) && attempt < maxAttempts) {
+      if (isRetryableSiteStatus(res.status) && attempt < maxAttempts) {
         const reason = `HTTP ${res.status}`;
         void res.body?.cancel().catch(() => {});
         options.onRetry?.(attempt, maxAttempts, reason);
@@ -144,7 +156,7 @@ export async function fetchSiteJsonWithRetry<T>(
       if (!res.ok) {
         const err = new Error(`${label} HTTP ${res.status}`);
         void res.body?.cancel().catch(() => {});
-        if (isTransientSiteStatus(res.status) && attempt < maxAttempts) {
+        if (isRetryableSiteStatus(res.status) && attempt < maxAttempts) {
           lastError = err;
           options.onRetry?.(attempt, maxAttempts, `HTTP ${res.status}`);
           if (!options.onRetry) {

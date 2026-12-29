@@ -332,6 +332,20 @@ function computeRowFlags(cells: ComparisonCell[]): { isDifferent: boolean; allMi
   return { isDifferent: distinctKeys.size > 1, allMissing: false };
 }
 
+/** True only when the current-version package manifest is marked complete and checked within STALE_CHECK_MS (14 days). */
+export function isPackagesManifestComplete(
+  item: { version: string; packagesCheckedVersion?: string | null; packagesCheckedAt?: string | null },
+  asOfIso = new Date().toISOString(),
+): boolean {
+  if (!item.packagesCheckedVersion || item.packagesCheckedVersion !== item.version) return false;
+  if (!item.packagesCheckedAt) return false;
+  const asOfMs = Date.parse(asOfIso);
+  const checkedMs = Date.parse(item.packagesCheckedAt);
+  if (!Number.isFinite(asOfMs) || !Number.isFinite(checkedMs)) return false;
+  const age = asOfMs - checkedMs;
+  return age >= 0 && age <= STALE_CHECK_MS;
+}
+
 export function buildComparison(
   entries: readonly CompareSoftwareEntry[],
   constraints: ComparisonConstraints = {},
@@ -342,35 +356,34 @@ export function buildComparison(
   );
 
   const platformCells: ComparisonCell[] = entries.map(({ item }) => {
-    const osList = item.supportedOs?.length
-      ? [...item.supportedOs].sort()
-      : extractExplicitSupportedOs(item.platform);
-    const value = osList.length ? osList.join(", ") : "";
+    const verifiedOsList = item.supportedOs?.length ? [...item.supportedOs].sort() : [];
+    const displayOsList = verifiedOsList.length ? verifiedOsList : extractExplicitSupportedOs(item.platform);
+    const value = displayOsList.length ? displayOsList.join(", ") : "";
     let verdict: ComparisonVerdict = "neutral";
     if (constraints.platforms?.length) {
-      if (!osList.length) verdict = "unknown";
+      if (!verifiedOsList.length) verdict = "unknown";
       else {
         const wanted = constraints.platforms.map((p) => OS_FILTER_TO_DB_NAME[p]);
-        const lower = new Set(osList.map((o) => o.toLowerCase()));
+        const lower = new Set(verifiedOsList.map((o) => o.toLowerCase()));
         verdict = wanted.every((w) => lower.has(w.toLowerCase())) ? "match" : "mismatch";
       }
     }
-    return { slug: item.slug, value, sortKey: osList.map((s) => s.toLowerCase()).join(","), verdict, source: item.repositoryUrl };
+    return { slug: item.slug, value, sortKey: displayOsList.map((s) => s.toLowerCase()).join(","), verdict, source: item.repositoryUrl };
   });
 
   const uiCells: ComparisonCell[] = entries.map(({ item }) => {
     const modes = item.uiModes?.length ? [...item.uiModes].sort() : [];
     const fallback = detectSoftwareInterfaceShared(item);
-    const effective = modes.length ? modes : fallback ? [fallback] : [];
+    const displayModes = modes.length ? modes : fallback ? [fallback] : [];
     let verdict: ComparisonVerdict = "neutral";
     if (constraints.ui?.length) {
-      if (!effective.length) verdict = "unknown";
-      else verdict = constraints.ui.some((u) => effective.includes(u)) ? "match" : "mismatch";
+      if (!modes.length) verdict = "unknown";
+      else verdict = constraints.ui.some((u) => modes.includes(u)) ? "match" : "mismatch";
     }
     return {
       slug: item.slug,
-      value: effective.join(", "),
-      sortKey: effective.join(","),
+      value: displayModes.join(", "),
+      sortKey: displayModes.join(","),
       verdict,
       source: item.uiSource ?? (fallback ? "heuristic" : undefined),
     };
@@ -429,8 +442,7 @@ export function buildComparison(
   const targetPkgCells: ComparisonCell[] = entries.map((entry) => {
     const facts = summarizePackageFacts(entry);
     const complete = Boolean(
-      entry.packagesComplete ||
-        (entry.item.packagesCheckedVersion === entry.item.version && entry.item.packagesCheckedAt),
+      entry.packagesComplete || isPackagesManifestComplete(entry.item, asOfIso),
     );
     const matches = hasDownloadConstraint
       ? facts.filter((f) => packageFactMatchesFilter(f, {
@@ -475,7 +487,7 @@ export function buildComparison(
       ? facts.filter((f) => packageFactMatchesFilter(f, { os: constraints.os, arch: constraints.arch, formats: constraints.formats }))
       : facts;
     const anySha = relevant.some((f) => f.hasSha256);
-    const complete = Boolean(entry.packagesComplete);
+    const complete = Boolean(entry.packagesComplete || isPackagesManifestComplete(entry.item, asOfIso));
     let verdict: ComparisonVerdict = "neutral";
     if (constraints.sha256) {
       if (anySha) verdict = "match";

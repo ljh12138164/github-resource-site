@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 
 const README_CANDIDATES = [
   "README.md",
@@ -285,6 +286,12 @@ export type GithubRepoApiResult =
         repoId: string;
         fullName: string;
         htmlUrl: string;
+        description: string;
+        homepage: string;
+        language: string;
+        topics: string[];
+        fork: boolean;
+        defaultBranch: string;
         stars: number;
         archived: boolean;
         disabled: boolean;
@@ -379,6 +386,12 @@ export async function fetchGithubRepoApiMetadata(
           repoId: validId,
           fullName,
           htmlUrl,
+          description: typeof json.description === "string" ? json.description.trim() : "",
+          homepage: typeof json.homepage === "string" ? json.homepage.trim() : "",
+          language: typeof json.language === "string" ? json.language.trim() : "",
+          topics: Array.isArray(json.topics) ? json.topics.filter((t): t is string => typeof t === "string") : [],
+          fork: Boolean(json.fork),
+          defaultBranch: typeof json.default_branch === "string" && json.default_branch.trim() ? json.default_branch.trim() : "HEAD",
           stars,
           archived: Boolean(json.archived),
           disabled: Boolean(json.disabled),
@@ -818,22 +831,70 @@ export async function probeSnapshotImageReachable(
     return "unknown";
   };
 
+  const isSafeProbeUrl = (raw: string): boolean => {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+      if (parsed.username || parsed.password) return false;
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$|\.$/g, "");
+      if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+        return false;
+      }
+      const ipVer = isIP(host);
+      if (ipVer === 6) return false;
+      if (ipVer === 4) {
+        const parts = host.split(".").map(Number);
+        const [a = 0, b = 0] = parts;
+        if (
+          a === 0 ||
+          a === 10 ||
+          a === 127 ||
+          (a === 100 && b >= 64 && b <= 127) ||
+          (a === 169 && b === 254) ||
+          (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && b === 168) ||
+          a >= 224
+        ) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const fetchManual = async (method: "HEAD" | "GET", headers: Record<string, string>): Promise<Response | null> => {
+    let current = url;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isSafeProbeUrl(current)) return null;
+      const res = await fetchImpl(current, {
+        method,
+        redirect: "manual",
+        headers,
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        void res.body?.cancel().catch(() => {});
+        if (!location || hop === 3) return null;
+        current = new URL(location, current).toString();
+        continue;
+      }
+      return res;
+    }
+    return null;
+  };
+
   try {
-    const headRes = await fetchImpl(url, {
-      method: "HEAD",
-      redirect: "follow",
-      headers: { "User-Agent": "OpenPick-Snapshot-Probe/1.0" },
-      signal: AbortSignal.timeout(8_000),
-    });
+    const headRes = await fetchManual("HEAD", { "User-Agent": "OpenPick-Snapshot-Probe/1.0" });
+    if (!headRes) return "broken";
+    void headRes.body?.cancel().catch(() => {});
     const headVerdict = evaluateResponse(headRes);
     if (headVerdict !== "retry-get") return headVerdict;
 
-    const getRes = await fetchImpl(url, {
-      method: "GET",
-      redirect: "follow",
-      headers: { "User-Agent": "OpenPick-Snapshot-Probe/1.0", Range: "bytes=0-0" },
-      signal: AbortSignal.timeout(8_000),
-    });
+    const getRes = await fetchManual("GET", { "User-Agent": "OpenPick-Snapshot-Probe/1.0", Range: "bytes=0-0" });
+    if (!getRes) return "broken";
     await getRes.body?.cancel().catch(() => {});
     const getVerdict = evaluateResponse(getRes);
     return getVerdict === "retry-get" ? "unknown" : getVerdict;

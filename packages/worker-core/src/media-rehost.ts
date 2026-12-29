@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { asFetchBody, MAX_CONCURRENT_MEDIA_UPLOADS } from "@openpick/shared/worker";
 import { workerLogger } from "./logger.ts";
 import { transcodeImageForUpload } from "./media-transcode.ts";
@@ -30,10 +31,36 @@ export function isHostedOnR2(rawUrl: string | null | undefined, r2PublicUrl?: st
   return lower.endsWith(".webp") || lower.endsWith(".gif");
 }
 
+function isPrivateOrReservedIp(host: string): boolean {
+  const cleaned = host.replace(/^\[|\]$/g, "").toLowerCase();
+  const ver = isIP(cleaned);
+  if (ver === 6) return true;
+  if (ver !== 4) return false;
+  const parts = cleaned.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts as [number, number, number, number];
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a >= 224
+  );
+}
+
 function isSkippableImageUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return true;
+    if (parsed.username || parsed.password) return true;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+      return true;
+    }
+    if (isPrivateOrReservedIp(host)) return true;
     const lowerPath = parsed.pathname.toLowerCase();
     return lowerPath.endsWith(".svg") || lowerPath.endsWith(".svgz");
   } catch {
@@ -47,14 +74,29 @@ export async function downloadRasterImageForRehost(
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   if (isSkippableImageUrl(sourceUrl)) return null;
   try {
-    const res = await fetchImpl(sourceUrl, {
-      redirect: "follow",
-      headers: {
-        "User-Agent": "OpenPick-Worker/1.0",
-        Accept: "image/webp,image/avif,image/png,image/jpeg,image/*;q=0.8",
-      },
-      signal: AbortSignal.timeout(20_000),
-    });
+    let currentUrl = sourceUrl;
+    let res: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (isSkippableImageUrl(currentUrl)) return null;
+      const attempt = await fetchImpl(currentUrl, {
+        redirect: "manual",
+        headers: {
+          "User-Agent": "OpenPick-Worker/1.0",
+          Accept: "image/webp,image/avif,image/png,image/jpeg,image/*;q=0.8",
+        },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (attempt.status >= 300 && attempt.status < 400) {
+        const location = attempt.headers.get("location");
+        void attempt.body?.cancel().catch(() => {});
+        if (!location || hop === 3) return null;
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+      res = attempt;
+      break;
+    }
+    if (!res) return null;
     if (!res.ok) {
       void res.body?.cancel().catch(() => {});
       return null;

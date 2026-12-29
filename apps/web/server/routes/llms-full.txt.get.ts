@@ -111,7 +111,14 @@ export default defineHandler(async (event) => {
       .where(eq(software.published, true))
       .orderBy(desc(software.stars), asc(software.id));
   } catch {
-    // Fallback to header-only llms-full.txt if DB is unavailable.
+    return new Response("Service temporarily unavailable", {
+      status: 503,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "60",
+      },
+    });
   }
 
   const llmsUrl = `${origin}${getFeedHref("llms", locale)}`;

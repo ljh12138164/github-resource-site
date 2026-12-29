@@ -8,7 +8,7 @@ export default defineHandler((event) => {
     specVersion: "1.0",
     entries: [{
       identifier: `urn:air:${new URL(origin).hostname}:mcp:openpick`,
-      displayName: "OpenPick MCP",
+      displayName: "SoftRack",
       type: "application/mcp-server-card+json",
       url: `${origin}/mcp/server-card`,
       representativeQueries: [

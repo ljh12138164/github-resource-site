@@ -636,8 +636,8 @@ export function buildDetailFaqItems(
   ).slice(0, 6);
   const hasSha256 = Boolean(item.sha256) || packages.some((pkg) => Boolean(pkg.sha256));
   const updatedDate =
-    item.updatedAt && !Number.isNaN(Date.parse(item.updatedAt))
-      ? new Date(item.updatedAt).toISOString().slice(0, 10)
+    item.contentModifiedAt && !Number.isNaN(Date.parse(item.contentModifiedAt))
+      ? new Date(item.contentModifiedAt).toISOString().slice(0, 10)
       : "";
   const formats = [...new Set(packages.map((pkg) => pkg.format).filter(Boolean))].slice(0, 6);
   const platformText = formatPlatformText(item.platform, locale);
@@ -1782,4 +1782,33 @@ export function applyCompareSeo(
 ) {
   if (typeof window === "undefined") return;
   applySeoMetadata(buildCompareSeo(entries, window.location.origin, slugs, locale));
+}
+
+export function applyTrendingSeo(locale: SupportedLocale = DEFAULT_LOCALE) {
+  if (typeof window === "undefined") return;
+  applySeoMetadata(buildTrendingSeo(window.location.origin, locale));
+}
+
+export function applyWeeklyArchiveSeo(
+  entries: ReadonlyArray<{ weekStart: string; title: string; publishedAt: string }>,
+  locale: SupportedLocale = DEFAULT_LOCALE,
+  page = 1,
+) {
+  if (typeof window === "undefined") return;
+  applySeoMetadata(buildWeeklyArchiveSeo(entries, window.location.origin, locale, page));
+}
+
+export function applyWeeklyDetailSeo(
+  issue: {
+    weekStart: string;
+    title: string;
+    intro: string;
+    publishedAt: string;
+    publishedLocales: SupportedLocale[];
+    boardItems: ReadonlyArray<{ slug: string; name: string }>;
+  },
+  locale: SupportedLocale = DEFAULT_LOCALE,
+) {
+  if (typeof window === "undefined") return;
+  applySeoMetadata(buildWeeklyDetailSeo(issue, window.location.origin, locale));
 }

@@ -95,8 +95,14 @@ async function loadOgFontBuffers(): Promise<Uint8Array[]> {
           // Try next font candidate.
         }
       }
+      if (buffers.length === 0) {
+        fontBuffersPromise = null;
+      }
       return buffers;
-    })();
+    })().catch((err) => {
+      fontBuffersPromise = null;
+      throw err;
+    });
   }
   return fontBuffersPromise;
 }
@@ -311,24 +317,77 @@ function buildOgCardSvg(payload: OgCardPayload): string {
 const OG_CACHE_MAX = 32;
 const ogPngCache = new Map<string, { png: Uint8Array; createdAt: number }>();
 const OG_CACHE_TTL_MS = 10 * 60 * 1000;
-// ponytail: serialize WASM renders so concurrent requests don't multiply 16MB font copies inside non-shrinking WASM linear memory
-let ogRenderTail: Promise<void> = Promise.resolve();
+const OG_MAX_WAITERS = 4;
+const OG_WAIT_TIMEOUT_MS = 6_000;
 
-async function withOgRenderLock<T>(fn: () => Promise<T>): Promise<T> {
-  const prev = ogRenderTail;
-  let release!: () => void;
-  ogRenderTail = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
+export class OgRenderBusyError extends Error {
+  constructor() {
+    super("OG render queue busy");
+    this.name = "OgRenderBusyError";
   }
 }
 
-export async function renderOgCardPng(cacheKey: string, payload: OgCardPayload): Promise<Uint8Array> {
+// ponytail: serialize WASM renders so concurrent requests don't multiply 16MB font copies inside non-shrinking WASM linear memory
+let ogActiveRenders = 0;
+const ogWaitQueue: Array<{ grant: () => void; cancel: () => void }> = [];
+
+async function acquireOgRenderLock(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (ogActiveRenders === 0) {
+    ogActiveRenders = 1;
+    return true;
+  }
+  if (ogWaitQueue.length >= OG_MAX_WAITERS) return false;
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      const idx = ogWaitQueue.indexOf(waiter);
+      if (idx !== -1) ogWaitQueue.splice(idx, 1);
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const waiter = {
+      grant: () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(true);
+      },
+      cancel: () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(false);
+      },
+    };
+    const timer = setTimeout(() => {
+      const idx = ogWaitQueue.indexOf(waiter);
+      if (idx !== -1) ogWaitQueue.splice(idx, 1);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(false);
+    }, OG_WAIT_TIMEOUT_MS);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    ogWaitQueue.push(waiter);
+  });
+}
+
+function releaseOgRenderLock(): void {
+  const next = ogWaitQueue.shift();
+  if (next) {
+    next.grant();
+  } else {
+    ogActiveRenders = 0;
+  }
+}
+
+async function withOgRenderLock<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const acquired = await acquireOgRenderLock(signal);
+  if (!acquired) throw new OgRenderBusyError();
+  try {
+    return await fn();
+  } finally {
+    releaseOgRenderLock();
+  }
+}
+
+export async function renderOgCardPng(cacheKey: string, payload: OgCardPayload, signal?: AbortSignal): Promise<Uint8Array> {
   const cached = ogPngCache.get(cacheKey);
   if (cached && Date.now() - cached.createdAt < OG_CACHE_TTL_MS) {
     return cached.png;
@@ -367,5 +426,5 @@ export async function renderOgCardPng(cacheKey: string, payload: OgCardPayload):
     }
     ogPngCache.set(cacheKey, { png, createdAt: Date.now() });
     return png;
-  });
+  }, signal);
 }

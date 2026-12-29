@@ -9,7 +9,7 @@ import {
   queryCompareSoftware,
   querySoftwareOgSummary,
 } from "../../catalog-queries.ts";
-import { renderOgCardPng, type OgCardPayload } from "../../og-image.ts";
+import { OgRenderBusyError, renderOgCardPng, type OgCardPayload } from "../../og-image.ts";
 import { resolvePublicOrigin } from "../../public-origin.ts";
 import { cleanLicense, formatStarCount } from "../../../src/lib/format.ts";
 
@@ -330,7 +330,7 @@ export default defineHandler(async (event) => {
   const rawName = (getRouterParam(event, "name") ?? "").trim();
   const baseName = rawName.endsWith(".png") ? rawName.slice(0, -4) : rawName;
   if (!baseName || baseName.length > 220) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
   const locale = resolveLocale(event.url.searchParams.get("lang"));
@@ -342,11 +342,16 @@ export default defineHandler(async (event) => {
   let cacheKey = `${locale}:${baseName}`;
 
   if (baseName === "site") {
-    const stats = await queryCatalogStats().catch(() => ({
-      totalCount: 0,
-      totalStars: 0,
-      platforms: [],
-    }));
+    let stats: Awaited<ReturnType<typeof queryCatalogStats>>;
+    try {
+      stats = await queryCatalogStats();
+    } catch {
+      return new Response("OG stats temporarily unavailable", {
+        status: 503,
+        headers: { "Cache-Control": "no-store", "Retry-After": "60" },
+      });
+    }
+    cacheKey = `${locale}:site:${stats.totalCount}`;
     payload = {
       locale,
       title: copy.siteTitle,
@@ -451,7 +456,7 @@ export default defineHandler(async (event) => {
     if (ogData) {
       const { item, packageCount } = ogData;
       const appName = item.displayName?.trim() || item.name;
-      cacheKey = `${locale}:sw:${item.slug}:${item.version}:${item.stars}`;
+      cacheKey = `${locale}:sw:${item.slug}:${item.version}:${item.stars}:${item.updatedAt}:${packageCount}`;
       payload = {
         locale,
         title: appName,
@@ -488,21 +493,25 @@ export default defineHandler(async (event) => {
   }
 
   if (!payload) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
   try {
-    const png = await renderOgCardPng(cacheKey, payload);
+    const png = await renderOgCardPng(cacheKey, payload, event.req.signal);
     const body = new Uint8Array(png.byteLength);
     body.set(png);
     return new Response(body, {
       status: 200,
       headers: {
         "Content-Type": "image/png",
-        "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400",
+        "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
       },
     });
-  } catch {
-    return new Response("OG render unavailable", { status: 503 });
+  } catch (error) {
+    const retryAfter = error instanceof OgRenderBusyError ? "5" : "60";
+    return new Response("OG render unavailable", {
+      status: 503,
+      headers: { "Cache-Control": "no-store", "Retry-After": retryAfter },
+    });
   }
 });

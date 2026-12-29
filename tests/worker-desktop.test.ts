@@ -1109,3 +1109,58 @@ test("an overlong generated one-line summary does not discard an otherwise valid
   assert.throws(() => parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: 123 }), "en"));
   assert.throws(() => parseLlmSummaryJson(JSON.stringify({ ...input, oneLineSummary: longEnglish, aiSummary: "" }), "en"));
 });
+
+test("review regressions: >4 LLM tags truncated, HTTP 500 not retried 4x, and workerStatus pins sweepId across concurrent sweeps", async (t) => {
+  const { parseLlmSummaryJson } = await import("@openpick/server-core/summarize");
+  const { fetchSiteWithRetry, shouldPersistDiscoverRejection } = await import("../packages/worker-core/src/remote-http.ts");
+  const { WorkerStateDb } = await import("@openpick/worker-core/state-db");
+  const { workerStatus } = await import("@openpick/worker-core/status");
+
+  // 1. Model emitting >4 tags (e.g. srcbox) truncates to 4 instead of throwing SummaryContentError.
+  const manyTags = parseLlmSummaryJson(
+    JSON.stringify({
+      oneLineSummary: "开源代码管理工具",
+      tags: ["开发工具", "代码管理", "效率工具", "终端命令行", "文本编辑", "文件管理"],
+      aiSummary: "用于整理和管理本地与远程代码片段。",
+    }),
+    "zh",
+  );
+  assert.equal(manyTags.tags.length, 4);
+
+  // 2. Deterministic HTTP 500 is NOT retried 4x by fetchSiteWithRetry, yet still does not blacklist discover candidates.
+  let attempts = 0;
+  const res = await fetchSiteWithRetry(
+    "https://example.test/api/worker/ingest",
+    { method: "POST" },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 1,
+      fetchImpl: (async () => {
+        attempts += 1;
+        return new Response('{"error":"请求处理失败"}', { status: 500 });
+      }) as typeof fetch,
+    },
+  );
+  assert.equal(res.status, 500);
+  assert.equal(attempts, 1);
+  assert.equal(shouldPersistDiscoverRejection(new Error("HTTP 500")), false);
+
+  // 3. workerStatus pins sweepId on running tasks so concurrent beginSweep/finishSweep never orphans sweep_id=0 running rows.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openpick-status-pin-"));
+  const dbPath = path.join(dir, "worker-state.sqlite");
+  const prevDb = workerStatus.getStateDb();
+  const stateDb = await WorkerStateDb.open(dbPath);
+  t.after(() => {
+    workerStatus.attachStateDb(prevDb);
+    stateDb.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  workerStatus.attachStateDb(stateDb);
+  // Start a maintenance task while idle (sweepId = 0), then start & finish an AI sweep, then finish the task.
+  workerStatus.upsertQueueItem("packages", "autoclip-test", "running", "检测 v1.0.0");
+  workerStatus.beginSweep({ preserveQueues: ["packages"] });
+  workerStatus.upsertQueueItem("packages", "autoclip-test", "done", "v1.0.0 · 2 个包");
+  workerStatus.finishSweep({ durationMs: 10, discovered: 0, packagesSynced: 1, readmesSynced: 0, summarized: 0, llmFailed: 0 }, 0);
+  const stuck = stateDb.getRecentTasks(20).filter((r) => r.slug === "autoclip-test" && r.status === "running");
+  assert.equal(stuck.length, 0);
+});

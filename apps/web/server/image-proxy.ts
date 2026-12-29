@@ -167,10 +167,12 @@ export async function handleImageProxyRequest(request: Request): Promise<Respons
     const upstream = await fetch(buildImgproxyRequestUrl(imgproxyUrl, targetUrl, preset), {
       headers: { Accept: "image/webp,*/*;q=0.8" },
       redirect: "error",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(8_000),
     });
     const contentType = upstream.headers.get("content-type") ?? "";
-    if (!upstream.ok || !contentType.startsWith("image/")) {
+    const isAllowedRaster = /^image\/(webp|png|jpeg|avif)(?:;|$)/i.test(contentType);
+    if (!upstream.ok || !isAllowedRaster) {
+      void upstream.body?.cancel().catch(() => {});
       return new Response("Upstream image error", { status: 502, headers: NO_STORE_HEADERS });
     }
     return new Response(upstream.body, {

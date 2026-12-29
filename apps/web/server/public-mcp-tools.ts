@@ -137,10 +137,12 @@ export function registerPublicTools(server: McpServer, origin: string) {
     const found = [];
     for (const group of matches) {
       const slugs = group.featuredSlugs.slice(0, 48);
+      const trimmedCategory = group.filterCategory.trim();
+      const trimmedTags = group.filterTags.map((t) => t.trim()).filter(Boolean);
       const filters = or(
         slugs.length ? inArray(software.slug, slugs) : undefined,
-        group.filterCategory ? eq(software.category, group.filterCategory) : undefined,
-        group.filterTags.length ? sql`${software.tags} && ARRAY[${sql.join(group.filterTags.map((tag) => sql`${tag}`), sql`, `)}]::text[]` : undefined,
+        trimmedCategory ? eq(software.category, trimmedCategory) : undefined,
+        trimmedTags.length ? sql`${software.tags} && ARRAY[${sql.join(trimmedTags.map((tag) => sql`${tag}`), sql`, `)}]::text[]` : undefined,
       );
       if (!filters) continue;
       const curatedOrder = slugs.length
@@ -177,7 +179,7 @@ export function registerPublicTools(server: McpServer, origin: string) {
     description: "Find a published app's current-version official GitHub release packages by OS and CPU architecture. No files are downloaded or executed.",
     inputSchema: z.strictObject({
       slug: slugSchema, os: z.enum(["Windows", "macOS", "Linux", "Android", "iOS"]),
-      arch: z.enum(["x64", "arm64", "x86", "arm32", "arm", "universal", "riscv64"])
+      arch: z.enum(["x64", "arm64", "x86", "arm32", "arm", "universal"])
         .transform((arch) => arch === "arm" ? "arm32" : arch).optional(), locale,
     }), annotations,
   }, ({ slug, os, arch, locale: lang }) => read(async (tx) => {
@@ -185,27 +187,33 @@ export function registerPublicTools(server: McpServer, origin: string) {
     if (!row) return { item: null, packages: [], upstreamReleasesUrl: null };
     const item = present(row, lang, origin);
     const pkg = softwarePackages;
-    const archOrder = arch ? [sql`CASE WHEN ${pkg.arch} = ${arch} THEN 1 ELSE 0 END DESC`] : [];
     // Verify all current-version OS packages before limiting so invalid entries never crowd out valid ones.
     const candidates = await tx.select({
       version: pkg.version, os: pkg.os, arch: pkg.arch, format: pkg.format,
       fileName: pkg.fileName, sizeLabel: pkg.sizeLabel, officialUrl: pkg.officialUrl, sha256: pkg.sha256,
     }).from(pkg).where(and(
       eq(pkg.softwareId, row.id), eq(pkg.version, row.version), eq(pkg.os, os),
-    )).orderBy(...archOrder, asc(pkg.fileName), asc(pkg.id));
-    const packages = candidates.flatMap((candidate) => {
+    )).orderBy(asc(pkg.fileName), asc(pkg.id));
+    const verified = candidates.flatMap((candidate) => {
       const ev = verifyReleasePackageEvidence(row.repositoryUrl, row.version, candidate);
       if (!ev.validSource) return [];
       if (arch && !archSatisfiesRequest(ev.verifiedArch, arch)) return [];
       return [{
-        version: cap(candidate.version, 80), os: candidate.os, arch: cap(ev.verifiedArch ?? candidate.arch, 24),
-        format: cap(candidate.format, 40), fileName: cap(candidate.fileName, 256),
-        size: cap(candidate.sizeLabel, 40), url: candidate.officialUrl,
-        architectureEvidence: !ev.verifiedArch || (ev.verifiedArch === "universal" && !hasUniversalMarker(candidate.fileName))
-          ? "unknown" : "catalog-metadata",
-        sha256: ev.sha256,
+        exactMatch: Boolean(arch && ev.verifiedArch === arch),
+        item: {
+          version: cap(candidate.version, 80), os: candidate.os, arch: cap(ev.verifiedArch ?? "unknown", 24),
+          format: cap(candidate.format, 40), fileName: cap(candidate.fileName, 256),
+          size: cap(candidate.sizeLabel, 40), url: candidate.officialUrl,
+          architectureEvidence: !ev.verifiedArch || (ev.verifiedArch === "universal" && !hasUniversalMarker(candidate.fileName))
+            ? "unknown" : "catalog-metadata",
+          sha256: ev.sha256,
+        },
       }];
-    }).slice(0, 8);
+    });
+    if (arch) {
+      verified.sort((a, b) => Number(b.exactMatch) - Number(a.exactMatch));
+    }
+    const packages = verified.slice(0, 8).map((entry) => entry.item);
     return { item, packages, upstreamReleasesUrl: item.repositoryUrl ? item.repositoryUrl + "/releases" : null };
   }));
 

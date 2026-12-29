@@ -45,10 +45,7 @@ export default defineConfig({
     },
     "/og/**": {
       cache: false,
-      headers: {
-        ...SECURITY_HEADERS,
-        "cache-control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
-      },
+      headers: SECURITY_HEADERS,
     },
     "/api/**": {
       cache: false,

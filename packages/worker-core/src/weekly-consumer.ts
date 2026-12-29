@@ -143,8 +143,15 @@ function createRemoteWeeklyTransport(siteUrl: string, token: string): WeeklyTran
       try {
         await post("heartbeat", { key, runToken });
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        if (error instanceof Error && error.message === "lease_conflict") {
+          return false;
+        }
+        workerLogger.warn("weekly", "transient heartbeat error; keeping lease active", {
+          key,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return true;
       }
     },
     fail: async (input) => {
@@ -277,9 +284,9 @@ export async function runOneWeeklyJob(
         });
         return true;
       }
-      if (meta.data.repoId !== repoId || meta.data.archived || meta.data.disabled) {
+      if (meta.data.repoId !== repoId || meta.data.archived || meta.data.disabled || meta.data.fork) {
         const evidenceHash = createHash("sha256")
-          .update(JSON.stringify({ repoId, fullName: meta.data.fullName, archived: meta.data.archived, disabled: meta.data.disabled, actualId: meta.data.repoId }))
+          .update(JSON.stringify({ repoId, fullName: meta.data.fullName, archived: meta.data.archived, disabled: meta.data.disabled, fork: meta.data.fork, actualId: meta.data.repoId }))
           .digest("hex");
         await transport.result({
           kind: "review",
@@ -290,8 +297,16 @@ export async function runOneWeeklyJob(
           policyVersion: REVIEW_POLICY_VERSION,
           evidenceHash,
           decision: "rejected",
-          reasonCodes: [meta.data.repoId !== repoId ? "repo_id_mismatch" : meta.data.archived ? "archived" : "disabled"],
-          facts: { archived: meta.data.archived, disabled: meta.data.disabled },
+          reasonCodes: [
+            meta.data.repoId !== repoId
+              ? "repo_id_mismatch"
+              : meta.data.archived
+                ? "archived"
+                : meta.data.fork
+                  ? "fork"
+                  : "disabled",
+          ],
+          facts: { archived: meta.data.archived, disabled: meta.data.disabled, fork: meta.data.fork },
           reviewerKind: "auto",
         });
         return true;
@@ -303,19 +318,19 @@ export async function runOneWeeklyJob(
         owner,
         name: repoName,
         htmlUrl: meta.data.htmlUrl,
-        description: "",
-        homepage: "",
+        description: meta.data.description,
+        homepage: meta.data.homepage,
         stars: meta.data.stars,
-        language: "",
-        topics: [] as string[],
+        language: meta.data.language,
+        topics: meta.data.topics,
         licenseSpdx: meta.data.licenseSpdx,
         archived: meta.data.archived,
         disabled: meta.data.disabled,
-        fork: false,
+        fork: meta.data.fork,
         isPrivate: false,
         visibility: "public",
         pushedAt: meta.data.pushedAt ?? "",
-        defaultBranch: "HEAD",
+        defaultBranch: meta.data.defaultBranch || "HEAD",
         matchedBuckets: [] as string[],
       };
       const [{ readme }, clues] = await Promise.all([
@@ -331,6 +346,13 @@ export async function runOneWeeklyJob(
         hasPyprojectScripts: clues.hasPyprojectScripts,
         installClues: clues.installClues,
       });
+      const validEvidenceIds = [
+        ...(readme ? ["readme"] : []),
+        ...(clues.releaseTag ? ["release"] : []),
+        ...(clues.rootFiles.length ? ["root_files"] : []),
+        ...(clues.installClues.packageManagers.length ? ["install_clues"] : []),
+        ...(fakeRepo.homepage ? ["homepage"] : []),
+      ];
       const aiReview = await reviewRepoAsSoftwareWithLocalModel({
         fullName: fakeRepo.fullName,
         stars: fakeRepo.stars,
@@ -339,15 +361,15 @@ export async function runOneWeeklyJob(
         homepage: fakeRepo.homepage,
         topics: fakeRepo.topics,
         description: fakeRepo.description,
-        clues: `${clues.releaseTag ? `Release ${clues.releaseTag}` : "No release"} / packages=${clues.releasePackagesCount}`,
+        clues: [
+          clues.releaseTag ? `Release ${clues.releaseTag}` : "No release",
+          `packages=${clues.releasePackagesCount}`,
+          clues.rootFiles.length ? `rootFiles=${clues.rootFiles.slice(0, 8).join(",")}` : "",
+          clues.installClues.packageManagers.length ? `pkgMgr=${clues.installClues.packageManagers.join(",")}` : "",
+        ].filter(Boolean).join(" / "),
         readme: readme.slice(0, 4000),
+        evidenceIds: validEvidenceIds,
       });
-      const validEvidenceIds = [
-        ...(readme ? ["readme"] : []),
-        ...(clues.releaseTag ? ["release"] : []),
-        ...(clues.rootFiles.length ? ["root_files"] : []),
-        ...(clues.installClues.packageManagers.length ? ["install_clues"] : []),
-      ];
       const utilityDecision = ingest.canIndex
         ? evaluateUtilityReviewDecision(aiReview, validEvidenceIds)
         : { decision: "rejected" as const, reasonCodes: ["not_indexable"] };
@@ -386,20 +408,34 @@ export async function runOneWeeklyJob(
     if (job.kind === "stars") {
       const repoId = String(job.payload.repoId ?? "");
       const sampleDay = String(job.payload.sampleDay ?? "");
+      const starSignal =
+        typeof AbortSignal.any === "function"
+          ? AbortSignal.any([leaseCtrl.signal, AbortSignal.timeout(12_000)])
+          : AbortSignal.timeout(12_000);
       const res = await fetch(`https://api.github.com/repositories/${encodeURIComponent(repoId)}`, {
         headers: {
           "User-Agent": "oss-index",
           Accept: "application/vnd.github+json",
           ...(process.env.GITHUB_TOKEN?.trim() ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN.trim()}` } : {}),
         },
-        signal: AbortSignal.timeout(12_000),
+        signal: starSignal,
       });
       if (!res.ok) {
+        const rawRetryAfter = res.headers.get("retry-after")?.trim();
+        const rawReset = res.headers.get("x-ratelimit-reset")?.trim();
+        let retryAfterSeconds: number | undefined;
+        if (rawRetryAfter && /^\d+$/.test(rawRetryAfter)) {
+          retryAfterSeconds = Math.min(86_400, Number(rawRetryAfter));
+        } else if (rawReset && /^\d+$/.test(rawReset)) {
+          const delta = Math.ceil(Number(rawReset) - Date.now() / 1000);
+          if (delta > 0) retryAfterSeconds = Math.min(86_400, delta);
+        }
         void res.body?.cancel().catch(() => {});
         await transport.fail({
           key: job.jobKey,
           runToken: job.runToken,
           errorCode: res.status === 429 || res.status === 403 ? "rate_limited" : `http_${res.status}`,
+          ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
         });
         return true;
       }
@@ -607,6 +643,9 @@ export async function runOneWeeklyJob(
         { signal: leaseCtrl.signal },
       );
       if (!written.ok || !written.output) {
+        if (leaseCtrl.signal.aborted && written.errorCode === "aborted") {
+          return true;
+        }
         await transport.fail({
           key: job.jobKey,
           runToken: job.runToken,

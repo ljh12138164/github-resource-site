@@ -83,7 +83,7 @@ class WorkerStatusTracker {
   private recentLogs: LogEntry[] = [];
   private stateDb: WorkerStateDb | null = null;
   private currentSweepId = 0;
-  private taskStartMs = new Map<string, { ms: number; iso: string }>();
+  private taskStartMs = new Map<string, { ms: number; iso: string; sweepId: number }>();
   private listeners = new Set<() => void>();
 
   constructor() {
@@ -227,13 +227,13 @@ class WorkerStatusTracker {
     const stage = locale ? `${name}:${locale}` : name;
     const key = `${stage}:${slug}`;
     if (status === "running" && !this.taskStartMs.has(key)) {
-      this.taskStartMs.set(key, { ms: nowMs, iso: now });
+      this.taskStartMs.set(key, { ms: nowMs, iso: now, sweepId: this.currentSweepId });
     }
     if (this.stateDb && status !== "pending") {
-      const started = this.taskStartMs.get(key) ?? { ms: nowMs, iso: now };
+      const started = this.taskStartMs.get(key) ?? { ms: nowMs, iso: now, sweepId: this.currentSweepId };
       try {
         this.stateDb.upsertTask({
-          sweepId: this.currentSweepId,
+          sweepId: started.sweepId,
           stage,
           slug,
           status,
@@ -244,6 +244,9 @@ class WorkerStatusTracker {
         });
       } catch {
         // SQLite 写入异常不应中断主任务流水线
+      }
+      if (status === "done" || status === "skipped" || status === "failed") {
+        this.taskStartMs.delete(key);
       }
     }
     this.notify();
@@ -341,7 +344,9 @@ class WorkerStatusTracker {
 
   setSleeping(waitMs: number) {
     this.phase = "sleeping";
-    this.currentTask = null;
+    if (this.activeTasks.size === 0) {
+      this.currentTask = null;
+    }
     this.nextSweepAt = new Date(Date.now() + waitMs).toISOString();
     this.notify();
   }

@@ -42,6 +42,7 @@ import {
 import { buildCompareHref, curatedComparisons } from "../src/lib/compare-url.ts";
 import { createImageProxyUrl } from "./image-proxy.ts";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
+import { isPackagesManifestComplete } from "@openpick/shared/selection";
 import { isManagedR2MediaUrl } from "./r2-media.ts";
 
 export { resolveLocalizedSummary };
@@ -53,7 +54,10 @@ async function hasPgTrgmExtension(): Promise<boolean> {
     pgTrgmAvailablePromise = db()
       .execute(sql`SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'`)
       .then((rows) => Array.isArray(rows) && rows.length > 0)
-      .catch(() => false);
+      .catch(() => {
+        pgTrgmAvailablePromise = null;
+        return false;
+      });
   }
   return pgTrgmAvailablePromise;
 }
@@ -402,7 +406,7 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
     }
     if (filters.formats?.length) {
       pkgConds.push(
-        sql`lower(p.format) = ANY(ARRAY[${sql.join(filters.formats.map((f) => sql`${f}`), sql`, `)}]::text[])`,
+        sql`ltrim(lower(btrim(p.format)), '.') = ANY(ARRAY[${sql.join(filters.formats.map((f) => sql`${f}`), sql`, `)}]::text[])`,
       );
     }
     if (filters.sha256) {
@@ -618,7 +622,7 @@ function buildVerifiedPackageFacts(
     if (!ev.validSource) continue;
     const format = normalizePackageFormat(pkg.format, pkg.fileName);
     const hasSha256 = isValidSha256(pkg.sha256);
-    const arch = pkg.verifiedArch || ev.verifiedArch || null;
+    const arch = ev.verifiedArch || null;
     const key = `${pkg.os}|${arch ?? ""}|${format}|${hasSha256 ? 1 : 0}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -641,6 +645,7 @@ export async function querySoftwareOgSummary(
     version: string;
     license: string;
     stars: number;
+    updatedAt: string;
   };
   packageCount: number;
 } | null> {
@@ -657,6 +662,7 @@ export async function querySoftwareOgSummary(
       version: software.version,
       license: software.license,
       stars: software.stars,
+      updatedAt: software.updatedAt,
       ...localizedSummaryProjection(locale),
     })
     .from(software)
@@ -686,6 +692,7 @@ export async function querySoftwareOgSummary(
       version: row.version,
       license: row.license,
       stars: row.stars,
+      updatedAt: row.updatedAt,
     },
     packageCount: selectPreferredPackages(pkgRows).length,
   };
@@ -749,7 +756,7 @@ export async function querySoftwareDetail(
     queryCollectionsForSoftware(item.slug, locale),
     queryCuratedComparisonsForSoftware(item.slug, locale),
   ]);
-  const packagesComplete = Boolean(item.packagesCheckedVersion === item.version && item.packagesCheckedAt);
+  const packagesComplete = isPackagesManifestComplete(item, asOf);
 
   return {
     item: { ...item, asOf, packagesComplete },
@@ -855,7 +862,7 @@ export async function queryCompareSoftware(
     const displayName = row.displayName?.trim();
     const shortRole = row.translations?.[locale]?.shortRole?.trim();
     const fullPackages = pkgMap.get(row.id) ?? [];
-    const packagesComplete = Boolean(row.packagesCheckedVersion === row.version && row.packagesCheckedAt);
+    const packagesComplete = isPackagesManifestComplete(row, asOf);
     bySlug.set(row.slug, {
       item: attachImageProxyUrls({
         ...row,

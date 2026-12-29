@@ -34,7 +34,7 @@ const settings = new DesktopSettingsStore(paths.userDataDir);
 const controller = new WorkerController();
 const sharedDb = await WorkerStateDb.open(paths.stateDbPath).catch(() => null);
 if (sharedDb) {
-  if (paths.stateDbPath === path.join(userDataDir, 'worker-state.sqlite')) sharedDb.recoverInterruptedSweeps();
+  sharedDb.recoverInterruptedSweeps();
   workerStatus.attachStateDb(sharedDb);
 }
 
@@ -103,12 +103,12 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  workerStatus.markActiveSweepStopped();
   const timeout = setTimeout(() => process.exit(1), 8_000);
   timeout.unref();
   try {
     await controller.stop();
   } finally {
+    workerStatus.markActiveSweepStopped();
     controller.dispose();
     if (sharedDb) workerStatus.closeStateDb();
     process.exit(0);

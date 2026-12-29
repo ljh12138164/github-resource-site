@@ -585,6 +585,97 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     const related = await queryRelatedSoftware({ ...repub!, tags: ["文件传输"] } as never, 6, "en");
     assert.deepEqual(related.map((r) => r.slug), [slugB]);
 
+    // Review regressions (migration 029 & worker-api):
+    // 1. Wide discover with a brand-new githubRepoId and NO review succeeds (no FK 23503) and sets first_published_at.
+    const wideRepoId = "910000099";
+    const wideRes = await workerApi.request("/ingest", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.WORKER_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "discover",
+        source: "wide",
+        slug: "wk-wide-no-review",
+        name: "Wide Tool",
+        summary: "Wide discovery test tool",
+        description: "Wide discovery test description",
+        category: "系统工具",
+        tags: ["效率工具"],
+        repositoryUrl: "https://github.com/testorg/wk-wide-no-review",
+        license: "MIT",
+        platform: "Windows / macOS",
+        version: "1.0.0",
+        officialUrl: "https://github.com/testorg/wk-wide-no-review/releases/tag/v1.0.0",
+        readme: "# Wide Tool\nDemo",
+        aiSummary: "Wide Tool summary body",
+        aiSummaryModel: "MiniCPM5-15B-A2.5B",
+        githubRepoId: wideRepoId,
+        repoCheckedAt: new Date().toISOString(),
+        packages: [],
+      }),
+    });
+    assert.equal(wideRes.status, 200);
+    const wideBody = (await wideRes.json()) as { created: boolean; softwareId: number };
+    assert.equal(wideBody.created, true);
+    const [wideRepoRow] = await client`SELECT repo_id::text AS repo_id, first_published_at FROM github_repositories WHERE repo_id = ${wideRepoId}::bigint`;
+    assert.equal(wideRepoRow?.repo_id, wideRepoId);
+    assert.ok(wideRepoRow?.first_published_at, "first_published_at should sync to github_repositories on discover insert");
+
+    // 2. Publishing a bound draft via UPDATE software SET published = true mirrors first_published_at to github_repositories.
+    const boundDraftRepoId = "910000100";
+    const [boundDraft] = await db().insert(software).values({
+      slug: "wk-bound-draft",
+      name: "Bound Draft",
+      summary: "Draft",
+      description: "Draft",
+      category: "系统工具",
+      tags: ["效率工具"],
+      repositoryUrl: "https://github.com/testorg/wk-bound-draft",
+      license: "MIT",
+      platform: "Linux",
+      version: "1.0.0",
+      officialUrl: "https://github.com/testorg/wk-bound-draft",
+      githubRepoId: boundDraftRepoId,
+      published: false,
+    }).returning();
+    await db().update(software).set({ published: true }).where(eq(software.id, boundDraft!.id));
+    const [syncedRepo] = await client`SELECT first_published_at FROM github_repositories WHERE repo_id = ${boundDraftRepoId}::bigint`;
+    assert.ok(syncedRepo?.first_published_at, "trg_software_sync_repo_publication must fire when BEFORE UPDATE sets first_published_at");
+
+    // 3. Re-binding github_repo_id to a fresh repo does not leak the old repo's first_published_at.
+    const freshRepoId = "910000101";
+    await db().update(software).set({
+      githubRepoId: freshRepoId,
+      repositoryUrl: "https://github.com/testorg/wk-fresh-rebind",
+    }).where(eq(software.id, boundDraft!.id));
+    const [freshRepoRow] = await client`SELECT first_published_at FROM github_repositories WHERE repo_id = ${freshRepoId}::bigint`;
+    assert.ok(freshRepoRow?.first_published_at);
+    assert.notEqual(
+      new Date(freshRepoRow!.first_published_at as string | Date).getTime(),
+      new Date(syncedRepo!.first_published_at as string | Date).getTime(),
+    );
+
+    // 4. PATCH /software/:id changing repositoryUrl clears github_repo_id and packages_checked_version.
+    const patchRes = await workerApi.request(`/software/${wideBody.softwareId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${process.env.WORKER_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        repositoryUrl: "https://github.com/testorg/wk-wide-renamed",
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const [patchedSw] = await db().select({
+      githubRepoId: software.githubRepoId,
+      packagesCheckedVersion: software.packagesCheckedVersion,
+    }).from(software).where(eq(software.id, wideBody.softwareId));
+    assert.equal(patchedSw?.githubRepoId, null);
+    assert.equal(patchedSw?.packagesCheckedVersion, null);
+
     // Verify F01 unrelated queued job was untouched.
     const [unrelated] = await client`SELECT status FROM weekly_jobs WHERE job_key = 'board/2099-12-31'`;
     assert.equal(unrelated?.status, "queued");

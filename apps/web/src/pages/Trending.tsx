@@ -6,6 +6,7 @@ import { Badge } from "../components/ui/badge.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { formatStarCount } from "../lib/format.ts";
 import { useLocale } from "../lib/locale.tsx";
+import { applyTrendingSeo } from "../lib/seo.ts";
 import type { InferResponseType } from "hono/client";
 import { api } from "../lib/api.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
@@ -115,6 +116,10 @@ export default function Trending() {
   const [data, setData] = useState<TrendingBoardResponse | null>(matched);
   const [loading, setLoading] = useState(!matched);
   const copy = TRENDING_COPY[locale] ?? TRENDING_COPY.en;
+
+  useEffect(() => {
+    applyTrendingSeo(locale);
+  }, [locale]);
 
   useEffect(() => {
     if (matched) {

@@ -3,5 +3,5 @@ import { resolvePublicOrigin } from "../public-origin.ts";
 import { handleSitemapShardRequest } from "../sitemap.ts";
 
 export default defineHandler((event) =>
-  handleSitemapShardRequest(resolvePublicOrigin(event.req, event.url), "es"),
+  handleSitemapShardRequest(resolvePublicOrigin(event.req, event.url), "es", event.req.signal),
 );

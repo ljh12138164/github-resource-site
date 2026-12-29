@@ -14,6 +14,7 @@ import { formatLicenseText, formatPlatformText } from "@openpick/shared/taxonomy
 import { db, software } from "@openpick/server-core/db";
 import {
   localizedSummaryProjection,
+  queryAvailableCuratedComparisons,
   queryCatalogStats,
   queryCategoryCounts,
   queryCollections,
@@ -21,7 +22,7 @@ import {
 } from "../catalog-queries.ts";
 import { resolvePublicOrigin } from "../public-origin.ts";
 import { buildCatalogUrl } from "../../src/lib/seo.ts";
-import { buildCompareHref, curatedComparisons } from "../../src/lib/compare-url.ts";
+import { buildCompareHref } from "../../src/lib/compare-url.ts";
 
 interface LlmsCopy {
   title: string;
@@ -240,8 +241,9 @@ export default defineHandler(async (event) => {
   let collectionItems: Array<{ slug: string; title: string; subtitle: string; itemCount: number }> = [];
   let totalCount = 0;
 
+  let availableComparisons: Array<{ slugs: readonly string[]; guide: string }> = [];
   try {
-    const [topRows, catRows, stats, cols] = await Promise.all([
+    const [topRows, catRows, stats, cols, curated] = await Promise.all([
       db()
         .select({
           slug: software.slug,
@@ -263,6 +265,7 @@ export default defineHandler(async (event) => {
       queryCategoryCounts(),
       queryCatalogStats(),
       queryCollections({ locale }),
+      queryAvailableCuratedComparisons(locale),
     ]);
     featured = topRows;
     categories = [...catRows].sort((a, b) => b.count - a.count);
@@ -273,8 +276,19 @@ export default defineHandler(async (event) => {
       subtitle: c.subtitle,
       itemCount: c.itemCount,
     }));
+    availableComparisons = curated.map((entry) => ({
+      slugs: entry.slugs,
+      guide: entry.guide,
+    }));
   } catch {
-    // Fallback to static overview if DB is temporarily unavailable.
+    return new Response("Service temporarily unavailable", {
+      status: 503,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "60",
+      },
+    });
   }
 
   const lines = [
@@ -314,13 +328,17 @@ export default defineHandler(async (event) => {
     `- [${isZh ? "软架 SoftRack MCP" : "SoftRack MCP"}](${origin}/mcp-guide.html): Public read-only catalog connection guide`,
     `- [MCP Server Card](${origin}/mcp/server-card): Machine-readable connection metadata`,
     "",
-    "## Curated Comparisons",
-    "",
-    ...curatedComparisons.map(
-      (entry) =>
-        `- [${entry.slugs.join(" vs ")}](${origin}${buildCompareHref(entry.slugs, locale)}): ${entry.guides[locale] ?? entry.guides.en}`,
-    ),
-    "",
+    ...(availableComparisons.length > 0
+      ? [
+          "## Curated Comparisons",
+          "",
+          ...availableComparisons.map(
+            (entry) =>
+              `- [${entry.slugs.join(" vs ")}](${origin}${buildCompareHref(entry.slugs, locale)}): ${entry.guide}`,
+          ),
+          "",
+        ]
+      : []),
     ...(collectionItems.length > 0
       ? [
           copy.collectionsHeading,

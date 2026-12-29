@@ -5,6 +5,7 @@ import type { SupportedLocale } from "@openpick/shared/i18n";
 import { Card } from "../components/ui/card.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { useLocale } from "../lib/locale.tsx";
+import { applyWeeklyArchiveSeo } from "../lib/seo.ts";
 import type { InferResponseType } from "hono/client";
 import { api } from "../lib/api.ts";
 import { useInitialData } from "../lib/ssr-data.ts";
@@ -101,6 +102,10 @@ export default function Weekly() {
   const langSuffix = locale === "en" ? "" : `?lang=${locale}`;
 
   useEffect(() => {
+    applyWeeklyArchiveSeo(data?.items ?? [], locale, data?.page ?? page);
+  }, [data, locale, page]);
+
+  useEffect(() => {
     if (matched) {
       setData(matched);
       setLoading(false);
@@ -175,7 +180,7 @@ export default function Weekly() {
             {data.totalPages > 1 && (
               <div className="flex items-center justify-center gap-3 text-xs">
                 {data.page > 1 && (
-                  <Link to={localizePath(`/weekly?page=${data.page - 1}`)} className="keycap-secondary px-3 py-1.5 rounded-lg">
+                  <Link to={localizePath(data.page === 2 ? "/weekly" : `/weekly?page=${data.page - 1}`)} className="keycap-secondary px-3 py-1.5 rounded-lg">
                     {copy.prev}
                   </Link>
                 )}

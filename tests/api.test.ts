@@ -2627,3 +2627,48 @@ test("every seeded collection has task-led search copy in all six languages", as
   }
   assert.equal(getCollectionIntent({ slug: "constructor", items: [] }, "en"), undefined);
 });
+
+test("review regressions: XML control char stripping, SVG rejection in image-proxy, and percent-encoded admin-guard", async (t) => {
+  const { escapeXml } = await import("../apps/web/server/feeds.ts");
+  const { createImageProxyUrl, handleImageProxyRequest } = await import("../apps/web/server/image-proxy.ts");
+  const adminGuard = (await import("../apps/web/server/middleware/admin-guard.ts")).default;
+
+  // 1. escapeXml strips illegal XML 1.0 control characters while preserving tabs/newlines.
+  assert.equal(escapeXml("ok\x00\x08\x0B\x1F\x7F\t\n<tag>"), "ok\t\n&lt;tag&gt;");
+
+  // 2. image-proxy rejects image/svg+xml and cancels upstream body.
+  const prevUrl = process.env.IMGPROXY_URL;
+  const prevSecret = process.env.IMGPROXY_SIGNING_SECRET;
+  process.env.IMGPROXY_URL = "http://imgproxy.local:8080";
+  process.env.IMGPROXY_SIGNING_SECRET = "test-imgproxy-secret";
+  t.after(() => {
+    if (prevUrl === undefined) delete process.env.IMGPROXY_URL;
+    else process.env.IMGPROXY_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.IMGPROXY_SIGNING_SECRET;
+    else process.env.IMGPROXY_SIGNING_SECRET = prevSecret;
+  });
+  const signedPath = createImageProxyUrl("https://example.com/photo.png", "snapshot");
+  assert.ok(signedPath);
+  let cancelled = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "image/svg+xml" } });
+  });
+  const res = await handleImageProxyRequest(new Request(`https://software.example.test${signedPath}`));
+  assert.equal(res.status, 502);
+  assert.equal(cancelled, true);
+
+  // 3. admin-guard blocks percent-encoded /api/%6dcp from non-loopback requests.
+  const blocked = await adminGuard({
+    url: new URL("https://software.example.test/api/%6dcp"),
+    req: new Request("https://software.example.test/api/%6dcp", {
+      headers: { "x-forwarded-for": "203.0.113.10" },
+    }),
+  } as never);
+  assert.ok(blocked instanceof Response);
+  assert.equal(blocked.status, 404);
+});

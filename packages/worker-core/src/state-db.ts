@@ -181,7 +181,17 @@ export class WorkerStateDb {
   }
 
   markSweepStopped(sweepId: number, finishedAt: string): void {
-    if (this.closed || sweepId <= 0) return;
+    if (this.closed) return;
+    this.conn
+      .prepare(
+        `UPDATE worker_tasks
+         SET status = 'skipped',
+             detail = 'Worker 已退出，任务中断',
+             updated_at = ?
+         WHERE status = 'running' AND (sweep_id = ? OR sweep_id = 0)`,
+      )
+      .run(finishedAt, sweepId);
+    if (sweepId <= 0) return;
     this.conn
       .prepare(
         `UPDATE worker_sweeps

@@ -356,7 +356,10 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
   const initialData = useInitialData();
   const { t } = useTranslation();
   const { locale, isZh, localizePath } = useLocale();
-  const isSsrNotFound = initialData?.route === "not-found" && pathname === initialData.pathname;
+  const isSsrNotFound =
+    initialData?.route === "not-found" &&
+    pathname === initialData.pathname &&
+    (initialData.search === undefined || search === initialData.search);
   const { mode, setMode } = useTheme();
   const [commandOpen, setCommandOpen] = useState(false);
   const [chatAvailable, setChatAvailable] = useState(false);

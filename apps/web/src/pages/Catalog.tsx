@@ -233,10 +233,30 @@ export default function Catalog() {
   const { locale } = useLocale();
 
   const parsedQuery = useMemo(() => parseCatalogSearchParams(searchParams), [searchParams]);
-  const advFilters: AdvancedCatalogFilters = useMemo(
-    () => (parsedQuery.ok ? parsedQuery.value : {}),
-    [parsedQuery],
-  );
+  const advFilters: AdvancedCatalogFilters = useMemo(() => {
+    if (!parsedQuery.ok) return {};
+    const v = parsedQuery.value;
+    return {
+      ...(v.platforms ? { platforms: v.platforms } : {}),
+      ...(v.minStars !== undefined ? { minStars: v.minStars } : {}),
+      ...(v.license ? { license: v.license } : {}),
+      ...(v.pushedWithin !== undefined ? { pushedWithin: v.pushedWithin } : {}),
+      ...(v.ui ? { ui: v.ui } : {}),
+      ...(v.os ? { os: v.os } : {}),
+      ...(v.arch ? { arch: v.arch } : {}),
+      ...(v.formats ? { formats: v.formats } : {}),
+      ...(v.official ? { official: v.official } : {}),
+      ...(v.sha256 ? { sha256: v.sha256 } : {}),
+    };
+  }, [parsedQuery]);
+  const [draftMinStars, setDraftMinStars] = useState(advFilters.minStars !== undefined ? String(advFilters.minStars) : "");
+  const [draftLicense, setDraftLicense] = useState(advFilters.license ?? "");
+  useEffect(() => {
+    setDraftMinStars(advFilters.minStars !== undefined ? String(advFilters.minStars) : "");
+  }, [advFilters.minStars]);
+  useEffect(() => {
+    setDraftLicense(advFilters.license ?? "");
+  }, [advFilters.license]);
   const invalidFilterMsg = !parsedQuery.ok ? `${parsedQuery.field}: ${parsedQuery.message}` : "";
   const hasAdv = hasAdvancedCatalogFilters(advFilters);
   const routeCategory = categorySlug ? findCategoryBySlug(categorySlug) ?? "" : "";
@@ -669,6 +689,62 @@ export default function Catalog() {
       onClear: () => applyFilter({ tag: "" }),
     });
   }
+  if (advFilters.platforms?.length) {
+    activeChips.push({
+      key: "platforms",
+      label: `OS: ${advFilters.platforms.join(", ")}`,
+      onClear: () => applyFilter({ platforms: undefined }),
+    });
+  }
+  if (advFilters.minStars !== undefined) {
+    activeChips.push({
+      key: "minStars",
+      label: `★ >= ${advFilters.minStars}`,
+      onClear: () => applyFilter({ minStars: undefined }),
+    });
+  }
+  if (advFilters.license) {
+    activeChips.push({
+      key: "license",
+      label: `SPDX: ${advFilters.license}`,
+      onClear: () => applyFilter({ license: undefined }),
+    });
+  }
+  if (advFilters.pushedWithin !== undefined) {
+    activeChips.push({
+      key: "pushedWithin",
+      label: `${advFilters.pushedWithin}d`,
+      onClear: () => applyFilter({ pushedWithin: undefined }),
+    });
+  }
+  if (advFilters.ui?.length) {
+    activeChips.push({
+      key: "ui",
+      label: `UI: ${advFilters.ui.join(", ").toUpperCase()}`,
+      onClear: () => applyFilter({ ui: undefined }),
+    });
+  }
+  if (advFilters.os) {
+    activeChips.push({
+      key: "os",
+      label: `${advFilters.os}${advFilters.arch ? ` ${advFilters.arch}` : ""}${advFilters.formats?.length ? ` (${advFilters.formats.join(",")})` : ""}`,
+      onClear: () => applyFilter({ os: undefined, arch: undefined, formats: undefined }),
+    });
+  }
+  if (advFilters.official) {
+    activeChips.push({
+      key: "official",
+      label: "Official",
+      onClear: () => applyFilter({ official: undefined }),
+    });
+  }
+  if (advFilters.sha256) {
+    activeChips.push({
+      key: "sha256",
+      label: "SHA-256",
+      onClear: () => applyFilter({ sha256: undefined }),
+    });
+  }
 
   const categoryTitleLabel = category ? getCategoryLabel(category, locale) : "";
   const tagTitleLabel = activeTag ? `#${getTagLabel(activeTag, locale)}` : "";
@@ -1009,10 +1085,21 @@ export default function Catalog() {
                     type="number"
                     min={0}
                     max={10_000_000}
-                    value={advFilters.minStars ?? ""}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      applyFilter({ minStars: raw === "" ? undefined : Math.max(0, Math.floor(Number(raw) || 0)) });
+                    value={draftMinStars}
+                    onChange={(e) => setDraftMinStars(e.target.value)}
+                    onBlur={() => {
+                      const raw = draftMinStars.trim();
+                      if (raw === "") {
+                        if (advFilters.minStars !== undefined) applyFilter({ minStars: undefined });
+                        return;
+                      }
+                      const parsed = Math.min(10_000_000, Math.max(0, Math.floor(Number(raw))));
+                      if (Number.isFinite(parsed) && parsed !== advFilters.minStars) {
+                        applyFilter({ minStars: parsed });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
                     }}
                     placeholder="0"
                     className="h-8 rounded-lg border border-ink-faint bg-well px-2 font-mono text-xs text-ink"
@@ -1023,10 +1110,20 @@ export default function Catalog() {
                   <span className="font-semibold text-ink-muted">SPDX License</span>
                   <input
                     type="text"
-                    value={advFilters.license ?? ""}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      applyFilter({ license: raw || undefined });
+                    value={draftLicense}
+                    onChange={(e) => setDraftLicense(e.target.value)}
+                    onBlur={() => {
+                      const raw = draftLicense.trim();
+                      if (!raw) {
+                        if (advFilters.license) applyFilter({ license: undefined });
+                        return;
+                      }
+                      if (/^[A-Za-z0-9.+-]{1,40}$/.test(raw) && raw !== advFilters.license) {
+                        applyFilter({ license: raw });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
                     }}
                     placeholder="MIT / Apache-2.0"
                     className="h-8 rounded-lg border border-ink-faint bg-well px-2 font-mono text-xs text-ink"

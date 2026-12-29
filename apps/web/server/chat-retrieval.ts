@@ -37,7 +37,7 @@ const common = new Set([
 
 function tokenize(text: string) {
   return [...segmenter.segment(text.normalize("NFKC"))]
-    .filter(({ isWordLike, segment }) => isWordLike && !common.has(segment))
+    .filter(({ isWordLike, segment }) => isWordLike && !common.has(segment.toLowerCase()))
     .map(({ segment }) => segment);
 }
 
@@ -222,14 +222,18 @@ export async function retrieveSoftware(
   question: string,
   previousQuestion = "",
   locale: SupportedLocale = "zh",
+  signal?: AbortSignal,
 ) {
+  if (signal?.aborted) return [];
   const base = process.env.CHAT_EMBED_URL;
   const semantic = base ? Promise.all([
     embedText(base, embeddingQuery(question, previousQuestion), 1500),
     catalogVectors(),
   ]).catch(() => undefined) : undefined;
   const catalog = await loadLocaleCatalog(locale);
+  if (signal?.aborted) return [];
   const match = await semantic;
+  if (signal?.aborted) return [];
   const lexical = searchLexicalIndex(catalog.index, question, previousQuestion);
   let ranked = lexical;
   if (match) {
@@ -241,9 +245,9 @@ export async function retrieveSoftware(
     }
     ranked = hybridRanking(lexical, semanticRanking(candidates, query));
     console.info("Software retrieval: hybrid", { vectors: candidates.length });
-    const exactSlug = catalog.exactLookup.get(question.trim().toLowerCase());
-    if (exactSlug) ranked = [exactSlug, ...ranked.filter((slug) => slug !== exactSlug)];
   }
+  const exactSlug = catalog.exactLookup.get(question.trim().toLowerCase());
+  if (exactSlug) ranked = [exactSlug, ...ranked.filter((slug) => slug !== exactSlug)];
   if (base && !match) console.warn("Software retrieval: lexical fallback");
   return ranked.slice(0, 4).map((slug) => catalog.bySlug.get(slug)!).filter(Boolean);
 }

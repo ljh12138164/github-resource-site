@@ -42,11 +42,16 @@ describe("phoenix-trace", () => {
   });
 
   it("exports OTLP protobuf trace with Bearer auth on flush", async () => {
-    const received = [];
+    const received: Array<{
+      url: string | undefined;
+      auth: string | undefined;
+      contentType: string | undefined;
+      body: Buffer;
+    }> = [];
 
     const server = http.createServer((req, res) => {
-      const chunks = [];
-      req.on("data", (chunk) => chunks.push(chunk));
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
         received.push({
           url: req.url,
@@ -59,7 +64,7 @@ describe("phoenix-trace", () => {
       });
     });
 
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Expected TCP address");
 
@@ -96,7 +101,7 @@ describe("phoenix-trace", () => {
       assert.ok(bodyText.includes("gemma-4-31b-it"));
     } finally {
       await resetPhoenixTracerForTest();
-      await new Promise((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 

@@ -33,6 +33,7 @@ export interface FeedEntry {
 
 export function escapeXml(value: string): string {
   return value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -162,39 +163,35 @@ function buildEntrySummaryText(item: FeedEntry, locale: SupportedLocale): string
 export async function queryRecentFeedEntries(
   limit = 50,
 ): Promise<FeedEntry[]> {
-  try {
-    const rows = await db()
-      .select({
-        slug: software.slug,
-        name: software.name,
-        displayName: software.displayName,
-        summary: software.summary,
-        description: software.description,
-        category: software.category,
-        tags: software.tags,
-        platform: software.platform,
-        version: software.version,
-        license: software.license,
-        stars: software.stars,
-        repositoryUrl: software.repositoryUrl,
-        releaseNotesSummary: software.releaseNotesSummary,
-        releaseNotesVersion: software.releaseNotesVersion,
-        translations: software.translations,
-        updatedAt: software.updatedAt,
-      })
-      .from(software)
-      .where(eq(software.published, true))
-      .orderBy(desc(software.updatedAt), desc(software.id))
-      .limit(limit);
+  const rows = await db()
+    .select({
+      slug: software.slug,
+      name: software.name,
+      displayName: software.displayName,
+      summary: software.summary,
+      description: software.description,
+      category: software.category,
+      tags: software.tags,
+      platform: software.platform,
+      version: software.version,
+      license: software.license,
+      stars: software.stars,
+      repositoryUrl: software.repositoryUrl,
+      releaseNotesSummary: software.releaseNotesSummary,
+      releaseNotesVersion: software.releaseNotesVersion,
+      translations: software.translations,
+      updatedAt: software.updatedAt,
+    })
+    .from(software)
+    .where(eq(software.published, true))
+    .orderBy(desc(software.updatedAt), desc(software.id))
+    .limit(limit);
 
-    return rows.map((row) => ({
-      ...row,
-      displayName: row.displayName ?? undefined,
-      translations: (row.translations as SoftwareTranslations | null) ?? undefined,
-    }));
-  } catch {
-    return [];
-  }
+  return rows.map((row) => ({
+    ...row,
+    displayName: row.displayName ?? undefined,
+    translations: (row.translations as SoftwareTranslations | null) ?? undefined,
+  }));
 }
 
 export function buildRssXml(

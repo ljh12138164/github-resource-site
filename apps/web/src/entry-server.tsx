@@ -286,9 +286,16 @@ export default {
     }
 
     const { locale, hasPrefix, strippedPathname } = extractLocaleFromPathname(pathname);
+    const safeDecode = (raw: string): string | null => {
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return null;
+      }
+    };
     const standalone = pathname.startsWith("/md/") && pathname.endsWith(".md");
     if ((request.method === "GET" || request.method === "HEAD") &&
-        (standalone || (/^\/(?:software\/|(?:collections|compare|weekly)(?:\/|$))/.test(strippedPathname) &&
+        (standalone || (/^\/(?:(?:software|weekly)\/|(?:collections|compare)(?:\/|$))/.test(strippedPathname) &&
           prefersMarkdown(request.headers.get("accept"))))) {
       const target = extractLocaleFromPathname(standalone ? pathname.slice(3, -3) : pathname);
       const { softwareMarkdown } = await import("../server/software-markdown.ts");
@@ -309,6 +316,7 @@ export default {
           "set-cookie": serializeLocaleCookie(acceptLocale, isHttps),
           vary: "Accept-Language, Cookie",
           "cache-control": "private, no-store",
+          "cloudflare-cdn-cache-control": "private, no-store",
         },
       });
     }
@@ -316,7 +324,7 @@ export default {
     const publicHref = `${origin}${url.pathname}${url.search}`;
     let status = 200;
     let bypassSharedCache = false;
-    let initialData: InitialPageData = { route: "not-found", locale, pathname };
+    let initialData: InitialPageData = { route: "not-found", locale, pathname, search: url.search };
     let seo: SeoMetadata = buildNotFoundSeo(origin, publicHref, locale);
 
     if (strippedPathname === "/") {
@@ -343,10 +351,11 @@ export default {
       seo = buildCatalogSeo(items, "", "", origin, publicHref, { pathname, locale });
     } else if (strippedPathname === "/catalog" || strippedPathname.startsWith("/category/")) {
       const isCategoryRoute = strippedPathname.startsWith("/category/");
-      const categorySlugParam = isCategoryRoute
-        ? decodeURIComponent(strippedPathname.slice("/category/".length)).replace(/\/+$/, "")
+      const decodedCategorySlug = isCategoryRoute
+        ? safeDecode(strippedPathname.slice("/category/".length))
         : "";
-      const mappedCategory = isCategoryRoute ? findCategoryBySlug(categorySlugParam) : undefined;
+      const categorySlugParam = decodedCategorySlug !== null ? decodedCategorySlug.replace(/\/+$/, "") : "";
+      const mappedCategory = isCategoryRoute && decodedCategorySlug !== null ? findCategoryBySlug(categorySlugParam) : undefined;
 
       const rawPageParam = url.searchParams.get("page");
       const parsedQuery = parseCatalogSearchParams(url.searchParams);
@@ -493,7 +502,8 @@ export default {
       };
       seo = buildCollectionsIndexSeo(collectionsList, origin, locale);
     } else if (strippedPathname.startsWith("/collections/")) {
-      const colSlug = decodeURIComponent(strippedPathname.slice("/collections/".length)).replace(/\/+$/, "");
+      const decodedColSlug = safeDecode(strippedPathname.slice("/collections/".length));
+      const colSlug = decodedColSlug !== null ? decodedColSlug.replace(/\/+$/, "") : "";
       const [col, allCols] = colSlug
         ? await Promise.all([queryCollectionDetail(colSlug, locale), queryCollections({ locale })])
         : [null, []];
@@ -518,7 +528,7 @@ export default {
       viewParams.delete("diff");
       const parsedConstraints = parseCatalogSearchParams(viewParams, { allowLegacyPlatform: false });
       const constraints = parsedConstraints.ok ? parsedConstraints.value : {};
-      if (diffOnly || hasAdvancedCatalogFilters(constraints)) bypassSharedCache = true;
+      if (diffOnly || hasAdvancedCatalogFilters(constraints) || url.search) bypassSharedCache = true;
       const [entries, suggestions, curatedList] = await Promise.all([
         slugs.length > 0 ? queryCompareSoftware(slugs, locale) : Promise.resolve([]),
         queryPublishedSoftware({ sort: "default", limit: 24, locale }),
@@ -549,14 +559,24 @@ export default {
       seo = buildTrendingSeo(origin, locale);
     } else if (strippedPathname === "/weekly") {
       bypassSharedCache = true;
-      const rawPage = url.searchParams.get("page") ?? "1";
-      const page = /^\d+$/.test(rawPage) ? Math.max(1, Number(rawPage)) : 1;
-      const data = await queryWeeklyArchive(locale, page, 12);
-      initialData = { route: "weekly", locale, data };
-      seo = buildWeeklyArchiveSeo(data.items, origin, locale, data.page);
+      const rawPage = url.searchParams.get("page");
+      const validPage = rawPage === null || (/^[1-9]\d*$/.test(rawPage) && Number(rawPage) <= 1000);
+      if (!validPage) {
+        status = 404;
+      } else {
+        const requestedPage = rawPage === null ? 1 : Number(rawPage);
+        const data = await queryWeeklyArchive(locale, requestedPage, 12);
+        if (data.total > 0 && requestedPage > data.totalPages) {
+          status = 404;
+        } else {
+          initialData = { route: "weekly", locale, data };
+          seo = buildWeeklyArchiveSeo(data.items, origin, locale, data.page);
+        }
+      }
     } else if (strippedPathname.startsWith("/weekly/")) {
       bypassSharedCache = true;
-      const weekStart = decodeURIComponent(strippedPathname.slice("/weekly/".length)).replace(/\/+$/, "");
+      const decodedWeek = safeDecode(strippedPathname.slice("/weekly/".length));
+      const weekStart = decodedWeek !== null ? decodedWeek.replace(/\/+$/, "") : "";
       const issue = mondayIsoDateSchema.safeParse(weekStart).success ? await queryWeeklyIssue(weekStart, locale) : null;
       if (issue) {
         initialData = { route: "weekly-detail", locale, issue };
@@ -670,7 +690,8 @@ export default {
         jsonLd: [],
       };
     } else if (strippedPathname.startsWith("/software/")) {
-      const slug = decodeURIComponent(strippedPathname.slice("/software/".length)).replace(/\/+$/, "");
+      const decodedSlug = safeDecode(strippedPathname.slice("/software/".length));
+      const slug = decodedSlug !== null ? decodedSlug.replace(/\/+$/, "") : "";
       const detail = slug ? await querySoftwareDetail(slug, locale) : null;
       if (detail) {
         const related = await queryRelatedSoftware(detail.item, 6, locale);
@@ -740,6 +761,7 @@ export default {
     }
     if (status >= 400 || bypassSharedCache) {
       responseHeaders["cache-control"] = "no-store";
+      responseHeaders["cloudflare-cdn-cache-control"] = "no-store";
     } else if (strippedPathname.startsWith("/software/")) {
       responseHeaders["cache-control"] = "public, max-age=0, s-maxage=1800, stale-while-revalidate=86400";
     } else if (

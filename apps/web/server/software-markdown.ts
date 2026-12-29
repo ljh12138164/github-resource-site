@@ -153,7 +153,7 @@ function plain(text: string) {
 }
 
 function cellEscape(text: string) {
-  return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+  return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\[/g, "\\[").replace(/\]/g, "\\]").replace(/\r?\n/g, " ").trim();
 }
 
 function technicalFacts(item: SoftwareListItem, locale: SupportedLocale) {
@@ -241,7 +241,7 @@ function buildOfficialPackagesSection(
     ...verified.map(({ pkg, ev }) => {
       const archLabel = ev.verifiedArch ?? copy.unknown;
       const shaLabel = ev.sha256 ? `\`${ev.sha256}\`` : copy.notProvided;
-      return `| ${cellEscape(pkg.os)} | ${cellEscape(archLabel)} | ${cellEscape(ev.format || pkg.format)} | ${cellEscape(pkg.sizeLabel || copy.unknown)} | [${cellEscape(pkg.fileName)}](${pkg.officialUrl}) | ${shaLabel} |`;
+      return `| ${cellEscape(pkg.os)} | ${cellEscape(archLabel)} | ${cellEscape(ev.format || pkg.format)} | ${cellEscape(pkg.sizeLabel || copy.unknown)} | [${cellEscape(pkg.fileName)}](<${pkg.officialUrl}>) | ${shaLabel} |`;
     }),
   ];
   return lines.join("\n");

@@ -13,7 +13,29 @@ export function normalizeVector(values: number[]): Float32Array {
   return Float32Array.from(values, (value) => value / magnitude);
 }
 
+function buildEmbeddingsUrl(rawBase: string): string {
+  const trimmed = rawBase.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/embeddings")) return trimmed;
+  if (trimmed.endsWith("/v1")) return `${trimmed}/embeddings`;
+  return `${trimmed}/v1/embeddings`;
+}
+
+function isLoopbackHost(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export async function embedText(base: string, text: string, timeout: number) {
+  const endpointUrl = buildEmbeddingsUrl(base);
+  const apiKey = process.env.LLM_API_KEY?.trim();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey && !isLoopbackHost(endpointUrl)) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
   return traceLlmCall(
     {
       name: "embed.wiki",
@@ -21,14 +43,14 @@ export async function embedText(base: string, text: string, timeout: number) {
       model: "openpick-embed",
       provider: "openai",
       feature: "wiki-embed",
-      target: base,
+      target: endpointUrl,
       input: text,
       metadata: { inputLength: text.length },
     },
     async (ctx) => {
-      const response = await fetch(base.replace(/\/+$/, "") + "/embeddings", {
+      const response = await fetch(endpointUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ model: "openpick-embed", input: text }),
         signal: AbortSignal.timeout(timeout),
         redirect: "error",

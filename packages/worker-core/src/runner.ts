@@ -98,6 +98,7 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
   } else if (config.stateDbPath) {
     try {
       const stateDb = await WorkerStateDb.open(config.stateDbPath);
+      stateDb.recoverInterruptedSweeps();
       workerStatus.attachStateDb(stateDb);
       ownsStateDb = true;
       workerLogger.info("lifecycle", `worker state SQLite ready at ${stateDb.filePath}`);
@@ -170,8 +171,13 @@ export async function runWorkerLoop(config: WorkerConfig, opts: RunWorkerOptions
           if (!worked) await abortableSleep(30_000, loopController.signal);
         } catch (error) {
           if (isLoopStopping()) break;
+          const msg = error instanceof Error ? error.message : String(error);
+          if (msg.includes("weekly_api_claim_404")) {
+            workerLogger.warn("weekly", "remote server does not support /api/worker/weekly/claim (HTTP 404); disabling weekly consumer for this run");
+            break;
+          }
           workerLogger.warn("weekly", "weekly consumer cycle failed", {
-            error: error instanceof Error ? error.message : String(error),
+            error: msg,
           });
           await abortableSleep(30_000, loopController.signal);
         }

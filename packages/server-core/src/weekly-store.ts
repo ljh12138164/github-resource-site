@@ -146,6 +146,7 @@ export async function claimWeeklyJob(kinds: readonly WeeklyJobKind[]): Promise<C
 }
 
 export async function heartbeatWeeklyJob(key: string, runToken: string): Promise<string | null> {
+  void enqueueDueWeeklyJobs().catch(() => 0);
   const client = pgClient();
   const rows = await client`
     UPDATE weekly_jobs
@@ -159,6 +160,34 @@ export async function heartbeatWeeklyJob(key: string, runToken: string): Promise
   `;
   const row = rows[0];
   return row ? new Date(row.lease_until as string | Date).toISOString() : null;
+}
+
+export async function verifyActiveWeeklyLease(
+  key: string,
+  runToken: string,
+  expectedKind?: WeeklyJobKind,
+): Promise<{ ok: boolean; conflict?: boolean }> {
+  const [job] = await db()
+    .select({
+      kind: weeklyJobs.kind,
+      status: weeklyJobs.status,
+      runToken: weeklyJobs.runToken,
+      leaseUntil: weeklyJobs.leaseUntil,
+    })
+    .from(weeklyJobs)
+    .where(eq(weeklyJobs.jobKey, key))
+    .limit(1);
+  if (!job) return { ok: false };
+  if (
+    (expectedKind && job.kind !== expectedKind) ||
+    job.status !== "running" ||
+    job.runToken !== runToken ||
+    !job.leaseUntil ||
+    Date.parse(job.leaseUntil) <= Date.now()
+  ) {
+    return { ok: false, conflict: true };
+  }
+  return { ok: true };
 }
 
 export async function failWeeklyJob(input: WeeklyFailInput): Promise<{ ok: boolean; status?: string }> {
@@ -316,6 +345,9 @@ export async function recordResolveResult(
     if (job.status !== "running" || job.runToken !== input.runToken || !job.leaseUntil || Date.parse(job.leaseUntil) <= Date.now()) {
       return { ok: false, conflict: true };
     }
+    if (job.deadline && Date.parse(job.deadline) <= Date.now()) {
+      return { ok: false, conflict: true };
+    }
 
     const firstSampleDay = addIsoDays(input.boardDay, 1);
     const nextWatchThrough = computeWatchThrough(firstSampleDay);
@@ -354,7 +386,12 @@ export async function recordResolveResult(
         set: {
           fullName: input.fullName,
           verifiedAt: input.verifiedAt,
-          watchThrough: blocked && !existingRepo?.autoBlockedAt ? existingRepo?.watchThrough ?? null : watchThrough,
+          watchThrough:
+            !input.publicVisible || input.archived
+              ? null
+              : blocked
+                ? existingRepo?.watchThrough ?? null
+                : watchThrough,
           ...(pathBan && !existingRepo?.autoBlockedAt
             ? { autoBlockedAt: pathBan.bannedAt, autoBlockReason: pathBan.reason }
             : {}),
@@ -382,6 +419,7 @@ export async function recordResolveResult(
 
     // Try binding to an existing software row uniquely by repo ID or normalized GitHub URL.
     let boundSoftwareId: number | null = null;
+    let pathCollision = false;
     const [byRepoId] = await tx
       .select({ id: software.id })
       .from(software)
@@ -401,11 +439,13 @@ export async function recordResolveResult(
           .set({ githubRepoId: input.repoId })
           .where(and(eq(software.id, matches[0]!.id), isNull(software.githubRepoId)));
         boundSoftwareId = matches[0]!.id;
+      } else if (matches.length > 0) {
+        pathCollision = true;
       }
     }
 
     // Queue a deduplicated utility review job for new repos or bound repos lacking a current approved review.
-    if (!blocked) {
+    if (!blocked && !pathCollision) {
       let needsReview = boundSoftwareId === null;
       if (!needsReview && boundSoftwareId !== null) {
         const [approvedRow] = await tx.execute(sql`
@@ -638,32 +678,88 @@ export async function completeReviewJob(input: {
   });
 }
 
-export async function banGithubRepoBeforeChange(softwareId: number, reason: string): Promise<void> {
-  await db().transaction(async (tx) => {
-    const [row] = await tx
-      .select({ githubRepoId: software.githubRepoId, repositoryUrl: software.repositoryUrl })
-      .from(software)
-      .where(eq(software.id, softwareId))
-      .for("update");
-    if (!row) return;
-    if (row.githubRepoId) {
+export async function banGithubRepoBeforeChangeWithTx(
+  tx: DbExecutor,
+  softwareId: number,
+  reason: string,
+): Promise<void> {
+  const [row] = await tx
+    .select({ githubRepoId: software.githubRepoId, repositoryUrl: software.repositoryUrl })
+    .from(software)
+    .where(eq(software.id, softwareId))
+    .for("update");
+  if (!row) return;
+  if (row.githubRepoId) {
+    await tx
+      .update(githubRepositories)
+      .set({ autoBlockedAt: sql`now()`, autoBlockReason: reason.slice(0, 200), updatedAt: sql`now()` })
+      .where(eq(githubRepositories.repoId, row.githubRepoId));
+  } else {
+    const normalized = normalizeRepoPathKey(row.repositoryUrl);
+    if (normalized) {
       await tx
-        .update(githubRepositories)
-        .set({ autoBlockedAt: sql`now()`, autoBlockReason: reason.slice(0, 200), updatedAt: sql`now()` })
-        .where(eq(githubRepositories.repoId, row.githubRepoId));
-    } else {
-      const normalized = normalizeRepoPathKey(row.repositoryUrl);
-      if (normalized) {
-        await tx
-          .insert(githubPathBans)
-          .values({ normalizedPath: normalized, reason: reason.slice(0, 200) })
-          .onConflictDoUpdate({
-            target: githubPathBans.normalizedPath,
-            set: { reason: reason.slice(0, 200), bannedAt: sql`now()` },
-          });
-      }
+        .insert(githubPathBans)
+        .values({ normalizedPath: normalized, reason: reason.slice(0, 200) })
+        .onConflictDoUpdate({
+          target: githubPathBans.normalizedPath,
+          set: { reason: reason.slice(0, 200), bannedAt: sql`now()` },
+        });
     }
-  });
+  }
+}
+
+export async function banGithubRepoBeforeChange(softwareId: number, reason: string): Promise<void> {
+  await db().transaction((tx) => banGithubRepoBeforeChangeWithTx(tx, softwareId, reason));
+}
+
+export interface ApprovedUncatalogedRepo {
+  repoId: string;
+  fullName: string;
+  reviewId: string;
+  policyVersion: string;
+  evidenceHash: string;
+  reasonCodes: string[];
+  facts: Record<string, unknown>;
+  reviewerKind: "auto" | "human";
+}
+
+export async function queryApprovedUncatalogedRepos(limit = 4): Promise<ApprovedUncatalogedRepo[]> {
+  const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+  const client = pgClient();
+  const rows = await client`
+    SELECT
+      g.repo_id::text AS repo_id,
+      g.full_name,
+      v.id::text AS review_id,
+      v.policy_version,
+      v.evidence_hash,
+      v.reason_codes,
+      v.facts,
+      v.reviewer_kind
+    FROM github_repositories g
+    JOIN software_reviews v ON v.id = g.current_review_id
+      AND v.repo_id = g.repo_id
+      AND v.decision = 'approved'
+    WHERE g.auto_blocked_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM software s WHERE s.github_repo_id = g.repo_id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM github_path_bans b WHERE b.normalized_path = lower(g.full_name)
+      )
+    ORDER BY v.reviewed_at DESC, g.repo_id DESC
+    LIMIT ${safeLimit}
+  `;
+  return rows.map((r) => ({
+    repoId: String(r.repo_id),
+    fullName: String(r.full_name),
+    reviewId: String(r.review_id),
+    policyVersion: String(r.policy_version),
+    evidenceHash: String(r.evidence_hash),
+    reasonCodes: Array.isArray(r.reason_codes) ? (r.reason_codes as string[]) : [],
+    facts: (r.facts && typeof r.facts === "object" ? r.facts : {}) as Record<string, unknown>,
+    reviewerKind: r.reviewer_kind === "human" ? "human" : "auto",
+  }));
 }
 
 export interface WeeklyMaterialsPayload {
@@ -892,6 +988,11 @@ export async function freezeWeeklyIssue(
       .where(eq(weeklyJobs.jobKey, input.key))
       .for("update");
     if (!job) return { ok: false };
+    const jobWeekStart = (job.payload as { weekStart?: string } | null)?.weekStart;
+    if (job.kind !== "issue" || (jobWeekStart && jobWeekStart !== input.weekStart)) {
+      return { ok: false, conflict: true };
+    }
+    const normalizedHash = input.inputHash.toLowerCase();
 
     const [existingIssue] = await tx
       .select()
@@ -900,7 +1001,7 @@ export async function freezeWeeklyIssue(
       .for("update");
 
     if (existingIssue) {
-      if (existingIssue.inputHash !== input.inputHash) {
+      if (existingIssue.inputHash !== normalizedHash) {
         return { ok: false, conflict: true };
       }
       if (job.status === "running" && job.runToken === input.runToken) {
@@ -909,7 +1010,8 @@ export async function freezeWeeklyIssue(
           .set({ status: existingIssue.status === "empty" ? "no_material" : "succeeded", runToken: null, leaseUntil: null, updatedAt: sql`now()` })
           .where(eq(weeklyJobs.jobKey, input.key));
       }
-      const batchCount = Math.ceil(existingIssue.boardSoftwareIds.length / WEEKLY_BATCH_SIZE);
+      const existingUnionCount = new Set([...existingIssue.boardSoftwareIds, ...existingIssue.newSoftwareIds]).size;
+      const batchCount = existingIssue.status === "empty" ? 0 : Math.ceil(existingUnionCount / WEEKLY_BATCH_SIZE);
       return { ok: true, status: existingIssue.status, batchCount };
     }
 
@@ -1013,6 +1115,24 @@ export async function saveWeeklyDraftCheckpoint(
       .where(eq(weeklyJobs.jobKey, input.key))
       .for("update");
     if (!job) return { ok: false };
+    const jp = (job.payload ?? {}) as {
+      weekStart?: string;
+      inputHash?: string;
+      locale?: string;
+      batch?: number;
+      totalBatches?: number;
+    };
+    const normalizedHash = input.inputHash.toLowerCase();
+    if (
+      job.kind !== "write" ||
+      (jp.weekStart && jp.weekStart !== input.weekStart) ||
+      (jp.inputHash && jp.inputHash.toLowerCase() !== normalizedHash) ||
+      (jp.locale && jp.locale !== input.locale) ||
+      (typeof jp.batch === "number" && jp.batch !== input.batch) ||
+      (typeof jp.totalBatches === "number" && jp.totalBatches !== input.totalBatches)
+    ) {
+      return { ok: false, conflict: true };
+    }
     if (job.status === "succeeded") return { ok: true, publishEnqueued: false };
     if (job.status !== "running" || job.runToken !== input.runToken || !job.leaseUntil || Date.parse(job.leaseUntil) <= Date.now()) {
       return { ok: false, conflict: true };
@@ -1152,13 +1272,23 @@ export async function publishWeeklyIssueLocale(
       .where(eq(weeklyJobs.jobKey, input.key))
       .for("update");
     if (!job) return { ok: false };
+    const jp = (job.payload ?? {}) as { weekStart?: string; inputHash?: string; locale?: string };
+    const normalizedHash = input.inputHash.toLowerCase();
+    if (
+      job.kind !== "publish" ||
+      (jp.weekStart && jp.weekStart !== input.weekStart) ||
+      (jp.inputHash && jp.inputHash.toLowerCase() !== normalizedHash) ||
+      (jp.locale && jp.locale !== input.locale)
+    ) {
+      return { ok: false, conflict: true };
+    }
 
     const [issue] = await tx
       .select()
       .from(weeklyIssues)
       .where(eq(weeklyIssues.weekStart, input.weekStart))
       .for("update");
-    if (!issue || issue.inputHash !== input.inputHash.toLowerCase()) {
+    if (!issue || issue.inputHash !== normalizedHash) {
       return { ok: false, conflict: true };
     }
 
@@ -1235,6 +1365,15 @@ export async function publishWeeklyIssueLocale(
         .set({ status: "no_material", runToken: null, leaseUntil: null, lastErrorCode: "all_hidden", updatedAt: sql`now()` })
         .where(eq(weeklyJobs.jobKey, input.key));
       return { ok: true, visibleCount: 0 };
+    }
+
+    const unionCount = new Set([...issue.boardSoftwareIds, ...issue.newSoftwareIds]).size;
+    const expectedBatches = Math.ceil(unionCount / WEEKLY_BATCH_SIZE);
+    const presentBatches = new Set(drafts.map((d) => d.batch));
+    const hasAllBatches =
+      expectedBatches > 0 && Array.from({ length: expectedBatches }, (_, i) => i).every((b) => presentBatches.has(b));
+    if (!hasAllBatches || Object.keys(cards).length === 0) {
+      return { ok: false, conflict: true };
     }
 
     const finalIntro =

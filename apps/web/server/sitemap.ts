@@ -15,33 +15,44 @@ import { escapeXml } from "./feeds.ts";
 
 const SITEMAP_PLATFORMS = ["Windows", "macOS", "Linux", "Android", "iOS"] as const;
 const MAX_WAITERS = 4;
-const WAIT_TIMEOUT_MS = 10_000;
+const WAIT_TIMEOUT_MS = 7_000;
 
 let activeBuilds = 0;
 const waitQueue: Array<{ grant: () => void; cancel: () => void }> = [];
 
-async function acquireShardLock(): Promise<boolean> {
+async function acquireShardLock(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
   if (activeBuilds === 0) {
     activeBuilds = 1;
     return true;
   }
   if (waitQueue.length >= MAX_WAITERS) return false;
   return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      const idx = waitQueue.indexOf(waiter);
+      if (idx !== -1) waitQueue.splice(idx, 1);
+      clearTimeout(timer);
+      resolve(false);
+    };
     const waiter = {
       grant: () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         resolve(true);
       },
       cancel: () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         resolve(false);
       },
     };
     const timer = setTimeout(() => {
       const idx = waitQueue.indexOf(waiter);
       if (idx !== -1) waitQueue.splice(idx, 1);
+      signal?.removeEventListener("abort", onAbort);
       resolve(false);
     }, WAIT_TIMEOUT_MS);
+    signal?.addEventListener("abort", onAbort, { once: true });
     waitQueue.push(waiter);
   });
 }
@@ -126,8 +137,8 @@ export function buildSitemapIndexXml(origin: string): string {
 }
 
 /** Generate a single-locale sitemap shard with strict concurrency=1 and bounded wait queue. */
-export async function handleSitemapShardRequest(origin: string, locale: SupportedLocale): Promise<Response> {
-  const acquired = await acquireShardLock();
+export async function handleSitemapShardRequest(origin: string, locale: SupportedLocale, signal?: AbortSignal): Promise<Response> {
+  const acquired = await acquireShardLock(signal);
   if (!acquired) {
     return new Response("Sitemap shard busy", {
       status: 503,

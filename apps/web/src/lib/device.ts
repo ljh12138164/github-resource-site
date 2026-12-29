@@ -140,7 +140,10 @@ export function platformMatchesDevice(
 ): boolean | null {
   if (os === "Unknown") return null;
   if (supportedOs && supportedOs.length > 0) {
-    return supportedOs.some((entry) => entry.toLowerCase() === os.toLowerCase());
+    if (supportedOs.some((entry) => entry.toLowerCase() === os.toLowerCase())) {
+      return true;
+    }
+    return isGenericCrossPlatformLabel(platformField) ? null : false;
   }
   if (isGenericCrossPlatformLabel(platformField)) return null;
   const explicit = extractExplicitSupportedOs(platformField);
