@@ -716,7 +716,7 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
         sent++;
         return Response.json({ id: "test" });
       }) as typeof fetch;
-      await client`INSERT INTO submission_notices (repo_id,email) VALUES (${boundDraftRepoId}::bigint,'user@example.org')`;
+      await client`INSERT INTO submission_notices (repo_id,email) VALUES (${freshRepoId}::bigint,'user@example.org')`;
       await deliverNotice();
       assert.equal(sent, 0);
       process.env.RESEND_FREE_ONLY_CONFIRMED = "true";
