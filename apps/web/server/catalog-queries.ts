@@ -791,6 +791,8 @@ const GENERIC_RELATED_TAGS = new Set([
 ]);
 
 const SUBDOMAIN_SIGNALS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["retrieval", /检索增强|智能检索|文档检索|知识库问答|retrieval.augmented|\brag\b/i],
+  ["web-crawling", /网页抓取|网络爬虫|网页爬虫|网页采集|web (?:scrap|crawl)|网页搜索、抓取/i],
   ["image-generation", /文生图|图生图|生成图像|图像生成|image generation|stable diffusion/i],
   ["video-download", /视频下载|下载视频|video downloader|download videos/i],
   ["coding-assistant", /编程助手|编程代理|代码助手|coding (agent|assistant)/i],
@@ -897,6 +899,8 @@ export function rankAlternativeCandidates<T extends AlternativeCandidateInput>(
       sourceSubdomains.size > 0 && entrySubdomains.size > 0 && sharedSubdomains.length === 0;
     // Block cross-domain mismatches (e.g. cloud red-team tool vs OSINT username lookup) even when sharing a broad tag.
     if (hasDisjointSubdomain) continue;
+    // Generic prose ("processing engine") cannot establish the purpose of a classified tool.
+    if ((sourceSubdomains.size || entrySubdomains.size) && !sharedSubdomains.length && !sharedSpecificTags.length) continue;
 
     // Require concrete purpose evidence: either a specific tag + non-empty signal, or >=2 purpose tokens.
     const hasPurposeEvidence =

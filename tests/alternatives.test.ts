@@ -115,8 +115,8 @@ it("keeps a relevant low-star peer behind 201 unrelated candidates", () => {
 
 it("requires a common use case beyond AI, local models, CLI or hosting", () => {
   const base = { ...dnsChanger, category: "AI 工具", platform: "Windows", description: "" };
-  const image = { ...base, name: "ComfyUI", slug: "comfyui", summary: "生成图像、视频", tags: ["AI 工具", "本地大模型"] };
-  const retrieval = { ...base, name: "RAGFlow", slug: "ragflow", summary: "文档检索", tags: ["AI 工具", "笔记与知识库", "本地大模型"] };
+  const image = { ...base, name: "ComfyUI", slug: "comfyui", summary: "生成图像、视频", description: "open source processing engine", tags: ["AI 工具", "本地大模型"] };
+  const retrieval = { ...base, name: "RAGFlow", slug: "ragflow", summary: "文档检索", description: "open source processing engine", tags: ["AI 工具", "笔记与知识库", "本地大模型"] };
   const peer = { ...image, name: "SD", slug: "sd", summary: "文生图和图生图" };
   assert.deepEqual(rankAlternativeCandidates(image, [retrieval, peer]).map(r => r.entry.slug), ["sd"]);
   const desktop = { ...base, name: "Remote", slug: "remote", summary: "远程桌面", tags: ["远程控制", "命令行工具"] };
