@@ -6,6 +6,17 @@ import {
   type AlternativeCandidateInput,
 } from "../apps/web/server/catalog-queries.ts";
 
+import { parseVerdicts } from "../packages/worker-core/src/alternative-review.ts";
+
+it("requires one explicit directional verdict per submitted pair", () => {
+  const items = [{ source: 1, target: 2, original: "a", candidate: "b" }];
+  const v = { task: "video download", decision: "same" };
+  assert.deepEqual(parseVerdicts(items, JSON.stringify({ 0: v })), [{ source: 1, target: 2, ...v }]);
+  for (const raw of [{}, { 1: v }, { 0: v, 1: v }, { 0: { ...v, decision: "yes" } }]) {
+    assert.throws(() => parseVerdicts(items, JSON.stringify(raw)));
+  }
+});
+
 const maigret: AlternativeCandidateInput = {
   slug: "maigret",
   name: "Maigret",

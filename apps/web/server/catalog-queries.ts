@@ -773,7 +773,7 @@ export async function querySoftwareDetail(
   };
 }
 
-export const ALTERNATIVE_RANK_VERSION = "alt-v2";
+export const ALTERNATIVE_RANK_VERSION = "alt-v3";
 
 const GENERIC_RELATED_TAGS = new Set([
   "AI 工具", "本地大模型", "命令行工具", "自托管平台", "GPU 加速", "AI 智能体", "MCP 服务",
@@ -938,6 +938,17 @@ export function rankAlternativeCandidates<T extends AlternativeCandidateInput>(
     .slice(0, limit);
 }
 
+export function alternativeTargets<T extends AlternativeCandidateInput & { id: number }>(item: T, peers: T[]) {
+  const tags = new Set(item.tags?.filter(t => !GENERIC_RELATED_TAGS.has(t)));
+  const pool = peers.filter(p => p.category === item.category || p.tags?.some(t => tags.has(t)));
+  const ranked = rankAlternativeCandidates(item, pool, { limit: pool.length });
+  const ids = new Set(ranked.slice(0, 6).map(r => r.entry.id));
+  for (const platform of ["windows", "macos", "linux", "android", "ios"]) {
+    for (const r of ranked.filter(r => supportsPlatform(r.entry, platform)).slice(0, 5)) ids.add(r.entry.id);
+  }
+  return [...ids];
+}
+
 export async function querySoftwareAlternatives(
   item: Software,
   options: { limit?: number; locale?: SupportedLocale; platform?: string } = {},
@@ -955,6 +966,8 @@ export async function querySoftwareAlternatives(
   const eligible = and(
     eq(software.published, true),
     ne(software.slug, item.slug),
+    sql`EXISTS (SELECT 1 FROM alternative_reviews ar
+      WHERE ar.source_id = ${item.id} AND ar.target_id = ${software.id} AND ar.decision = 'same')`,
     or(
       specificTags.length ? arrayOverlaps(software.tags, specificTags) : undefined,
       eq(software.category, item.category),
@@ -985,7 +998,7 @@ export async function querySoftwareAlternatives(
   const items = ranked.flatMap(({ entry, reasonCodes: codes }) => {
     const row = winners.find(w => w.slug === entry.slug);
     if (!row) return [];
-    reasonCodes[entry.slug] = codes;
+    reasonCodes[entry.slug] = [...codes, "ai_same_task"];
     return [localizeListRow(row, locale)];
   });
   return {

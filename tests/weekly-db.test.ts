@@ -735,6 +735,22 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
       globalThis.fetch = savedFetch;
       process.env = originalEnv;
     }
+    const source = boundDraft!.id;
+    const target = approvedBody.softwareId;
+    const postReview = (path: string, data: object) => workerApi.request("/alternative-reviews/" + path,
+      { method: "POST", headers: authHeaders, body: JSON.stringify(data) });
+    assert.equal((await workerApi.request("/alternative-reviews/claim", { method: "POST" })).status, 401);
+    await client`INSERT INTO alternative_reviews (source_id,target_id) VALUES (${source},${target})`;
+    const claim = await (await postReview("claim", {})).json() as { lease: string; items: unknown[] };
+    assert.equal(claim.items.length, 1);
+    assert.deepEqual((await (await postReview("claim", {})).json() as {items: unknown[]}).items, []);
+    const items = [{ source, target, decision: "same", task: "test" }];
+    const submitPair = async () => (await postReview("result", { lease: claim.lease, items })).json();
+    assert.deepEqual(await submitPair(), { saved: 1 });
+    assert.deepEqual(await submitPair(), { saved: 0 });
+    await client`UPDATE software SET summary='changed task' WHERE id=${source}`;
+    assert.equal((await client`SELECT * FROM alternative_reviews`).length, 0);
+    assert.equal((await postReview("seed", { after: 0 })).status, 200);
     void githubBoardRuns;
     void githubRepositories;
     void weeklyIssues;

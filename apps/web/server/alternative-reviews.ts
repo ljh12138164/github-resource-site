@@ -1,0 +1,64 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { zValidator } from "@hono/zod-validator";
+import { pgClient } from "@openpick/server-core/db";
+import { alternativeTargets, type AlternativeCandidateInput } from "./catalog-queries.ts";
+
+type Row = AlternativeCandidateInput & { id: number; eligible: boolean };
+const result = z.object({
+  lease: z.uuid(),
+  items: z.array(z.object({
+    source: z.int().positive(), target: z.int().positive(),
+    decision: z.enum(["same", "partial", "different", "unknown"]),
+    task: z.string().trim().min(1).max(120),
+  })).min(1).max(8),
+});
+
+export const alternativeReviews = new Hono()
+  .post("/seed", zValidator("json", z.object({ after: z.int().nonnegative() })), async c => {
+    const sql = pgClient();
+    const { after } = c.req.valid("json");
+    const rows = await sql<Row[]>`
+      SELECT s.id, s.slug, s.name, s.category, s.tags, s.summary, s.description, s.platform,
+        s.supported_os AS "supportedOs", s.stars, (v.decision='approved' AND r.auto_blocked_at IS NULL) AS eligible
+      FROM software s LEFT JOIN github_repositories r ON r.repo_id=s.github_repo_id
+      LEFT JOIN software_reviews v ON v.id=r.current_review_id AND v.repo_id=r.repo_id
+      WHERE s.published AND (s.id > ${after} OR v.decision='approved') ORDER BY s.id`;
+    const peers = rows.filter(x => x.eligible);
+    const batch = rows.filter(x => x.id > after).slice(0, 80);
+    const pairs = batch.flatMap(x => alternativeTargets(x, peers).map(target_id => ({ source_id: x.id, target_id })));
+    if (pairs.length) await sql`INSERT INTO alternative_reviews ${sql(pairs)} ON CONFLICT DO NOTHING`;
+    return c.json({ next: batch.at(-1)?.id ?? null });
+  })
+  .post("/claim", async c => {
+    const sql = pgClient();
+    const lease = crypto.randomUUID();
+    const items = await sql`
+      WITH pending AS (
+        SELECT a.source_id, a.target_id FROM alternative_reviews a
+        JOIN software s ON s.id=a.source_id AND s.published
+        JOIN software t ON t.id=a.target_id AND t.published
+        WHERE a.decision IS NULL AND a.due_at<=now()
+        ORDER BY a.frozen_rank NULLS LAST, a.due_at, a.source_id, a.target_id
+        LIMIT 8 FOR UPDATE OF a SKIP LOCKED
+      ), claimed AS (
+        UPDATE alternative_reviews a SET lease=${lease}, due_at=now()+interval '5 minutes'
+        FROM pending p WHERE (a.source_id,a.target_id)=(p.source_id,p.target_id)
+        RETURNING a.source_id,a.target_id
+      )
+      SELECT s.id AS source,t.id AS target,
+        left(s.name,60) || ' ' || left(coalesce(nullif(s.summary,''),s.description,''),130) AS original,
+        left(t.name,60) || ' ' || left(coalesce(nullif(t.summary,''),t.description,''),130) AS candidate
+      FROM claimed a JOIN software s ON a.source_id=s.id JOIN software t ON a.target_id=t.id`;
+    return c.json({ lease, items });
+  })
+  .post("/result", zValidator("json", result), async c => {
+    const sql = pgClient();
+    const { lease, items } = c.req.valid("json");
+    const rows = await sql`
+      UPDATE alternative_reviews a SET decision=x.decision, task=x.task, reviewed_at=now(), lease=NULL
+      FROM jsonb_to_recordset(${sql.json(items)}::jsonb) AS x(source int,target int,decision text,task text)
+      WHERE a.lease=${lease} AND a.due_at>now() AND a.decision IS NULL
+        AND a.source_id=x.source AND a.target_id=x.target RETURNING a.source_id`;
+    return c.json({ saved: rows.length });
+  });

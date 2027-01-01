@@ -1,4 +1,5 @@
 import { pollSubmissionNotices } from "./submission-mail.ts";
+import { alternativeReviews } from "./alternative-reviews.ts";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -207,6 +208,7 @@ function scheduleWorkerStateCacheSweep(): void {
 
 export const workerApi = new Hono()
   .use("*", workerAuth)
+  .route("/alternative-reviews", alternativeReviews)
   .use("*", async (c, next) => {
     await next();
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
