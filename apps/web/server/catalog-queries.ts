@@ -776,6 +776,7 @@ export async function querySoftwareDetail(
 export const ALTERNATIVE_RANK_VERSION = "alt-v2";
 
 const GENERIC_RELATED_TAGS = new Set([
+  "AI 工具", "本地大模型", "命令行工具", "自托管平台", "GPU 加速", "AI 智能体", "MCP 服务",
   "开发工具",
   "终端命令行",
   "系统工具",
@@ -790,9 +791,12 @@ const GENERIC_RELATED_TAGS = new Set([
 ]);
 
 const SUBDOMAIN_SIGNALS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["image-generation", /文生图|图生图|生成图像|图像生成|image generation|stable diffusion/i],
+  ["video-download", /视频下载|下载视频|video downloader|download videos/i],
+  ["coding-assistant", /编程助手|编程代理|代码助手|coding (agent|assistant)/i],
   ["osint", /\b(osint|username|usernames|account lookup|social media accounts?|dossier|sherlock|maigret)\b|账号信息|用户名/i],
   ["dns", /\bdns\b|域名解析|nameserver/i],
-  ["cloud-red-team", /\b(aws|azure|gcp|kubernetes|terraform|cloud security|attack simulation|red[- ]?team|mitre)\b|云安全|攻击模拟|红队/i],
+  ["cloud-red-team", /\b(attack simulation|adversarial emulation|red[- ]?team)\b|攻击模拟|红队/i],
   ["password-manager", /\b(password|vault|passkey|totp|2fa|bitwarden|keepass|1password)\b|密码管理|口令/i],
 ];
 
@@ -896,8 +900,7 @@ export function rankAlternativeCandidates<T extends AlternativeCandidateInput>(
 
     // Require concrete purpose evidence: either a specific tag + non-empty signal, or >=2 purpose tokens.
     const hasPurposeEvidence =
-      sharedSpecificTags.length >= 2 ||
-      (sharedSpecificTags.length === 1 && (sharedPurposeTokens >= 1 || sharedSubdomains.length >= 1)) ||
+      (sharedSpecificTags.length >= 1 && sharedPurposeTokens >= 1) ||
       (sourceSpecific.size === 0 && sharedPurposeTokens >= 2) ||
       sharedSubdomains.length >= 1;
     if (!hasPurposeEvidence) continue;
