@@ -6,7 +6,7 @@ import {
   type AlternativeCandidateInput,
 } from "../apps/web/server/catalog-queries.ts";
 
-import { parseVerdicts } from "../packages/worker-core/src/alternative-review.ts";
+import { parseVerdicts, passesCheck } from "../packages/worker-core/src/alternative-review.ts";
 
 it("requires one explicit directional verdict per submitted pair", () => {
   const items = [{ source: 1, target: 2, original: "a", candidate: "b" }];
@@ -15,6 +15,16 @@ it("requires one explicit directional verdict per submitted pair", () => {
   for (const raw of [{}, { 1: v }, { 0: v, 1: v }, { 0: { ...v, decision: "yes" } }]) {
     assert.throws(() => parseVerdicts(items, JSON.stringify(raw)));
   }
+});
+
+it("requires independent confirmation of both platform and task", () => {
+  const check = (environment: string, replacement: string) => passesCheck(JSON.stringify({
+    originalTask: "download", candidateTask: "download", environment, replacement,
+  }));
+  assert.ok(check("compatible", "direct"));
+  assert.ok(!check("incompatible", "direct"));
+  assert.ok(!check("compatible", "incomplete"));
+  assert.ok(!check("unclear", "direct"));
 });
 
 const maigret: AlternativeCandidateInput = {

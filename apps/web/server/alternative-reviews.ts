@@ -39,7 +39,7 @@ export const alternativeReviews = new Hono()
         JOIN software s ON s.id=a.source_id AND s.published
         JOIN software t ON t.id=a.target_id AND t.published
         WHERE a.decision IS NULL AND a.due_at<=now()
-        ORDER BY a.frozen_rank NULLS LAST, a.due_at, a.source_id, a.target_id
+        ORDER BY CASE WHEN a.frozen_rank=0 THEN 6 ELSE a.frozen_rank END NULLS LAST, a.due_at, a.source_id, a.target_id
         LIMIT 8 FOR UPDATE OF a SKIP LOCKED
       ), claimed AS (
         UPDATE alternative_reviews a SET lease=${lease}, due_at=now()+interval '5 minutes'
@@ -47,8 +47,8 @@ export const alternativeReviews = new Hono()
         RETURNING a.source_id,a.target_id
       )
       SELECT s.id AS source,t.id AS target,
-        left(s.name,60) || ' ' || left(coalesce(nullif(s.summary,''),s.description,''),130) AS original,
-        left(t.name,60) || ' ' || left(coalesce(nullif(t.summary,''),t.description,''),130) AS candidate
+        left(s.name,60) || ' [' || left(coalesce(nullif(array_to_string(s.supported_os, '/'), ''), s.platform),60) || '] ' || ' ' || left(coalesce(nullif(s.summary,''),s.description,''),130) AS original,
+        left(t.name,60) || ' [' || left(coalesce(nullif(array_to_string(t.supported_os, '/'), ''), t.platform),60) || '] ' || ' ' || left(coalesce(nullif(t.summary,''),t.description,''),130) AS candidate
       FROM claimed a JOIN software s ON a.source_id=s.id JOIN software t ON a.target_id=t.id`;
     return c.json({ lease, items });
   })
