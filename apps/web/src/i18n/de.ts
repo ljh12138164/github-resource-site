@@ -506,6 +506,15 @@ export const de: TranslationDictionary = {
     streamInterrupted: "Verbindung unterbrochen; Antwort möglicherweise unvollständig.",
     networkError: "Netzwerkfehler oder Verbindungsabbruch. Bitte erneut versuchen.",
   },
+  resources: {
+    title: "Entwicklertools und Nachrichten",
+    tools: "Online-Entwicklertools",
+    token: "KI-Textwerkzeuge",
+    cloud: "VPS- und GPU-Preise vergleichen",
+    price: "KI-Abos vergleichen",
+    status: "KI-Dienste und Störungen",
+    news: "Techniknachrichten",
+  },
   about: {
     title: "Über SoftRack & Open-Source-Grundsätze",
     intro:

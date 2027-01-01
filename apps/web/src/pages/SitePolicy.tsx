@@ -1,3 +1,4 @@
+import { RelatedResources } from "../components/RelatedResources.tsx";
 import { ArrowLeft, FileCheck2, GitBranch, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -56,10 +57,10 @@ export default function SitePolicy() {
         </article>
       </div>
 
+      <RelatedResources />
+
       <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-ink-faint text-xs text-ink-muted">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <a href="https://cloud.ljhboard.cn/" className="underline underline-offset-2 hover:text-ink">CloudTape</a>
-          <a href="https://price.ljhboard.cn/" className="underline underline-offset-2 hover:text-ink">PriceTape</a>
           <a href="https://github.com/ljh12138164" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink">GitHub</a>
         </div>
         <Link

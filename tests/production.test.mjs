@@ -171,7 +171,10 @@ test("Nitro production serves React and routes validated Hono RPC", { timeout: 3
   assert.match(html, /name="baidu-site-verification" content="codeva-iemohIq8PX"/);
   assert.match(html, /LocalSend/);
   const footer = html.match(/<footer\b[^>]*>.*?<\/footer>/s)?.[0] ?? "";
-  assert.match(footer, /href="https:\/\/beian\.miit\.gov\.cn\/"[^>]*>浙ICP备2026067260号-1<\/a>/);
+  assert.doesNotMatch(footer, /beian\.miit\.gov\.cn|浙ICP备/);
+  for (const site of ["tools", "token", "cloud", "price", "status", "news"]) {
+    assert.ok(html.includes(`href="https://${site}.ljhboard.cn/"`));
+  }
   assert.doesNotMatch(footer, /href="https:\/\/(?:blog|token)\.ljhboard\.cn\//);
   assert.match(footer, /href="\/rss\.xml"/);
   assert.match(footer, /href="\/llms\.txt"/);

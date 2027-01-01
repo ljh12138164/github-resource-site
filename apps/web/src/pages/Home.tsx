@@ -1,3 +1,4 @@
+import { RelatedResources } from "../components/RelatedResources.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -867,6 +868,9 @@ export default function Home({ onOpenCommandSearch }: HomeProps) {
           </div>
         </div>
       </section>
+      <div className="max-w-[1120px] mx-auto px-6 max-[720px]:px-4 pb-12">
+        <RelatedResources />
+      </div>
     </div>
   );
 }

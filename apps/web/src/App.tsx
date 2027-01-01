@@ -431,7 +431,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
     { label: t("footer.rss"), href: rssHref, external: false },
     { label: t("footer.llmsIndex"), href: llmsHref, external: false },
     { label: "MCP", href: "/mcp-guide.html", external: false },
-    { label: "浙ICP备2026067260号-1", href: "https://beian.miit.gov.cn/", external: true },
+    ...(isZh ? [{ label: "浙ICP备2026067260号-1", href: "https://beian.miit.gov.cn/", external: true }] : []),
   ] as const;
 
   const catalogPageObj = lazyPages.find((p) => p.route === "catalog")!;

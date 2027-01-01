@@ -505,6 +505,15 @@ export const ko: TranslationDictionary = {
     streamInterrupted: "연결이 중단되어 응답이 불완전할 수 있습니다.",
     networkError: "네트워크 오류 또는 연결이 끊어졌습니다. 다시 시도해 주세요.",
   },
+  resources: {
+    title: "개발 도구와 뉴스",
+    tools: "온라인 개발 도구",
+    token: "AI 글쓰기 도구",
+    cloud: "VPS 및 GPU 가격 비교",
+    price: "AI 구독 요금 비교",
+    status: "AI 서비스 상태 및 장애 이력",
+    news: "기술 뉴스와 동향",
+  },
   about: {
     title: "SoftRack 소개 및 오픈소스 정책",
     intro:

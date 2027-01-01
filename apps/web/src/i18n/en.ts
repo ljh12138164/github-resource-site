@@ -510,6 +510,15 @@ export const en = {
     streamInterrupted: "Connection interrupted; the response may be incomplete.",
     networkError: "Network error or interrupted connection. Please try again.",
   },
+  resources: {
+    title: "Developer tools and news",
+    tools: "Online developer tools",
+    token: "AI writing tools",
+    cloud: "Compare VPS and GPU prices",
+    price: "Compare AI subscriptions",
+    status: "AI service status and outages",
+    news: "Tech news and trends",
+  },
   about: {
     title: "About SoftRack & Open-Source Statement",
     intro:

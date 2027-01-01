@@ -506,6 +506,15 @@ export const es: TranslationDictionary = {
     streamInterrupted: "Conexión interrumpida; la respuesta puede estar incompleta.",
     networkError: "Error de red o conexión interrumpida. Inténtalo de nuevo.",
   },
+  resources: {
+    title: "Herramientas y noticias para desarrolladores",
+    tools: "Herramientas de desarrollo en línea",
+    token: "Redacción con IA",
+    cloud: "Precios de VPS y GPU",
+    price: "Comparador de suscripciones de IA",
+    status: "Estado e incidentes de servicios de IA",
+    news: "Noticias de tecnología",
+  },
   about: {
     title: "Acerca de SoftRack y Política Open Source",
     intro:

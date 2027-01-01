@@ -504,6 +504,15 @@ export const ja: TranslationDictionary = {
     streamInterrupted: "接続が中断されました。回答が途切れている可能性があります。",
     networkError: "ネットワークエラーまたは接続中断です。再度お試しください。",
   },
+  resources: {
+    title: "開発ツールとニュース",
+    tools: "オンライン開発ツール",
+    token: "AI 文章作成ツール",
+    cloud: "VPS・GPU 料金比較",
+    price: "AI サブスク料金比較",
+    status: "AI サービスの稼働状況と障害履歴",
+    news: "テクノロジーニュース",
+  },
   about: {
     title: "SoftRack について & 収録ポリシー",
     intro:

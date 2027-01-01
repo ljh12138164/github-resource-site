@@ -502,6 +502,15 @@ export const zh: TranslationDictionary = {
     streamInterrupted: "连接已中断，回复可能不完整。",
     networkError: "网络异常或连接已中断，请稍后重试。",
   },
+  resources: {
+    title: "开发者常用工具与资讯",
+    tools: "在线开发工具",
+    token: "AI 文本处理",
+    cloud: "VPS 与 GPU 比价",
+    price: "AI 订阅比价",
+    status: "AI 服务状态与故障记录",
+    news: "科技新闻与今日热点",
+  },
   about: {
     title: "软架 SoftRack 收录原则与下载校验说明",
     intro:
