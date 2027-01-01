@@ -584,8 +584,12 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     }));
     await db().insert(software).values(bulkValues);
     await db().update(software).set({ published: true }).where(eq(software.id, approvedBody.softwareId));
+    assert.deepEqual(await queryRelatedSoftware({ ...repub!, tags: ["文件传输"] } as never, 6, "en"), []);
+    await client`INSERT INTO alternative_reviews (source_id,target_id,decision)
+      SELECT ${repub!.id},id,'same' FROM software WHERE slug=${slugB}`;
     const related = await queryRelatedSoftware({ ...repub!, tags: ["文件传输"] } as never, 6, "en");
     assert.deepEqual(related.map((r) => r.slug), [slugB]);
+    await client`DELETE FROM alternative_reviews WHERE source_id=${repub!.id}`;
 
     // Review regressions (migration 029 & worker-api):
     // 1. Wide discover with a brand-new githubRepoId and NO review succeeds (no FK 23503) and sets first_published_at.
