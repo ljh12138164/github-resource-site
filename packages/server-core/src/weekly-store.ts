@@ -90,7 +90,7 @@ export interface ClaimedWeeklyJob {
   serverTime: string;
 }
 
-export async function enqueueSubmission(repoId: string, fullName: string) {
+export async function enqueueSubmission(repoId: string, fullName: string, email?: string) {
   return db().transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('openpick-submission'))`);
     const [known] = await tx.execute(sql`
@@ -118,6 +118,9 @@ export async function enqueueSubmission(repoId: string, fullName: string) {
       kind: "review", status: "queued", dueAt: sql`now()`, nextAttemptAt: sql`now()`, attemptLimit: 3,
       payload: { repoId, fullName, source: "submission", policyVersion: REVIEW_POLICY_VERSION, boundSoftwareId: null },
     });
+    if (email) {
+      await tx.execute(sql`INSERT INTO submission_notices (repo_id, email) VALUES (${repoId}::bigint, ${email})`);
+    }
     return "queued";
   });
 }

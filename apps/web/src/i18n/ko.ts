@@ -61,6 +61,7 @@ export const ko: TranslationDictionary = {
     switchLanguage: "언어를 {{language}}(으)로 변경",
   },
   footer: {
+    noticeEmail: "이메일(선택) · 등록 알림 전용, 최대 30일 보관",
     suggest: "공개 저장소 추천",
     submit: "제출",
     queued: "자동 검토 대기 중",

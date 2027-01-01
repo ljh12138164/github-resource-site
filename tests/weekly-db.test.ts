@@ -702,6 +702,39 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     assert.equal(submitted?.payload.repoId, "9912345678");
     await client`INSERT INTO github_path_bans (normalized_path) VALUES ('demo/blocked')`;
     assert.equal(await enqueueSubmission("9912345679", "demo/blocked"), "existing");
+    const { deliverNotice } = await import("../apps/web/server/submission-mail.ts");
+    const savedFetch = globalThis.fetch;
+    const originalEnv = process.env;
+    let sent = 0;
+    try {
+      process.env = { ...originalEnv, RESEND_API_KEY: "fake", RESEND_FROM: "test@example.org", RESEND_FREE_ONLY_CONFIRMED: "false" };
+      globalThis.fetch = (async (url, init) => {
+        assert.equal(url, "https://api.resend.com/emails");
+        const body = JSON.parse(String(init?.body));
+        assert.deepEqual(body.to, ["user@example.org"]);
+        assert.match(body.text, /software\/wk-bound-draft/);
+        sent++;
+        return Response.json({ id: "test" });
+      }) as typeof fetch;
+      await client`INSERT INTO submission_notices (repo_id,email) VALUES (${boundDraftRepoId}::bigint,'user@example.org')`;
+      await deliverNotice();
+      assert.equal(sent, 0);
+      process.env.RESEND_FREE_ONLY_CONFIRMED = "true";
+      await client`UPDATE software SET published=false WHERE id=${boundDraft!.id}`;
+      await deliverNotice();
+      assert.equal(sent, 0);
+      await client`UPDATE software SET published=true WHERE id=${boundDraft!.id}`;
+      await client`INSERT INTO submission_mail_attempts SELECT now() FROM generate_series(1,100)`;
+      await deliverNotice();
+      assert.equal(sent, 0);
+      await client`DELETE FROM submission_mail_attempts`;
+      await Promise.all([deliverNotice(), deliverNotice()]);
+      assert.equal(sent, 1);
+      assert.equal((await client`SELECT * FROM submission_notices`).length, 0);
+    } finally {
+      globalThis.fetch = savedFetch;
+      process.env = originalEnv;
+    }
     void githubBoardRuns;
     void githubRepositories;
     void weeklyIssues;

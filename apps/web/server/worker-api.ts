@@ -1,3 +1,4 @@
+import { pollSubmissionNotices } from "./submission-mail.ts";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -1290,6 +1291,7 @@ export const workerApi = new Hono()
       return undefined;
     }),
     async (c) => {
+      pollSubmissionNotices();
       const job = await claimWeeklyJob(c.req.valid("json").kinds);
       return c.json({ serverTime: new Date().toISOString(), jobs: job ? [job] : [] }, 200);
     },

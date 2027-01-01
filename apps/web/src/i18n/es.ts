@@ -61,6 +61,7 @@ export const es: TranslationDictionary = {
     switchLanguage: "Cambiar idioma a {{language}}",
   },
   footer: {
+    noticeEmail: "Correo opcional · Solo aviso de publicación, máximo 30 días",
     suggest: "Sugerir repositorio público",
     submit: "Enviar",
     queued: "En cola para revisión automática",

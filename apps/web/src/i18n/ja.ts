@@ -61,6 +61,7 @@ export const ja: TranslationDictionary = {
     switchLanguage: "言語を {{language}} に切り替え",
   },
   footer: {
+    noticeEmail: "メール（任意）· 掲載通知のみ、最長30日保存",
     suggest: "公開リポジトリを推薦",
     submit: "送信",
     queued: "自動審査待ちです",

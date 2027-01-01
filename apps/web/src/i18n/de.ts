@@ -61,6 +61,7 @@ export const de: TranslationDictionary = {
     switchLanguage: "Sprache auf {{language}} umstellen",
   },
   footer: {
+    noticeEmail: "E-Mail (optional) · Nur zur Aufnahmebestätigung, maximal 30 Tage gespeichert",
     suggest: "Öffentliches Repository vorschlagen",
     submit: "Senden",
     queued: "Zur automatischen Prüfung vorgemerkt",

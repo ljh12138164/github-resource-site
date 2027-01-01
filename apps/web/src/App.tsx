@@ -716,6 +716,7 @@ export default function App({
 
 function RepositorySubmission() {
   const { t } = useTranslation();
+  const [canNotify, setCanNotify] = useState(false);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState("");
   return (
@@ -723,12 +724,14 @@ function RepositorySubmission() {
       event.preventDefault();
       if (sending) return;
       const form = event.currentTarget;
-      const url = new FormData(form).get("url");
+      const fields = new FormData(form);
+      const url = fields.get("url");
+      const email = String(fields.get("email") ?? "").trim();
       setSending(true);
       setMessage("");
       try {
         const res = await fetch("/api/submissions", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, email }),
         });
         if (res.ok) {
           setMessage(res.status === 202 ? t("footer.queued") : t("footer.existing"));
@@ -742,8 +745,18 @@ function RepositorySubmission() {
       }
     }}>
       <label className="font-bold text-ink" htmlFor="repo-url">{t("footer.suggest")}</label>
+      {canNotify && (
+        <label className="flex flex-col gap-1 text-ink-muted">
+          {t("footer.noticeEmail")}
+          <input name="email" type="email" autoComplete="email" maxLength={254} disabled={sending}
+            className="min-w-0 rounded border border-ink-faint bg-paper px-2 py-2 text-ink" />
+        </label>
+      )}
       <div className="flex gap-2">
-        <input id="repo-url" name="url" type="url" required maxLength={170} disabled={sending}
+        <input onFocus={() => {
+          if (!canNotify) void fetch("/api/submissions/options").then(r => r.json())
+            .then(data => setCanNotify(data.email === true)).catch(() => {});
+        }} id="repo-url" name="url" type="url" required maxLength={170} disabled={sending}
           className="min-w-0 flex-1 rounded border border-ink-faint bg-paper px-2 py-2"
           placeholder="https://github.com/owner/repo" />
         <button type="submit" disabled={sending} className="rounded bg-ink px-3 text-paper disabled:opacity-50">

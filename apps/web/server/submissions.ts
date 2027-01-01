@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { noticesEnabled } from "./submission-mail.ts";
 import type { Context } from "hono";
 import { enqueueSubmission } from "@openpick/server-core/weekly-store";
 
@@ -25,6 +27,9 @@ export async function submitRepository(c: Context) {
   const body = await c.req.json().catch(() => null);
   const path = githubPath(body?.url);
   if (!path) return c.json({}, 400);
+  const email = body.email === undefined ? "" : body.email;
+  if (email !== "" && !z.email().max(254).safeParse(email).success) return c.json({}, 400);
+  if (email && !noticesEnabled()) return c.json({}, 503);
   if (!allow(c.req.header("x-real-ip") ?? "unknown", Date.now())) return c.json({}, 429);
   const response = await fetch(`https://api.github.com/repos/${path}`, {
     headers: { "User-Agent": "OpenPick-submissions" }, redirect: "manual", signal: AbortSignal.timeout(8000),
@@ -36,7 +41,7 @@ export async function submitRepository(c: Context) {
       repo.private !== false || repo.visibility !== "public" || repo.disabled || repo.archived || repo.fork) {
     return c.json({}, 422);
   }
-  const status = await enqueueSubmission(String(repo.id), repo.full_name);
+  const status = await enqueueSubmission(String(repo.id), repo.full_name, email);
   if (status === "busy") return c.json({}, 429);
   return c.json({ status }, status === "queued" ? 202 : 200);
 }

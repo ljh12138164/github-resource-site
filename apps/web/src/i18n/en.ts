@@ -65,6 +65,7 @@ export const en = {
     switchLanguage: "Switch language to {{language}}",
   },
   footer: {
+    noticeEmail: "Email (optional) · Listing notice only, retained up to 30 days",
     suggest: "Suggest a public repository",
     submit: "Submit",
     queued: "Queued for automatic review",

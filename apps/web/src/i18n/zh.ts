@@ -61,6 +61,7 @@ export const zh: TranslationDictionary = {
     switchLanguage: "切换语言为 {{language}}",
   },
   footer: {
+    noticeEmail: "邮箱（选填）· 仅用于收录通知，最多保留 30 天",
     suggest: "提交公开仓库",
     submit: "提交",
     queued: "已加入自动审核队列",

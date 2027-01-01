@@ -16,6 +16,11 @@ test("anonymous repository submissions only accept canonical public GitHub paths
     const res = await app.request("/api/submissions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
     assert.equal(res.status, 400);
   }
+  const badEmail = await app.request("/api/submissions", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: "https://github.com/a/b", email: "not-an-email" }),
+  });
+  assert.equal(badEmail.status, 400);
   const allow = submissionLimiter();
   for (let i = 0; i < 5; i++) assert.ok(allow("a", 0));
   assert.equal(allow("a", 0), false);
