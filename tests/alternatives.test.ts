@@ -29,7 +29,7 @@ it("isolates each pair and requires agreement in a second context", async (t) =>
   await assert.rejects(run());
 });
 
-import { sharedTask } from "../apps/web/server/alternative-tasks.ts";
+import { sharedTask, inferredTask, inferTasks } from "../apps/web/server/alternative-tasks.ts";
 import { alternativeTargets } from "../apps/web/server/catalog-queries.ts";
 
 it("recalls primary tasks across categories without crossing platforms or including the source", () => {
@@ -166,4 +166,13 @@ it("requires a common use case beyond AI, local models, CLI or hosting", () => {
   const desktop = { ...base, name: "Remote", slug: "remote", summary: "远程桌面", tags: ["远程控制", "命令行工具"] };
   const chat = { ...base, name: "Chat", slug: "chat", summary: "远程桌面消息通知", tags: ["命令行工具", "即时通讯"] };
   assert.deepEqual(rankAlternativeCandidates(desktop, [chat]), []);
+});
+
+it("recalls unseen software from review evidence with platform and task guards", () => {
+  const a = { slug: "new-reader", platform: "Windows", keys: inferTasks({ slug: "new-reader", evidence: "阅读 EPUB 文件" }) };
+  const b = { slug: "other-reader", platform: "Windows", keys: inferTasks({ slug: "other-reader", summary: "电子书阅读器" }) };
+  assert.equal(inferredTask(a,b), "auto:阅读电子书");
+  assert.equal(inferredTask(a,{ ...b, platform: "Android" }), undefined);
+  assert.equal(inferredTask(a,a), undefined);
+  assert.deepEqual(inferTasks({ slug: "server", summary: "自托管音乐服务器，播放本地音乐" }), []);
 });

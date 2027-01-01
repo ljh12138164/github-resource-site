@@ -59,3 +59,56 @@ export function sharedTask(a: Tool, b: Tool) {
   if (task && platforms(a).some(os => platforms(b).includes(os))) return task;
   return undefined;
 }
+
+
+// Require a concrete operation in the summary or in the Mac review evidence.
+const operations: [string, RegExp][] = [
+  ["管理剪贴板历史", /剪贴板管理|剪贴板工具|剪贴板历史/i],
+  ["阅读电子书", /电子书阅读|EPUB 阅读|阅读 EPUB|阅读电子书|电子书软件/i],
+  ["播放 YouTube Music", /YouTube Music/i],
+  ["收发电子邮件", /邮件客户端|电子邮件客户端|邮箱客户端/i],
+  ["绘制界面原型", /UI 设计|界面设计|原型设计|设计原型|设计界面原型/i],
+  ["构建 AI 工作流", /AI 工作流|Agentic 工作流/i],
+  ["转发多模型 API", /大模型.{0,6}网关|LLM.{0,6}网关|AI.{0,6}网关/i],
+  ["录音转写会议纪要", /AI 会议|会议记录工具|会议纪要工具|会议笔记工具/i],
+  ["编辑代码", /代码编辑器/i],
+  ["管理桌面代理节点", /代理客户端|Mihomo 内核|Clash Meta 图形/i],
+  ["播放本地音乐", /本地音乐|本地.{0,3}播放音乐|离线音乐播放器|本地优先的开源音乐播放器/i],
+  ["快速启动桌面应用", /应用启动器|桌面启动器/i],
+  ["编写个人笔记", /本地笔记应用|层级笔记|Markdown 笔记应用|跨平台笔记应用|个人知识管理/i],
+  ["编程代理修改代码", /命令行编程代理|开源 AI 编程代理|开源编码智能体|开源 AI 编程助手|终端作为编码|终端.{0,8}代码辅助|作为 AI 编码代理/i],
+  ["抓取网页", /网页抓取|网页采集|抓取网页/i],
+  ["检索用户名关联账号", /用户名.{0,12}(账号|账户|社交|平台)/i],
+  ["监控服务器资源", /服务器监控|主机监控|基础设施监控|监控服务器/i],
+  ["生成图片", /文生图|图生图/i],
+  ["转换语音为文字", /语音转文字|语音转写|离线语音识别/i],
+  ["管理 SSH 连接", /SSH 客户端|SSH 终端|SSH 连接/i],
+  ["管理数据库", /数据库客户端|SQL 客户端|数据库管理工具/i],
+  ["编辑 Markdown 文档", /Markdown 编辑器/i],
+  ["录制屏幕", /屏幕录制工具|录屏工具|录屏应用/i],
+  ["下载多站视频", /多站下载|多站点视频下载|桌面视频下载|跨平台视频下载工具|多网站视频下载/i],
+  ["识别图片文字", /OCR 引擎|OCR 工具|光学字符识别/i],
+  ["调试 HTTP API", /API 客户端|API 调试|API 开发与调试/i],
+  ["管理游戏库", /整合 Epic|Epic、GOG/i],
+  ["编排多代理开发", /多代理并行|编码代理编排/i],
+  ["跨设备传文件", /跨设备传文件|本地文件传输/i],
+  ["屏幕亮度调节", /显示器亮度|调节亮度/i],
+  ["绘制流程图", /绘制流程图|流程图绘制/i],
+  ["知识库问答", /知识库问答|导入文档后进行对话|文档问答|RAG 引擎/i],
+];
+
+export function inferTasks(tool: Tool & { summary?: string | null; evidence?: string | null }) {
+
+  const text = (tool.summary ?? "").slice(0, 60) + " " + (tool.evidence ?? "").slice(0, 65);
+  if (/专用|固件|音乐库服务器|自托管音乐服务器|AREC 文件|持久 Bot|终端优先 AI|桌面端运维|多人设计画布|多角色剧本|会议笔记应用|兼容运行时|Figma 桌面|Spotify 客户端|桌面宠物|多设备同步剪贴板|自托管本地音乐|本地音乐生成|Markdown 笔记、电子书|Gmail 桌面化|游戏移植|音箱|第三方网易云|代码解释器/.test(text)) return [];
+  return operations.filter(([, pattern]) => pattern.test(text)).map(([task]) => task);
+}
+
+export function inferredTask(a: Tool & { keys: string[] }, b: Tool & { keys: string[] }) {
+  // Preserve specialized workflows that a generic task match loses.
+  if (["edgemark", "note-gen", "notesnook", "soranix", "netdata", "tidemail"].includes(a.slug)) return;
+  if ((tasks.has(a.slug) && tasks.has(b.slug)) || a.slug === b.slug || !a.keys.length || !b.keys.length) return;
+  const task = a.keys.find(k => b.keys.includes(k));
+  if (!task || !platforms(a).some(os => platforms(b).includes(os))) return;
+  return "auto:" + task;
+}

@@ -1,11 +1,11 @@
-import { sharedTask } from "./alternative-tasks.ts";
+import { sharedTask, inferTasks, inferredTask } from "./alternative-tasks.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import { pgClient } from "@openpick/server-core/db";
 import { alternativeTargets, type AlternativeCandidateInput } from "./catalog-queries.ts";
 
-type Row = AlternativeCandidateInput & { id: number; eligible: boolean };
+type Row = AlternativeCandidateInput & { id: number; eligible: boolean; evidence: string | null };
 const result = z.object({
   lease: z.uuid(),
   items: z.array(z.object({
@@ -21,17 +21,26 @@ export const alternativeReviews = new Hono()
     const { after } = c.req.valid("json");
     const rows = await sql<Row[]>`
       SELECT s.id, s.slug, s.name, s.category, s.tags, s.summary, s.description, s.platform,
-        s.supported_os AS "supportedOs", s.stars, (v.decision='approved' AND r.auto_blocked_at IS NULL) AS eligible
+        s.supported_os AS "supportedOs", s.stars, v.facts #>> '{utilityEvidence,task}' AS evidence, (v.decision='approved' AND r.auto_blocked_at IS NULL) AS eligible
       FROM software s LEFT JOIN github_repositories r ON r.repo_id=s.github_repo_id
       LEFT JOIN software_reviews v ON v.id=r.current_review_id AND v.repo_id=r.repo_id
       WHERE s.published AND (s.id > ${after} OR v.decision='approved') ORDER BY s.id`;
-    const peers = rows.filter(x => x.eligible);
-    const batch = rows.filter(x => x.id > after).slice(0, 80);
-    const byId = new Map(peers.map(p => [p.id, p]));
-    const pairs = batch.flatMap(x => alternativeTargets(x, peers).map(target_id => ({
-      source_id: x.id, target_id, task: sharedTask(x, byId.get(target_id)!) ?? null,
-    })));
-    if (pairs.length) await sql`INSERT INTO alternative_reviews ${sql(pairs)} ON CONFLICT DO NOTHING`;
+    const tools = rows.map(x => ({ ...x, keys: inferTasks(x) }));
+    const peers = tools.filter(x => x.eligible);
+    const batch = tools.filter(x => x.id > after).slice(0, 80);
+    const pairs = batch.flatMap(x => {
+      const ids = new Set(alternativeTargets(x, peers));
+      return peers.flatMap(y => {
+        const task = sharedTask(x, y) ?? inferredTask(x, y);
+        return task || ids.has(y.id) ? [{ source_id: x.id, target_id: y.id, task: task ?? null }] : [];
+      });
+    });
+    if (pairs.length) await sql`
+      INSERT INTO alternative_reviews ${sql(pairs)}
+      ON CONFLICT (source_id, target_id) DO UPDATE
+      SET task=excluded.task, decision=NULL, reviewed_at=NULL, due_at=now()
+      WHERE excluded.task LIKE 'auto:%' AND alternative_reviews.lease IS NULL
+        AND alternative_reviews.task IN ('not_confirmed','task_mismatch')`;
     return c.json({ next: batch.at(-1)?.id ?? null });
   })
   .post("/claim", async c => {

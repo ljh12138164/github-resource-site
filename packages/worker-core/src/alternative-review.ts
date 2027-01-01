@@ -25,7 +25,7 @@ export async function reviewPairs(items: z.infer<typeof pair>[], base: string, t
   for (const { source, target, original, candidate, task } of items) {
     if (task) {
       const ok = await judge("判断两款软件是否都能完成指定任务。以主要功能为准，品牌和附加功能不必相同。只回答 YES 或 NO。",
-        `${original}\n${candidate}\n两者都能${task}吗？`, true);
+        `${original}\n${candidate}\n两者都能${task.replace(/^auto:/, "")}吗？`, true);
       reviewed.push({ source, target, decision: ok ? "same" : "different", task });
       continue;
     }

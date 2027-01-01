@@ -774,7 +774,7 @@ export async function querySoftwareDetail(
   };
 }
 
-export const ALTERNATIVE_RANK_VERSION = "alt-v4";
+export const ALTERNATIVE_RANK_VERSION = "alt-v5";
 
 const GENERIC_RELATED_TAGS = new Set([
   "AI 工具", "本地大模型", "命令行工具", "自托管平台", "GPU 加速", "AI 智能体", "MCP 服务",
@@ -983,6 +983,8 @@ export async function querySoftwareAlternatives(
     )
     .where(eligible));
   const rows = await db().with(approved).select({
+    autoTask: sql<boolean>`EXISTS (SELECT 1 FROM alternative_reviews ar WHERE ar.source_id=${item.id}
+      AND ar.target_id=${software.id} AND ar.task LIKE 'auto:%' AND ar.decision='same')`,
     id: software.id, slug: software.slug, name: software.name, category: software.category,
     tags: software.tags, summary: software.summary, description: software.description,
     platform: software.platform, supportedOs: software.supportedOs, stars: software.stars,
@@ -991,7 +993,7 @@ export async function querySoftwareAlternatives(
   const seen = new Set(ranked.map(x => x.entry.id));
   for (const entry of rows.sort((a, b) => b.stars - a.stars || a.id - b.id)) {
     if (ranked.length >= limit) break;
-    if (seen.has(entry.id) || !sharedTask(item, entry)) continue;
+    if (seen.has(entry.id) || (!entry.autoTask && !sharedTask(item, entry))) continue;
     if (options.platform && !supportsPlatform(entry, options.platform)) continue;
     ranked.push({ entry, score: 0, reasonCodes: ["shared_primary_task"] });
   }
