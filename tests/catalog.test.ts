@@ -235,7 +235,7 @@ test("PostgreSQL catalog: MCP writes, publish, search, download counts and unpub
 test("software detail surfaces related published projects", async (t) => {
   const nowMs = Date.now();
   const prefix = `detail-test-${nowMs}`;
-  const repoIds = [1, 2, 3].map((idx) => String(nowMs * 10 + idx));
+  const repoIds = Array.from({ length: 203 }, (_, idx) => String(nowMs * 1000 + idx));
   t.after(async () => {
     await db().delete(software).where(like(software.slug, `${prefix}-%`));
     await db().delete(githubRepositories).where(inArray(githubRepositories.repoId, repoIds));
@@ -270,7 +270,10 @@ test("software detail surfaces related published projects", async (t) => {
   };
   await db().insert(software).values([
     { ...base, slug: `${prefix}-main`, tags: [`${prefix}-tag`], githubRepoId: repoIds[0] },
-    { ...base, slug: `${prefix}-category`, githubRepoId: repoIds[1] },
+    ...repoIds.slice(3).map((githubRepoId, i) => ({
+      ...base, slug: `${prefix}-noise-${i}`, summary: "Unrelated", stars: 10000, githubRepoId,
+    })),
+    { ...base, slug: `${prefix}-category`, summary: "Unrelated", stars: 999, githubRepoId: repoIds[1] },
     { ...base, slug: `${prefix}-tag`, category: `${prefix}-other`, tags: [`${prefix}-tag`], githubRepoId: repoIds[2] },
     { ...base, slug: `${prefix}-hidden`, published: false },
     { ...base, slug: `${prefix}-unrelated`, category: `${prefix}-other`, stars: 50_000 },
@@ -280,7 +283,19 @@ test("software detail surfaces related published projects", async (t) => {
   assert.equal(response.status, 200);
   if (response.status !== 200) throw new Error("Detail failed");
   const detail = await response.json();
-  assert.deepEqual(detail.related.map(({ slug }) => slug), [`${prefix}-tag`, `${prefix}-category`]);
+  assert.deepEqual(detail.related.map(({ slug }) => slug), [`${prefix}-tag`]);
+  const api = client.api.software[":slug"].alternatives;
+  const param = { slug: `${prefix}-main` };
+  const peer = await api.$get({ param, query: { platform: "windows", lang: "es" } });
+  assert.equal(peer.status, 200);
+  if (peer.status !== 200) throw new Error("Alternatives failed");
+  assert.deepEqual((await peer.json()).items.map(row => row.slug), [`${prefix}-tag`]);
+  const none = await api.$get({ param, query: { platform: "linux" } });
+  assert.equal(none.status, 200);
+  if (none.status !== 200) throw new Error("Empty result failed");
+  assert.deepEqual((await none.json()).items, []);
+  const missing = await api.$get({ param: { slug: `${prefix}-missing` }, query: {} });
+  assert.equal(missing.status, 404);
 });
 
 test("remote worker accepts long READMEs, skips stale summaries and keeps official downloads", async (t) => {

@@ -773,20 +773,188 @@ export async function querySoftwareDetail(
   };
 }
 
-const GENERIC_RELATED_TAGS = new Set(["开发工具", "终端命令行", "系统工具", "效率工具"]);
+export const ALTERNATIVE_RANK_VERSION = "alt-v2";
 
-export async function queryRelatedSoftware(
+const GENERIC_RELATED_TAGS = new Set([
+  "开发工具",
+  "终端命令行",
+  "系统工具",
+  "效率工具",
+  "网络工具",
+  "安全工具",
+  "安全与密码",
+  "开源工具",
+  "桌面应用",
+  "实用工具",
+  "跨平台",
+]);
+
+const SUBDOMAIN_SIGNALS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["osint", /\b(osint|username|usernames|account lookup|social media accounts?|dossier|sherlock|maigret)\b|账号信息|用户名/i],
+  ["dns", /\bdns\b|域名解析|nameserver/i],
+  ["cloud-red-team", /\b(aws|azure|gcp|kubernetes|terraform|cloud security|attack simulation|red[- ]?team|mitre)\b|云安全|攻击模拟|红队/i],
+  ["password-manager", /\b(password|vault|passkey|totp|2fa|bitwarden|keepass|1password)\b|密码管理|口令/i],
+];
+
+const PURPOSE_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "your", "into", "using", "open", "source",
+  "tool", "tools", "app", "apps", "free", "fast", "simple", "easy", "modern", "cross", "platform",
+  "windows", "macos", "linux", "android", "ios", "desktop", "command", "line", "cli", "gui", "api",
+  "github", "software", "project", "utility", "opensource", "based", "support", "supports", "built",
+  "开源", "工具", "软件", "支持", "桌面", "应用", "免费", "跨平台", "系统", "管理",
+]);
+
+export interface AlternativeCandidateInput {
+  slug: string;
+  name: string;
+  category: string;
+  tags?: readonly string[] | null;
+  platform?: string | null;
+  supportedOs?: readonly string[] | null;
+  summary?: string | null;
+  description?: string | null;
+  stars: number;
+}
+
+export interface RankedAlternative<T extends AlternativeCandidateInput> {
+  entry: T;
+  score: number;
+  reasonCodes: string[];
+}
+
+function detectSubdomains(item: AlternativeCandidateInput): Set<string> {
+  const hay = `${item.slug} ${item.name} ${item.summary ?? ""} ${item.description ?? ""} ${(item.tags ?? []).join(" ")}`;
+  const found = new Set<string>();
+  for (const [domain, re] of SUBDOMAIN_SIGNALS) {
+    if (re.test(hay)) found.add(domain);
+  }
+  return found;
+}
+
+function extractPurposeTokens(item: AlternativeCandidateInput): Set<string> {
+  const text = `${item.summary ?? ""} ${item.description ?? ""}`.toLowerCase();
+  const matches = text.match(/[a-z][a-z0-9-]{2,}|[\u4e00-\u9fff]{2,4}/g) ?? [];
+  const tokens = new Set<string>();
+  for (const raw of matches) {
+    if (!PURPOSE_STOP_WORDS.has(raw)) tokens.add(raw);
+  }
+  return tokens;
+}
+
+const platformAliases: Record<string, string> = {
+  win: "windows", win32: "windows", win64: "windows",
+  mac: "macos", osx: "macos", darwin: "macos",
+};
+
+function supportsPlatform(item: AlternativeCandidateInput, requested: string): boolean {
+  const platforms = item.supportedOs?.length ? item.supportedOs : [item.platform ?? ""];
+  return platforms.some((value) =>
+    value.toLowerCase().split(/[^a-z0-9]+/).some((token) => (platformAliases[token] ?? token) === requested),
+  );
+}
+
+/**
+ * Pure alternative ranking function shared by detail SSR, HTTP API, and regression tests.
+ * Never admits a candidate solely by broad category or high star count.
+ */
+export function rankAlternativeCandidates<T extends AlternativeCandidateInput>(
+  item: AlternativeCandidateInput,
+  candidates: readonly T[],
+  options: { limit?: number; platform?: string } = {},
+): Array<RankedAlternative<T>> {
+  const limit = options.limit ?? 5;
+  const reqPlatform = options.platform?.trim().toLowerCase() ?? "";
+  const sourceTags = new Set((item.tags ?? []).map((t) => t.trim()).filter(Boolean));
+  const sourceSpecific = new Set([...sourceTags].filter((t) => !GENERIC_RELATED_TAGS.has(t)));
+  const sourceTokens = extractPurposeTokens(item);
+  const sourceSubdomains = detectSubdomains(item);
+  const sourcePlatforms = ["windows", "macos", "linux", "android", "ios"].filter((p) =>
+    supportsPlatform(item, p),
+  );
+
+  const ranked: Array<RankedAlternative<T>> = [];
+  const seen = new Set<string>();
+
+  for (const entry of candidates) {
+    if (!entry.slug || entry.slug === item.slug || seen.has(entry.slug)) continue;
+    if (reqPlatform && !supportsPlatform(entry, reqPlatform)) continue;
+
+    const entryTags = (entry.tags ?? []).map((t) => t.trim()).filter(Boolean);
+    const sharedSpecificTags = entryTags.filter((t) => sourceSpecific.has(t));
+    const entryTokens = extractPurposeTokens(entry);
+    let sharedPurposeTokens = 0;
+    for (const tok of entryTokens) {
+      if (sourceTokens.has(tok)) sharedPurposeTokens++;
+    }
+
+    const entrySubdomains = detectSubdomains(entry);
+    const sharedSubdomains = [...entrySubdomains].filter((d) => sourceSubdomains.has(d));
+    const hasDisjointSubdomain =
+      sourceSubdomains.size > 0 && entrySubdomains.size > 0 && sharedSubdomains.length === 0;
+    // Block cross-domain mismatches (e.g. cloud red-team tool vs OSINT username lookup) even when sharing a broad tag.
+    if (hasDisjointSubdomain) continue;
+
+    // Require concrete purpose evidence: either a specific tag + non-empty signal, or >=2 purpose tokens.
+    const hasPurposeEvidence =
+      sharedSpecificTags.length >= 2 ||
+      (sharedSpecificTags.length === 1 && (sharedPurposeTokens >= 1 || sharedSubdomains.length >= 1)) ||
+      (sourceSpecific.size === 0 && sharedPurposeTokens >= 2) ||
+      sharedSubdomains.length >= 1;
+    if (!hasPurposeEvidence) continue;
+    if (!reqPlatform && sourcePlatforms.length &&
+      !sourcePlatforms.some((p) => supportsPlatform(entry, p)) &&
+      ["windows", "macos", "linux", "android", "ios"].some((p) => supportsPlatform(entry, p))) continue;
+
+    const purposeScore = Math.min(1, sharedSubdomains.length * 0.6 + sharedPurposeTokens / 6);
+    const tagScore = Math.min(1, sharedSpecificTags.length / 2);
+    const overlapPlatform = reqPlatform
+      ? supportsPlatform(entry, reqPlatform)
+      : sourcePlatforms.length > 0 && sourcePlatforms.some((p) => supportsPlatform(entry, p));
+    const platformScore = overlapPlatform ? 1 : 0;
+
+    // Weights follow PRD S02 (without vector signal: purpose 0.64, tags 0.22, platform 0.14).
+    const score = Number((purposeScore * 0.64 + tagScore * 0.22 + platformScore * 0.14).toFixed(4));
+    if (score < 0.22) continue;
+
+    const reasonCodes: string[] = [];
+    if (sharedSubdomains.length > 0) reasonCodes.push(`subdomain:${sharedSubdomains[0]}`);
+    if (sharedSpecificTags.length > 0) reasonCodes.push("shared_specific_tag");
+    if (sharedPurposeTokens >= 2) reasonCodes.push("purpose_overlap");
+    if (overlapPlatform) reasonCodes.push("platform_match");
+
+    seen.add(entry.slug);
+    ranked.push({ entry, score, reasonCodes });
+  }
+
+  return ranked
+    .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars || a.entry.slug.localeCompare(b.entry.slug))
+    .slice(0, limit);
+}
+
+export async function querySoftwareAlternatives(
   item: Software,
-  limit = 6,
-  locale: SupportedLocale = "zh",
-): Promise<SoftwareListItem[]> {
+  options: { limit?: number; locale?: SupportedLocale; platform?: string } = {},
+): Promise<{
+  items: SoftwareListItem[];
+  reasonCodes: Record<string, string[]>;
+  catalogVersion: string;
+  rankVersion: string;
+}> {
+  const locale = options.locale ?? "zh";
+  const limit = options.limit ?? 5;
   const tagSet = new Set(item.tags ?? []);
   const specificTags = [...tagSet].filter((t) => !GENERIC_RELATED_TAGS.has(t));
-  // Filter published, unblocked, and explicitly approved software BEFORE ranking/LIMIT 200 so rejected/high-star noise cannot crowd out peers.
-  const rows = await db()
-    .select({
-      ...softwareListFieldsFor(locale),
-    })
+  // Rank all eligible peers before limiting. Only hydrate the winners with localized fields and click stats.
+  const eligible = and(
+    eq(software.published, true),
+    ne(software.slug, item.slug),
+    or(
+      specificTags.length ? arrayOverlaps(software.tags, specificTags) : undefined,
+      eq(software.category, item.category),
+    ),
+  );
+  const approved = db().$with("approved_peers").as(db()
+    .select({ id: software.id })
     .from(software)
     .innerJoin(githubRepositories, and(eq(githubRepositories.repoId, software.githubRepoId), isNull(githubRepositories.autoBlockedAt)))
     .innerJoin(
@@ -797,27 +965,37 @@ export async function queryRelatedSoftware(
         eq(softwareReviews.decision, "approved"),
       ),
     )
-    .where(and(
-      eq(software.published, true),
-      ne(software.slug, item.slug),
-      or(
-        eq(software.category, item.category),
-        specificTags.length ? arrayOverlaps(software.tags, specificTags) : undefined,
-      ),
-    ))
-    .orderBy(desc(software.stars), asc(software.id))
-    .limit(200);
-  return rows
-    .map((entry) => {
-      const sharedSpecific = (entry.tags ?? []).filter((t) => tagSet.has(t) && !GENERIC_RELATED_TAGS.has(t)).length;
-      const sameCategory = entry.category === item.category ? 2 : 0;
-      const score = sharedSpecific * 4 + sameCategory;
-      return { entry, score };
-    })
-    .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score || b.entry.stars - a.entry.stars)
-    .slice(0, limit)
-    .map((r) => localizeListRow(r.entry, locale));
+    .where(eligible));
+  const rows = await db().with(approved).select({
+    id: software.id, slug: software.slug, name: software.name, category: software.category,
+    tags: software.tags, summary: software.summary, description: software.description,
+    platform: software.platform, supportedOs: software.supportedOs, stars: software.stars,
+  }).from(software).innerJoin(approved, eq(software.id, approved.id));
+  const ranked = rankAlternativeCandidates(item, rows, { limit, platform: options.platform });
+  const winners = ranked.length ? await db().select(softwareListFieldsFor(locale))
+    .from(software).where(and(eq(software.published, true), inArray(software.id, ranked.map(r => r.entry.id)))) : [];
+  const reasonCodes: Record<string, string[]> = {};
+  const items = ranked.flatMap(({ entry, reasonCodes: codes }) => {
+    const row = winners.find(w => w.slug === entry.slug);
+    if (!row) return [];
+    reasonCodes[entry.slug] = codes;
+    return [localizeListRow(row, locale)];
+  });
+  return {
+    items,
+    reasonCodes,
+    catalogVersion: `gen-${metaCacheGen}`,
+    rankVersion: ALTERNATIVE_RANK_VERSION,
+  };
+}
+
+export async function queryRelatedSoftware(
+  item: Software,
+  limit = 6,
+  locale: SupportedLocale = "zh",
+): Promise<SoftwareListItem[]> {
+  const result = await querySoftwareAlternatives(item, { limit, locale });
+  return result.items;
 }
 
 const {

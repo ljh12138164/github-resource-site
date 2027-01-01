@@ -35,6 +35,7 @@ import {
   queryCompareSoftware,
   queryPublishedSoftwarePage,
   queryRelatedSoftware,
+  querySoftwareAlternatives,
   querySoftwareDetail,
   queryTagCounts,
   recordDailySoftwareClick,
@@ -76,6 +77,11 @@ const catalogQueryWire = z.object({
   page: z.union([z.string(), z.array(z.string())]).optional(),
   limit: z.union([z.string(), z.array(z.string())]).optional(),
   lang: z.union([z.string(), z.array(z.string())]).optional(),
+});
+
+const alternativesQuery = langQuery.extend({
+  locale: langQuery.shape.lang,
+  platform: z.enum(["windows", "macos", "linux", "android", "ios"]).optional(),
 });
 
 export const catalog = new Hono()
@@ -186,6 +192,15 @@ export const catalog = new Hono()
       return c.json(issue, 200, { "Cache-Control": "no-store" });
     },
   )
+  .get("/software/:slug/alternatives", zValidator("param", slugParam), zValidator("query", alternativesQuery), async (c) => {
+    const { slug } = c.req.valid("param");
+    const { lang, locale: localeParam, platform } = c.req.valid("query");
+    const locale = localeParam ?? lang ?? "zh";
+    const detail = await querySoftwareDetail(slug, locale);
+    if (!detail) return c.json({ error: "软件不存在或已下架" }, 404);
+    const result = await querySoftwareAlternatives(detail.item, { limit: 5, locale, platform });
+    return c.json(result, 200);
+  })
   .get("/software/:slug", zValidator("param", slugParam), zValidator("query", langQuery), async (c) => {
     const { slug } = c.req.valid("param");
     const { lang } = c.req.valid("query");

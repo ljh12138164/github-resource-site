@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  ALTERNATIVE_RANK_VERSION,
+  rankAlternativeCandidates,
+  type AlternativeCandidateInput,
+} from "../apps/web/server/catalog-queries.ts";
+
+const maigret: AlternativeCandidateInput = {
+  slug: "maigret",
+  name: "Maigret",
+  category: "网络工具",
+  tags: ["数据采集", "安全与密码", "渗透测试"],
+  platform: "Windows",
+  summary: "Collect a dossier on a person by username from thousands of sites (OSINT)",
+  description: "开源账号信息收集 OSINT 工具",
+  stars: 42163,
+};
+
+const dnsChanger: AlternativeCandidateInput = {
+  slug: "dnschanger-desktop",
+  name: "DNS Changer",
+  category: "网络工具",
+  tags: ["网络工具", "系统工具"],
+  platform: "Windows / macOS / Linux",
+  summary: "Change DNS servers quickly on desktop",
+  description: "一键切换桌面端 DNS 服务器与域名解析配置",
+  stars: 1378,
+};
+
+const dnsPeer: AlternativeCandidateInput = {
+  slug: "nextdns-cli",
+  name: "NextDNS CLI",
+  category: "网络工具",
+  tags: ["网络工具", "DNS"],
+  platform: "Windows / macOS / Linux",
+  summary: "Encrypted DNS resolver and nameserver switcher client",
+  description: "加密 DNS 解析客户端",
+  stars: 3800,
+};
+
+const stratusRedTeam: AlternativeCandidateInput = {
+  slug: "stratus-red-team",
+  name: "Stratus Red Team",
+  category: "安全工具",
+  tags: ["渗透测试"],
+  platform: "Windows / macOS / Linux",
+  summary: "Granular adversarial emulation techniques for AWS, Azure, GCP and Kubernetes",
+  description: "云安全红队攻击模拟工具，基于 Terraform 执行云端安全演练",
+  stars: 2482,
+};
+
+const cloudRedTeamPeer: AlternativeCandidateInput = {
+  slug: "atomic-red-team-cloud",
+  name: "Cloud Attack Emulation",
+  category: "安全工具",
+  tags: ["渗透测试"],
+  platform: "macOS / Linux",
+  summary: "Cloud security attack simulation tests for AWS and Kubernetes",
+  description: "针对 AWS 与 Kubernetes 的云安全红队攻击模拟测试库",
+  stars: 1900,
+};
+
+describe(`alternative ranking (${ALTERNATIVE_RANK_VERSION})`, () => {
+  it("never recommends maigret for dnschanger-desktop or stratus-red-team", () => {
+    const dnsRanked = rankAlternativeCandidates(dnsChanger, [maigret, dnsPeer]);
+    assert.deepEqual(
+      dnsRanked.map((r) => r.entry.slug),
+      ["nextdns-cli"],
+    );
+    assert.ok(dnsRanked[0]?.reasonCodes.includes("subdomain:dns"));
+
+    const redTeamRanked = rankAlternativeCandidates(stratusRedTeam, [maigret, cloudRedTeamPeer]);
+    assert.deepEqual(
+      redTeamRanked.map((r) => r.entry.slug),
+      ["atomic-red-team-cloud"],
+    );
+  });
+
+  it("returns empty array instead of padding with unrelated high-star apps", () => {
+    const ranked = rankAlternativeCandidates(dnsChanger, [maigret]);
+    assert.equal(ranked.length, 0);
+  });
+
+  it("filters strictly by requested platform", () => {
+    const winOnly = rankAlternativeCandidates(stratusRedTeam, [maigret, cloudRedTeamPeer], {
+      platform: "windows",
+    });
+    assert.equal(winOnly.length, 0);
+
+    const linuxOnly = rankAlternativeCandidates(stratusRedTeam, [maigret, cloudRedTeamPeer], {
+      platform: "linux",
+    });
+    assert.deepEqual(
+      linuxOnly.map((r) => r.entry.slug),
+      ["atomic-red-team-cloud"],
+    );
+  });
+});
+
+it("does not mistake Darwin for Windows and respects supportedOs", () => {
+  const darwin = { ...dnsPeer, platform: "Darwin" };
+  const windows = { ...dnsPeer, platform: "Windows / macOS", supportedOs: ["macOS"] };
+  for (const candidate of [darwin, windows]) {
+    assert.equal(rankAlternativeCandidates(dnsChanger, [candidate], { platform: "windows" }).length, 0);
+    assert.equal(rankAlternativeCandidates(dnsChanger, [candidate], { platform: "macos" }).length, 1);
+  }
+});
+
+it("keeps a relevant low-star peer behind 201 unrelated candidates", () => {
+  const noise = Array.from({length: 201}, (_, i) => ({ ...maigret, slug: "noise-" + i }));
+  const result = rankAlternativeCandidates(dnsChanger, [...noise, { ...dnsPeer, stars: 0 }], {limit: 1});
+  assert.equal(result[0]?.entry.slug, dnsPeer.slug);
+});
