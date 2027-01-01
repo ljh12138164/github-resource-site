@@ -90,6 +90,34 @@ export interface ClaimedWeeklyJob {
   serverTime: string;
 }
 
+// Wide discovery and legacy imports do not go through trending resolution.
+export async function enqueueCatalogReviews(): Promise<number> {
+  const client = pgClient();
+  const version = REVIEW_POLICY_VERSION;
+  const rows = await client`
+    INSERT INTO weekly_jobs (job_key, kind, due_at, next_attempt_at, payload)
+    SELECT 'review/' || g.repo_id || '/' || ${version}::text || '/catalog',
+           'review', now(), now(),
+           jsonb_build_object('repoId', g.repo_id::text, 'fullName', g.full_name,
+             'policyVersion', ${version}::text, 'boundSoftwareId', s.id, 'source', 'catalog')
+    FROM software s JOIN github_repositories g ON g.repo_id = s.github_repo_id
+    WHERE s.published AND g.current_review_id IS NULL AND g.auto_blocked_at IS NULL
+      AND lower(s."repositoryUrl") = lower('https://github.com/' || g.full_name)
+      AND NOT EXISTS (SELECT 1 FROM github_path_bans b WHERE b.normalized_path = lower(g.full_name))
+      AND NOT EXISTS (
+        SELECT 1 FROM weekly_jobs j WHERE j.kind = 'review'
+          AND j.payload->>'repoId' = g.repo_id::text
+          AND (j.status IN ('queued','running','retry_wait')
+            OR j.job_key = 'review/' || g.repo_id || '/' || ${version}::text || '/catalog')
+      )
+    ORDER BY s.stars DESC, s.id
+    LIMIT 32
+    ON CONFLICT (job_key) DO NOTHING
+    RETURNING job_key
+  `;
+  return rows.length;
+}
+
 export async function claimWeeklyJob(kinds: readonly WeeklyJobKind[]): Promise<ClaimedWeeklyJob | null> {
   if (!kinds.length) return null;
   await enqueueDueWeeklyJobs().catch(() => 0);
@@ -106,6 +134,13 @@ export async function claimWeeklyJob(kinds: readonly WeeklyJobKind[]): Promise<C
     return Boolean(state.issue_enabled);
   });
   if (!enabledKinds.length) return null;
+  if (enabledKinds.includes("review")) {
+    const [pending] = await client`
+      SELECT 1 FROM weekly_jobs WHERE kind = 'review' AND status = 'queued'
+        AND payload->>'source' = 'catalog' LIMIT 1
+    `;
+    if (!pending) await enqueueCatalogReviews();
+  }
   const rows = await client`
     WITH candidate AS (
       SELECT job_key
@@ -118,7 +153,8 @@ export async function claimWeeklyJob(kinds: readonly WeeklyJobKind[]): Promise<C
           (status IN ('queued', 'retry_wait') AND next_attempt_at <= now())
           OR (status = 'running' AND lease_until <= now())
         )
-      ORDER BY deadline NULLS LAST, next_attempt_at, job_key
+      ORDER BY CASE WHEN kind = 'review' AND payload->>'source' = 'catalog' THEN 1 ELSE 0 END,
+               deadline NULLS LAST, next_attempt_at, job_key
       LIMIT 1
       FOR UPDATE SKIP LOCKED
     )
@@ -662,6 +698,23 @@ export async function completeReviewJob(input: {
     }
     if (String(job.payload?.repoId ?? "") !== input.repoId) {
       return { ok: false, conflict: true };
+    }
+    if (job.payload?.source === "catalog") {
+      // A queued review must not supersede a later decision or a changed binding.
+      const [eligible] = await tx.execute(sql`
+        SELECT 1 FROM github_repositories g JOIN software s ON s.github_repo_id = g.repo_id
+        WHERE g.repo_id = ${input.repoId}::bigint AND s.id = ${job.payload.boundSoftwareId}::int
+          AND s.published AND g.current_review_id IS NULL AND g.auto_blocked_at IS NULL
+          AND lower(g.full_name) = lower(${input.fullName})
+          AND lower(s."repositoryUrl") = lower('https://github.com/' || g.full_name)
+          AND NOT EXISTS (SELECT 1 FROM github_path_bans b WHERE b.normalized_path = lower(g.full_name))
+        FOR UPDATE OF g
+      `) as Array<Record<string, unknown>>;
+      if (!eligible) {
+        await tx.update(weeklyJobs).set({ status: "no_material", runToken: null, leaseUntil: null,
+          lastErrorCode: "catalog_changed", updatedAt: sql`now()` }).where(eq(weeklyJobs.jobKey, input.key));
+        return { ok: true };
+      }
     }
     const reviewId = await saveSoftwareReviewDecisionWithTx(tx, input);
     await tx

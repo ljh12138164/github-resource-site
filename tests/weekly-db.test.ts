@@ -72,6 +72,7 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     claimWeeklyJob,
     computeWeeklyInputHash,
     enqueueDueWeeklyJobs,
+    enqueueCatalogReviews,
     freezeWeeklyIssue,
     getWeeklyFrozenBatchMaterials,
     getWeeklyIssueMaterials,
@@ -622,6 +623,21 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     const [wideRepoRow] = await client`SELECT repo_id::text AS repo_id, first_published_at FROM github_repositories WHERE repo_id = ${wideRepoId}::bigint`;
     assert.equal(wideRepoRow?.repo_id, wideRepoId);
     assert.ok(wideRepoRow?.first_published_at, "first_published_at should sync to github_repositories on discover insert");
+
+    // A published wide discovery is eligible even without a board entry. Duplicate scans are safe.
+    await enqueueCatalogReviews();
+    await enqueueCatalogReviews();
+    const catalogJobs = await client`
+      SELECT payload FROM weekly_jobs WHERE kind='review' AND payload->>'source'='catalog'
+      AND payload->>'repoId' = ${wideRepoId}
+    `;
+    assert.equal(catalogJobs.length, 1);
+    assert.equal(catalogJobs[0]?.payload.boundSoftwareId, wideBody.softwareId);
+    const approvedJobs = await client`
+      SELECT 1 FROM weekly_jobs j JOIN github_repositories g ON j.payload->>'repoId'=g.repo_id::text
+      WHERE j.payload->>'source'='catalog' AND g.current_review_id IS NOT NULL
+    `;
+    assert.equal(approvedJobs.length, 0);
 
     // 2. Publishing a bound draft via UPDATE software SET published = true mirrors first_published_at to github_repositories.
     const boundDraftRepoId = "910000100";
