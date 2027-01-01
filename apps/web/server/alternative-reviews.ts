@@ -40,7 +40,7 @@ export const alternativeReviews = new Hono()
         JOIN software t ON t.id=a.target_id AND t.published
         WHERE a.decision IS NULL AND a.due_at<=now()
         ORDER BY CASE WHEN a.frozen_rank=0 THEN 6 ELSE a.frozen_rank END NULLS LAST, a.due_at, a.source_id, a.target_id
-        LIMIT 8 FOR UPDATE OF a SKIP LOCKED
+        LIMIT 1 FOR UPDATE OF a SKIP LOCKED
       ), claimed AS (
         UPDATE alternative_reviews a SET lease=${lease}, due_at=now()+interval '5 minutes'
         FROM pending p WHERE (a.source_id,a.target_id)=(p.source_id,p.target_id)

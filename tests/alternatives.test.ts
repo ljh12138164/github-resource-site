@@ -6,25 +6,27 @@ import {
   type AlternativeCandidateInput,
 } from "../apps/web/server/catalog-queries.ts";
 
-import { parseVerdicts, passesCheck } from "../packages/worker-core/src/alternative-review.ts";
+import { reviewPairs } from "../packages/worker-core/src/alternative-review.ts";
 
-it("requires one explicit directional verdict per submitted pair", () => {
-  const items = [{ source: 1, target: 2, original: "a", candidate: "b" }];
-  const v = { task: "video download", decision: "same" };
-  assert.deepEqual(parseVerdicts(items, JSON.stringify({ 0: v })), [{ source: 1, target: 2, ...v }]);
-  for (const raw of [{}, { 1: v }, { 0: v, 1: v }, { 0: { ...v, decision: "yes" } }]) {
-    assert.throws(() => parseVerdicts(items, JSON.stringify(raw)));
-  }
-});
-
-it("requires independent confirmation of both platform and task", () => {
-  const check = (environment: string, replacement: string) => passesCheck(JSON.stringify({
-    originalTask: "download", candidateTask: "download", environment, replacement,
-  }));
-  assert.ok(check("compatible", "direct"));
-  assert.ok(!check("incompatible", "direct"));
-  assert.ok(!check("compatible", "incomplete"));
-  assert.ok(!check("unclear", "direct"));
+it("isolates each pair and requires agreement in a second context", async (t) => {
+  const calls: string[] = [];
+  const answers = ["NO", "YES", "NO", "YES", "YES", "unexpected"];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)).messages[1].content);
+    return Response.json({ choices: [{ message: { content: answers.shift() } }] });
+  });
+  const cases = [
+    { source: 1, target: 2, original: "first", candidate: "second" },
+    { source: 3, target: 4, original: "third", candidate: "fourth" },
+    { source: 5, target: 6, original: "fifth", candidate: "sixth" },
+  ];
+  const run = () => reviewPairs(cases, "http://127.0.0.1:8081/v1", "");
+  const results = await run();
+  assert.equal(calls.length, 5);
+  assert.ok(!calls[0]!.includes("third"));
+  assert.ok(calls[2]!.startsWith("B: fourth"));
+  assert.deepEqual(results.map(x => x.decision), ["different", "partial", "same"]);
+  await assert.rejects(run());
 });
 
 const maigret: AlternativeCandidateInput = {
