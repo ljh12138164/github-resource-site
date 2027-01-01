@@ -1,4 +1,5 @@
-import { and, arrayOverlaps, asc, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { sharedTask } from "./alternative-tasks.ts";
+import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SupportedLocale } from "@openpick/shared/i18n";
 import {
   findCatalogCategoriesByQuery,
@@ -773,7 +774,7 @@ export async function querySoftwareDetail(
   };
 }
 
-export const ALTERNATIVE_RANK_VERSION = "alt-v3";
+export const ALTERNATIVE_RANK_VERSION = "alt-v4";
 
 const GENERIC_RELATED_TAGS = new Set([
   "AI 工具", "本地大模型", "命令行工具", "自托管平台", "GPU 加速", "AI 智能体", "MCP 服务",
@@ -946,6 +947,7 @@ export function alternativeTargets<T extends AlternativeCandidateInput & { id: n
   for (const platform of ["windows", "macos", "linux", "android", "ios"]) {
     for (const r of ranked.filter(r => supportsPlatform(r.entry, platform)).slice(0, 5)) ids.add(r.entry.id);
   }
+  for (const peer of peers) if (sharedTask(item, peer)) ids.add(peer.id);
   return [...ids];
 }
 
@@ -960,18 +962,12 @@ export async function querySoftwareAlternatives(
 }> {
   const locale = options.locale ?? "zh";
   const limit = options.limit ?? 5;
-  const tagSet = new Set(item.tags ?? []);
-  const specificTags = [...tagSet].filter((t) => !GENERIC_RELATED_TAGS.has(t));
   // Rank all eligible peers before limiting. Only hydrate the winners with localized fields and click stats.
   const eligible = and(
     eq(software.published, true),
     ne(software.slug, item.slug),
     sql`EXISTS (SELECT 1 FROM alternative_reviews ar
       WHERE ar.source_id = ${item.id} AND ar.target_id = ${software.id} AND ar.decision = 'same')`,
-    or(
-      specificTags.length ? arrayOverlaps(software.tags, specificTags) : undefined,
-      eq(software.category, item.category),
-    ),
   );
   const approved = db().$with("approved_peers").as(db()
     .select({ id: software.id })
@@ -992,6 +988,13 @@ export async function querySoftwareAlternatives(
     platform: software.platform, supportedOs: software.supportedOs, stars: software.stars,
   }).from(software).innerJoin(approved, eq(software.id, approved.id));
   const ranked = rankAlternativeCandidates(item, rows, { limit, platform: options.platform });
+  const seen = new Set(ranked.map(x => x.entry.id));
+  for (const entry of rows.sort((a, b) => b.stars - a.stars || a.id - b.id)) {
+    if (ranked.length >= limit) break;
+    if (seen.has(entry.id) || !sharedTask(item, entry)) continue;
+    if (options.platform && !supportsPlatform(entry, options.platform)) continue;
+    ranked.push({ entry, score: 0, reasonCodes: ["shared_primary_task"] });
+  }
   const winners = ranked.length ? await db().select(softwareListFieldsFor(locale))
     .from(software).where(and(eq(software.published, true), inArray(software.id, ranked.map(r => r.entry.id)))) : [];
   const reasonCodes: Record<string, string[]> = {};

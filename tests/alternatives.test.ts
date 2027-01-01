@@ -29,6 +29,27 @@ it("isolates each pair and requires agreement in a second context", async (t) =>
   await assert.rejects(run());
 });
 
+import { sharedTask } from "../apps/web/server/alternative-tasks.ts";
+import { alternativeTargets } from "../apps/web/server/catalog-queries.ts";
+
+it("recalls primary tasks across categories without crossing platforms or including the source", () => {
+  const a = { id: 1, slug: "zephyr", name: "Z", category: "a", platform: "Windows", stars: 1 };
+  const b = { ...a, id: 2, slug: "v2rayn", name: "V", category: "b" };
+  assert.deepEqual(alternativeTargets(a, [a, b]), [2]);
+  assert.equal(sharedTask({ ...a, slug: "yt-dlp" }, { ...b, slug: "youtube-dl-gui" }), undefined);
+  assert.ok(sharedTask({ ...a, slug: "youtube-dl-gui" }, { ...b, slug: "yt-dlp" }));
+  assert.equal(sharedTask({ ...a, slug: "terminal" }, { ...b, slug: "ghostty" }), undefined);
+  assert.equal(sharedTask(a, { ...b, supportedOs: ["Android"] }), undefined);
+  assert.equal(sharedTask(a, { ...b, slug: "frp" }), undefined);
+});
+
+it("never approves curated peers after a negative task vote", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: { content: "NO" } }] }));
+  const [result] = await reviewPairs([{ source: 1, target: 2, original: "A", candidate: "B", task: "edit" }],
+    "http://localhost:8081/v1", "");
+  assert.equal(result?.decision, "different");
+});
+
 const maigret: AlternativeCandidateInput = {
   slug: "maigret",
   name: "Maigret",

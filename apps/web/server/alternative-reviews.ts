@@ -1,3 +1,4 @@
+import { sharedTask } from "./alternative-tasks.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
@@ -26,7 +27,10 @@ export const alternativeReviews = new Hono()
       WHERE s.published AND (s.id > ${after} OR v.decision='approved') ORDER BY s.id`;
     const peers = rows.filter(x => x.eligible);
     const batch = rows.filter(x => x.id > after).slice(0, 80);
-    const pairs = batch.flatMap(x => alternativeTargets(x, peers).map(target_id => ({ source_id: x.id, target_id })));
+    const byId = new Map(peers.map(p => [p.id, p]));
+    const pairs = batch.flatMap(x => alternativeTargets(x, peers).map(target_id => ({
+      source_id: x.id, target_id, task: sharedTask(x, byId.get(target_id)!) ?? null,
+    })));
     if (pairs.length) await sql`INSERT INTO alternative_reviews ${sql(pairs)} ON CONFLICT DO NOTHING`;
     return c.json({ next: batch.at(-1)?.id ?? null });
   })
@@ -39,16 +43,16 @@ export const alternativeReviews = new Hono()
         JOIN software s ON s.id=a.source_id AND s.published
         JOIN software t ON t.id=a.target_id AND t.published
         WHERE a.decision IS NULL AND a.due_at<=now()
-        ORDER BY CASE WHEN a.frozen_rank=0 THEN 6 ELSE a.frozen_rank END NULLS LAST, a.due_at, a.source_id, a.target_id
+        ORDER BY (a.task IS NULL), CASE WHEN a.frozen_rank=0 THEN 6 ELSE a.frozen_rank END NULLS LAST, a.due_at, a.source_id, a.target_id
         LIMIT 1 FOR UPDATE OF a SKIP LOCKED
       ), claimed AS (
         UPDATE alternative_reviews a SET lease=${lease}, due_at=now()+interval '5 minutes'
         FROM pending p WHERE (a.source_id,a.target_id)=(p.source_id,p.target_id)
-        RETURNING a.source_id,a.target_id
+        RETURNING a.source_id,a.target_id,a.task
       )
-      SELECT s.id AS source,t.id AS target,
-        left(s.name,60) || ' [' || left(coalesce(nullif(array_to_string(s.supported_os, '/'), ''), s.platform),60) || '] ' || ' ' || left(coalesce(nullif(s.summary,''),s.description,''),130) AS original,
-        left(t.name,60) || ' [' || left(coalesce(nullif(array_to_string(t.supported_os, '/'), ''), t.platform),60) || '] ' || ' ' || left(coalesce(nullif(t.summary,''),t.description,''),130) AS candidate
+      SELECT s.id AS source,t.id AS target,a.task,
+        CASE WHEN a.task IS NOT NULL THEN s.name || ' [' || s.platform || '] ' || left(s.summary,130) ELSE left(s.name,60) || ' [' || left(coalesce(nullif(array_to_string(s.supported_os, '/'), ''), s.platform),60) || '] ' || ' ' || left(coalesce(nullif(s.summary,''),s.description,''),130) END AS original,
+        CASE WHEN a.task IS NOT NULL THEN t.name || ' [' || t.platform || '] ' || left(t.summary,130) ELSE left(t.name,60) || ' [' || left(coalesce(nullif(array_to_string(t.supported_os, '/'), ''), t.platform),60) || '] ' || ' ' || left(coalesce(nullif(t.summary,''),t.description,''),130) END AS candidate
       FROM claimed a JOIN software s ON a.source_id=s.id JOIN software t ON a.target_id=t.id`;
     return c.json({ lease, items });
   })
