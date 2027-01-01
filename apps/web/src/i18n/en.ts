@@ -65,6 +65,13 @@ export const en = {
     switchLanguage: "Switch language to {{language}}",
   },
   footer: {
+    suggest: "Suggest a public repository",
+    submit: "Submit",
+    queued: "Queued for automatic review",
+    existing: "Already handled or queued",
+    invalidRepo: "Use a public GitHub repository, not a fork or archive",
+    busy: "Too many requests. Try again later",
+    submitError: "Submission failed. Try again later",
     sourcePill: "Direct Official GitHub Releases · Unmodified Binaries",
     topCategories: "Top Categories",
     platforms: "Platforms",

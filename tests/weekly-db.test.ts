@@ -72,6 +72,7 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     claimWeeklyJob,
     computeWeeklyInputHash,
     enqueueDueWeeklyJobs,
+    enqueueSubmission,
     enqueueCatalogReviews,
     freezeWeeklyIssue,
     getWeeklyFrozenBatchMaterials,
@@ -695,6 +696,12 @@ test("isolated weekly DB suite: F01–F03, F06–F08, F10–F12, F17, F19, trigg
     // Verify F01 unrelated queued job was untouched.
     const [unrelated] = await client`SELECT status FROM weekly_jobs WHERE job_key = 'board/2099-12-31'`;
     assert.equal(unrelated?.status, "queued");
+    const submit = () => enqueueSubmission("9912345678", "demo/public-repo");
+    assert.deepEqual((await Promise.all([submit(), submit()])).sort(), ["existing", "queued"]);
+    const [submitted] = await client`SELECT payload FROM weekly_jobs WHERE payload->>'source'='submission'`;
+    assert.equal(submitted?.payload.repoId, "9912345678");
+    await client`INSERT INTO github_path_bans (normalized_path) VALUES ('demo/blocked')`;
+    assert.equal(await enqueueSubmission("9912345679", "demo/blocked"), "existing");
     void githubBoardRuns;
     void githubRepositories;
     void weeklyIssues;

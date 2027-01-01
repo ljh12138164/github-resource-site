@@ -61,6 +61,13 @@ export const es: TranslationDictionary = {
     switchLanguage: "Cambiar idioma a {{language}}",
   },
   footer: {
+    suggest: "Sugerir repositorio público",
+    submit: "Enviar",
+    queued: "En cola para revisión automática",
+    existing: "Ya procesado o en cola",
+    invalidRepo: "Usa un repositorio público de GitHub que no sea un fork ni esté archivado",
+    busy: "Demasiadas solicitudes. Inténtalo más tarde",
+    submitError: "Error de envío. Inténtalo más tarde",
     sourcePill: "Lanzamientos Oficiales de GitHub · Binarios Originales",
     topCategories: "Categorías Populares",
     platforms: "Plataformas",

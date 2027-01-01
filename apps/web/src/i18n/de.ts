@@ -61,6 +61,13 @@ export const de: TranslationDictionary = {
     switchLanguage: "Sprache auf {{language}} umstellen",
   },
   footer: {
+    suggest: "Öffentliches Repository vorschlagen",
+    submit: "Senden",
+    queued: "Zur automatischen Prüfung vorgemerkt",
+    existing: "Bereits bearbeitet oder vorgemerkt",
+    invalidRepo: "Öffentliches GitHub-Repository angeben. Keine Forks oder Archive",
+    busy: "Zu viele Anfragen. Bitte später versuchen",
+    submitError: "Senden fehlgeschlagen. Bitte später versuchen",
     sourcePill: "Direkte offizielle GitHub Releases · Unveränderte Pakete",
     topCategories: "Top-Kategorien",
     platforms: "Plattformen",

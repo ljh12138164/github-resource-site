@@ -584,6 +584,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
                 <span className="led-dot !size-1.5 shrink-0" aria-hidden="true" />
                 {t("footer.sourcePill")}
               </p>
+              <RepositorySubmission />
             </div>
 
             <div className="flex flex-col gap-3">
@@ -710,5 +711,46 @@ export default function App({
         </CompareProvider>
       </InitialDataProvider>
     </I18nextProvider>
+  );
+}
+
+function RepositorySubmission() {
+  const { t } = useTranslation();
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState("");
+  return (
+    <form className="flex flex-col gap-2 text-xs" onSubmit={async (event) => {
+      event.preventDefault();
+      if (sending) return;
+      const form = event.currentTarget;
+      const url = new FormData(form).get("url");
+      setSending(true);
+      setMessage("");
+      try {
+        const res = await fetch("/api/submissions", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+        });
+        if (res.ok) {
+          setMessage(res.status === 202 ? t("footer.queued") : t("footer.existing"));
+          form.reset();
+        } else if (res.status === 400 || res.status === 422) setMessage(t("footer.invalidRepo"));
+        else setMessage(res.status === 429 ? t("footer.busy") : t("footer.submitError"));
+      } catch {
+        setMessage(t("footer.submitError"));
+      } finally {
+        setSending(false);
+      }
+    }}>
+      <label className="font-bold text-ink" htmlFor="repo-url">{t("footer.suggest")}</label>
+      <div className="flex gap-2">
+        <input id="repo-url" name="url" type="url" required maxLength={170} disabled={sending}
+          className="min-w-0 flex-1 rounded border border-ink-faint bg-paper px-2 py-2"
+          placeholder="https://github.com/owner/repo" />
+        <button type="submit" disabled={sending} className="rounded bg-ink px-3 text-paper disabled:opacity-50">
+          {sending ? "…" : t("footer.submit")}
+        </button>
+      </div>
+      <span role="status">{message}</span>
+    </form>
   );
 }

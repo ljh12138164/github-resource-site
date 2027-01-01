@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { repositoryInput } from "@openpick/shared/repository";
 import { getWiki } from "@openpick/server-core/wiki";
+import { submitRepository } from "./submissions.ts";
 import { catalog } from "./catalog.ts";
 import { handleImageProxyRequest } from "./image-proxy.ts";
 import { softwareChat } from "./software-chat.ts";
@@ -11,6 +12,7 @@ import { workerApi } from "./worker-api.ts";
 
 export const app = new Hono()
   .basePath("/api")
+  .post("/submissions", bodyLimit({ maxSize: 1024 }), submitRepository)
   .get("/health", (c) => c.json({ status: "ok" }, 200))
   .get("/wiki/:slug", async (c) => {
     const card = await getWiki(c.req.param("slug"));

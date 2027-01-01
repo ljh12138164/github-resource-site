@@ -8,6 +8,22 @@ import { hc } from "hono/client";
 import { app } from "../apps/web/server/app.ts";
 import type { AppType } from "../apps/web/server/app.ts";
 
+test("anonymous repository submissions only accept canonical public GitHub paths", async () => {
+  const { githubPath, submissionLimiter } = await import("../apps/web/server/submissions.ts");
+  assert.equal(githubPath(" https://github.com/Owner/demo.git/ "), "owner/demo");
+  for (const url of ["https://github.com@localhost/a/b", "https://github.com/a/..", "https://github.com/a/b/issues", "https://github.com/a/%2f", "http://github.com/a/b", null]) {
+    assert.equal(githubPath(url), null);
+    const res = await app.request("/api/submissions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+    assert.equal(res.status, 400);
+  }
+  const allow = submissionLimiter();
+  for (let i = 0; i < 5; i++) assert.ok(allow("a", 0));
+  assert.equal(allow("a", 0), false);
+  for (let i = 0; i < 25; i++) assert.ok(allow(String(i), 0));
+  assert.equal(allow("b", 0), false);
+  assert.ok(allow("a", 3600001));
+});
+
 const client = hc<AppType>("http://localhost", {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init)),
 });

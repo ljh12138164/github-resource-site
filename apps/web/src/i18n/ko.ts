@@ -61,6 +61,13 @@ export const ko: TranslationDictionary = {
     switchLanguage: "언어를 {{language}}(으)로 변경",
   },
   footer: {
+    suggest: "공개 저장소 추천",
+    submit: "제출",
+    queued: "자동 검토 대기 중",
+    existing: "이미 처리되었거나 대기 중입니다",
+    invalidRepo: "공개 GitHub 저장소만 가능합니다. 포크 및 보관된 저장소는 제외됩니다",
+    busy: "요청이 많습니다. 나중에 다시 시도하세요",
+    submitError: "제출 실패. 나중에 다시 시도하세요",
     sourcePill: "공식 GitHub 릴리스 직링크 · 무변조 원본 패키지",
     topCategories: "인기 카테고리",
     platforms: "지원 플랫폼",

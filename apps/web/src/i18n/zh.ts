@@ -61,6 +61,13 @@ export const zh: TranslationDictionary = {
     switchLanguage: "切换语言为 {{language}}",
   },
   footer: {
+    suggest: "提交公开仓库",
+    submit: "提交",
+    queued: "已加入自动审核队列",
+    existing: "已处理或已在队列中，无需重复提交",
+    invalidRepo: "请填写有效的公开 GitHub 仓库链接，不支持派生或已归档仓库",
+    busy: "提交频繁或队列已满，请稍后再试",
+    submitError: "暂时无法提交，请稍后再试",
     sourcePill: "GitHub 官方源 · 纯净无捆绑",
     topCategories: "热门分类",
     platforms: "适用平台",

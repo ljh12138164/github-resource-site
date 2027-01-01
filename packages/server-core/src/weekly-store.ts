@@ -90,6 +90,38 @@ export interface ClaimedWeeklyJob {
   serverTime: string;
 }
 
+export async function enqueueSubmission(repoId: string, fullName: string) {
+  return db().transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('openpick-submission'))`);
+    const [known] = await tx.execute(sql`
+      SELECT 1 FROM github_path_bans WHERE normalized_path = lower(${fullName})
+      UNION ALL SELECT 1 FROM software WHERE github_repo_id = ${repoId}::bigint
+        OR lower(rtrim("repositoryUrl", '/')) = lower('https://github.com/' || ${fullName}::text)
+      UNION ALL SELECT 1 FROM github_repositories WHERE
+        (repo_id = ${repoId}::bigint OR lower(full_name) = lower(${fullName}))
+        AND (auto_blocked_at IS NOT NULL OR current_review_id IS NOT NULL
+          OR repo_id <> ${repoId}::bigint OR lower(full_name) <> lower(${fullName}))
+      UNION ALL SELECT 1 FROM weekly_jobs WHERE kind = 'review' AND payload->>'repoId' = ${repoId}
+        AND (status IN ('queued','running','retry_wait') OR payload->>'source' = 'submission')
+      LIMIT 1
+    `);
+    if (known) return "existing";
+    const [full] = await tx.execute(sql`
+      SELECT 1 FROM weekly_jobs WHERE payload->>'source' = 'submission'
+        AND status IN ('queued','running','retry_wait') OFFSET 49 LIMIT 1
+    `);
+    if (full) return "busy";
+    await tx.insert(githubRepositories).values({ repoId, fullName, verifiedAt: new Date().toISOString() })
+      .onConflictDoNothing();
+    await tx.insert(weeklyJobs).values({
+      jobKey: `review/${repoId}/${REVIEW_POLICY_VERSION}/submission`,
+      kind: "review", status: "queued", dueAt: sql`now()`, nextAttemptAt: sql`now()`, attemptLimit: 3,
+      payload: { repoId, fullName, source: "submission", policyVersion: REVIEW_POLICY_VERSION, boundSoftwareId: null },
+    });
+    return "queued";
+  });
+}
+
 // Wide discovery and legacy imports do not go through trending resolution.
 export async function enqueueCatalogReviews(): Promise<number> {
   const client = pgClient();
@@ -698,6 +730,20 @@ export async function completeReviewJob(input: {
     }
     if (String(job.payload?.repoId ?? "") !== input.repoId) {
       return { ok: false, conflict: true };
+    }
+    if (job.payload?.source === "submission") {
+      const [eligible] = await tx.execute(sql`
+        SELECT 1 FROM github_repositories g WHERE g.repo_id = ${input.repoId}::bigint
+          AND g.current_review_id IS NULL AND g.auto_blocked_at IS NULL
+          AND lower(g.full_name) = lower(${input.fullName})
+          AND NOT EXISTS (SELECT 1 FROM github_path_bans WHERE normalized_path = lower(g.full_name))
+        FOR UPDATE OF g
+      `);
+      if (!eligible) {
+        await tx.update(weeklyJobs).set({ status: "no_material", runToken: null, leaseUntil: null,
+          lastErrorCode: "submission_changed", updatedAt: sql`now()` }).where(eq(weeklyJobs.jobKey, input.key));
+        return { ok: true };
+      }
     }
     if (job.payload?.source === "catalog") {
       // A queued review must not supersede a later decision or a changed binding.

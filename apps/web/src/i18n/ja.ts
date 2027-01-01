@@ -61,6 +61,13 @@ export const ja: TranslationDictionary = {
     switchLanguage: "言語を {{language}} に切り替え",
   },
   footer: {
+    suggest: "公開リポジトリを推薦",
+    submit: "送信",
+    queued: "自動審査待ちです",
+    existing: "処理済みまたは審査待ちです",
+    invalidRepo: "公開 GitHub リポジトリのみ。フォークとアーカイブは対象外です",
+    busy: "混雑中です。後ほどお試しください",
+    submitError: "送信できません。後ほどお試しください",
     sourcePill: "GitHub 公式リリース直リンク · 改変なし",
     topCategories: "人気カテゴリ",
     platforms: "対応 OS",
