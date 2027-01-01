@@ -279,6 +279,9 @@ test("software detail surfaces related published projects", async (t) => {
     { ...base, slug: `${prefix}-unrelated`, category: `${prefix}-other`, stars: 50_000 },
   ]);
 
+  await pgClient()`INSERT INTO alternative_reviews (source_id,target_id,decision)
+    SELECT s.id,t.id,'same' FROM software s CROSS JOIN software t
+    WHERE s.slug=${prefix + "-main"} AND t.slug=${prefix + "-tag"}`;
   const response = await client.api.software[":slug"].$get({ param: { slug: `${prefix}-main` }, query: {} });
   assert.equal(response.status, 200);
   if (response.status !== 200) throw new Error("Detail failed");

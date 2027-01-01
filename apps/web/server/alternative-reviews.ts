@@ -57,7 +57,7 @@ export const alternativeReviews = new Hono()
     const { lease, items } = c.req.valid("json");
     const rows = await sql`
       UPDATE alternative_reviews a SET decision=x.decision, task=x.task, reviewed_at=now(), lease=NULL
-      FROM jsonb_to_recordset(${sql.json(items)}::jsonb) AS x(source int,target int,decision text,task text)
+      FROM jsonb_to_recordset(${JSON.stringify(items)}::jsonb) AS x(source int,target int,decision text,task text)
       WHERE a.lease=${lease} AND a.due_at>now() AND a.decision IS NULL
         AND a.source_id=x.source AND a.target_id=x.target RETURNING a.source_id`;
     return c.json({ saved: rows.length });
