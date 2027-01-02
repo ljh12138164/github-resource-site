@@ -33,6 +33,8 @@ import {
   queryCollectionDetail,
   queryCollections,
   queryCompareSoftware,
+  queryInstallPack,
+  queryInstallPackPresets,
   queryPublishedSoftwarePage,
   queryRelatedSoftware,
   querySoftwareAlternatives,
@@ -73,6 +75,7 @@ const catalogQueryWire = z.object({
   formats: z.union([z.string(), z.array(z.string())]).optional(),
   official: z.union([z.string(), z.array(z.string())]).optional(),
   sha256: z.union([z.string(), z.array(z.string())]).optional(),
+  manager: z.union([z.string(), z.array(z.string())]).optional(),
   sort: z.union([z.string(), z.array(z.string())]).optional(),
   page: z.union([z.string(), z.array(z.string())]).optional(),
   limit: z.union([z.string(), z.array(z.string())]).optional(),
@@ -82,6 +85,26 @@ const catalogQueryWire = z.object({
 const alternativesQuery = langQuery.extend({
   locale: langQuery.shape.lang,
   platform: z.enum(["windows", "macos", "linux", "android", "ios"]).optional(),
+});
+
+const installPackQuery = z.object({
+  slugs: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .default("")
+    .transform((raw) =>
+      Array.from(
+        new Set(
+          raw
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ).slice(0, 30),
+    ),
+  manager: z.enum(["winget", "scoop", "brew", "docker"]).optional().default("winget"),
 });
 
 export const catalog = new Hono()
@@ -117,6 +140,15 @@ export const catalog = new Hono()
     const { slugs, lang } = c.req.valid("query");
     const items = await queryCompareSoftware(slugs, lang ?? "zh");
     return c.json({ items }, 200);
+  })
+  .get("/install-pack/presets", async (c) => {
+    const presets = await queryInstallPackPresets();
+    return c.json({ presets }, 200);
+  })
+  .get("/install-pack", zValidator("query", installPackQuery), async (c) => {
+    const { slugs, manager } = c.req.valid("query");
+    const data = await queryInstallPack(slugs, manager);
+    return c.json(data, 200);
   })
   .get("/software", zValidator("query", catalogQueryWire, (result, c) => {
     if (!result.success) return c.json({ error: "Invalid query parameter" }, 400);

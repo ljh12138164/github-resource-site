@@ -156,6 +156,22 @@ export interface SoftwarePackage {
   updatedAt: string;
 }
 
+export const INSTALL_MANAGER_VALUES = ["winget", "scoop", "brew_cask", "brew_formula", "docker"] as const;
+export type InstallManager = (typeof INSTALL_MANAGER_VALUES)[number];
+
+export const INSTALL_MANAGER_FILTER_VALUES = ["any", "winget", "scoop", "brew", "docker"] as const;
+export type InstallManagerFilter = (typeof INSTALL_MANAGER_FILTER_VALUES)[number];
+
+export interface InstallChannel {
+  manager: InstallManager;
+  packageId: string;
+  bucketOrTap: string;
+  command: string;
+  verified: boolean;
+  evidenceUrl: string;
+  verifiedAt: string | null;
+}
+
 export interface PackageFact {
   os: string;
   arch: string | null;
@@ -292,6 +308,7 @@ export const ADVANCED_CATALOG_FILTER_KEYS = [
   "formats",
   "official",
   "sha256",
+  "manager",
 ] as const;
 
 export const OS_FILTER_TO_DB_NAME: Record<SupportedOsFilter, "Windows" | "macOS" | "Linux" | "Android" | "iOS"> = {
@@ -313,6 +330,7 @@ export interface AdvancedCatalogFilters {
   formats?: PackageFormatFilter[];
   official?: true;
   sha256?: true;
+  manager?: InstallManagerFilter;
 }
 
 export interface ParsedCatalogQuery extends AdvancedCatalogFilters {
@@ -381,7 +399,8 @@ export function hasAdvancedCatalogFilters(filters: AdvancedCatalogFilters): bool
       filters.arch !== undefined ||
       (filters.formats && filters.formats.length > 0) ||
       filters.official === true ||
-      filters.sha256 === true,
+      filters.sha256 === true ||
+      filters.manager !== undefined,
   );
 }
 
@@ -537,6 +556,14 @@ export function parseCatalogSearchParams(
         out.sha256 = true;
         break;
       }
+      case "manager": {
+        const lower = raw.toLowerCase() as InstallManagerFilter;
+        if (!(INSTALL_MANAGER_FILTER_VALUES as readonly string[]).includes(lower)) {
+          return { ok: false, field: "manager", message: `Unsupported manager "${raw}"` };
+        }
+        out.manager = lower;
+        break;
+      }
     }
   }
 
@@ -574,6 +601,7 @@ export function serializeCatalogFilters(query: ParsedCatalogQuery): URLSearchPar
   }
   if (query.official) params.set("official", "1");
   if (query.sha256) params.set("sha256", "1");
+  if (query.manager) params.set("manager", query.manager);
   if (query.sort && query.sort !== "default") params.set("sort", query.sort);
   if (query.page && query.page > 1) params.set("page", String(query.page));
   if (query.limit) params.set("limit", String(query.limit));

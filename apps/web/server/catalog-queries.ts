@@ -13,6 +13,8 @@ import {
   type CollectionSummary,
   type CollectionTranslations,
   type CompareSoftwareEntry,
+  type InstallChannel,
+  type InstallManager,
   type PackageFact,
   type Software,
   type SoftwareListItem,
@@ -36,10 +38,17 @@ import {
   githubRepositories,
   software,
   softwareDailyClicks,
+  softwareInstallChannels,
   softwarePackages,
   softwareReviews,
   tagsTable,
 } from "@openpick/server-core/db";
+import {
+  buildInstallPackScript,
+  channelMatchesGroup,
+  type PackManagerGroup,
+  type VerifiedPackEntry,
+} from "@openpick/server-core/install-channels";
 import { buildCompareHref, curatedComparisons } from "../src/lib/compare-url.ts";
 import { createImageProxyUrl } from "./image-proxy.ts";
 import { renderSafeMarkdownHtml } from "./markdown.ts";
@@ -415,6 +424,21 @@ function buildCatalogConditions(filters: PublishedSoftwareFilters, useTrgm: bool
     }
     conditions.push(sql`EXISTS (SELECT 1 FROM software_packages p WHERE ${sql.join(pkgConds, sql` AND `)})`);
   }
+  if (filters.manager) {
+    if (filters.manager === "any") {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM software_install_channels c WHERE c.software_id = ${software.id} AND c.verified = true)`,
+      );
+    } else if (filters.manager === "brew") {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM software_install_channels c WHERE c.software_id = ${software.id} AND c.verified = true AND c.manager IN ('brew_cask', 'brew_formula'))`,
+      );
+    } else {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM software_install_channels c WHERE c.software_id = ${software.id} AND c.verified = true AND c.manager = ${filters.manager})`,
+      );
+    }
+  }
 
   return conditions;
 }
@@ -738,6 +762,7 @@ export async function querySoftwareDetail(
   item: Software;
   packages: SoftwarePackage[];
   allPackages: SoftwarePackage[];
+  installChannels: InstallChannel[];
   collections: Array<{ slug: string; title: string; kind: CollectionKind }>;
   curatedComparisons: Array<{ slugs: string[]; href: string; guide: string }>;
   aiSummaryHtml: string;
@@ -748,21 +773,37 @@ export async function querySoftwareDetail(
   const asOf = new Date().toISOString();
   const item = await queryPublishedSoftwareItem(slug, locale);
   if (!item) return null;
-  const [packages, memberCollections, memberComparisons] = await Promise.all([
+  const [packages, channelRows, memberCollections, memberComparisons] = await Promise.all([
     db()
       .select()
       .from(softwarePackages)
       .where(eq(softwarePackages.softwareId, item.id))
       .orderBy(asc(softwarePackages.os), asc(softwarePackages.arch), asc(softwarePackages.fileName)),
+    db()
+      .select()
+      .from(softwareInstallChannels)
+      .where(and(eq(softwareInstallChannels.softwareId, item.id), eq(softwareInstallChannels.verified, true)))
+      .orderBy(asc(softwareInstallChannels.manager))
+      .catch(() => []),
     queryCollectionsForSoftware(item.slug, locale),
     queryCuratedComparisonsForSoftware(item.slug, locale),
   ]);
   const packagesComplete = isPackagesManifestComplete(item, asOf);
+  const installChannels: InstallChannel[] = channelRows.map((row) => ({
+    manager: row.manager as InstallManager,
+    packageId: row.packageId,
+    bucketOrTap: row.bucketOrTap,
+    command: row.command,
+    verified: row.verified,
+    evidenceUrl: row.evidenceUrl,
+    verifiedAt: row.verifiedAt,
+  }));
 
   return {
     item: { ...item, asOf, packagesComplete },
     packages: selectPreferredPackages(packages),
     allPackages: packages,
+    installChannels,
     collections: memberCollections,
     curatedComparisons: memberComparisons,
     aiSummaryHtml: item.aiSummary ? renderSafeMarkdownHtml(item.aiSummary, item.repositoryUrl) : "",
@@ -772,6 +813,172 @@ export async function querySoftwareDetail(
       : "",
     releaseNotesHtml: item.releaseNotes ? renderSafeMarkdownHtml(item.releaseNotes, item.repositoryUrl) : "",
   };
+}
+
+export interface InstallPackFallbackEntry {
+  slug: string;
+  name: string;
+  reason: "no_verified_channel" | "not_found";
+  alternativeManagers: InstallManager[];
+  officialUrl: string;
+  downloadHref: string;
+}
+
+export interface InstallPackResponse {
+  manager: PackManagerGroup;
+  verifiedItems: VerifiedPackEntry[];
+  fallbackItems: InstallPackFallbackEntry[];
+  oneLiner: string;
+  script: string;
+  filename: string;
+}
+
+export async function queryInstallPack(
+  slugs: string[],
+  manager: PackManagerGroup,
+): Promise<InstallPackResponse> {
+  const uniqueSlugs = Array.from(new Set(slugs)).slice(0, 30);
+  if (uniqueSlugs.length === 0) {
+    const empty = buildInstallPackScript(manager, []);
+    return { manager, verifiedItems: [], fallbackItems: [], ...empty };
+  }
+
+  const items = await db()
+    .select({
+      id: software.id,
+      slug: software.slug,
+      name: software.name,
+      officialUrl: software.officialUrl,
+    })
+    .from(software)
+    .where(and(eq(software.published, true), inArray(software.slug, uniqueSlugs)));
+
+  const bySlug = new Map(items.map((it) => [it.slug, it]));
+  const ids = items.map((it) => it.id);
+  const channelRows =
+    ids.length > 0
+      ? await db()
+          .select()
+          .from(softwareInstallChannels)
+          .where(and(inArray(softwareInstallChannels.softwareId, ids), eq(softwareInstallChannels.verified, true)))
+          .catch(() => [])
+      : [];
+
+  const channelsBySoftId = new Map<number, InstallChannel[]>();
+  for (const row of channelRows) {
+    const list = channelsBySoftId.get(row.softwareId) ?? [];
+    list.push({
+      manager: row.manager as InstallManager,
+      packageId: row.packageId,
+      bucketOrTap: row.bucketOrTap,
+      command: row.command,
+      verified: row.verified,
+      evidenceUrl: row.evidenceUrl,
+      verifiedAt: row.verifiedAt,
+    });
+    channelsBySoftId.set(row.softwareId, list);
+  }
+
+  const verifiedItems: VerifiedPackEntry[] = [];
+  const fallbackItems: InstallPackFallbackEntry[] = [];
+
+  for (const slug of uniqueSlugs) {
+    const item = bySlug.get(slug);
+    if (!item) {
+      fallbackItems.push({
+        slug,
+        name: slug,
+        reason: "not_found",
+        alternativeManagers: [],
+        officialUrl: "",
+        downloadHref: "",
+      });
+      continue;
+    }
+    const channels = channelsBySoftId.get(item.id) ?? [];
+    const matched = channels.find((c) => channelMatchesGroup(c, manager));
+    if (matched) {
+      verifiedItems.push({
+        slug: item.slug,
+        name: item.name,
+        manager: matched.manager,
+        packageId: matched.packageId,
+        bucketOrTap: matched.bucketOrTap,
+        command: matched.command,
+        evidenceUrl: matched.evidenceUrl,
+        verifiedAt: matched.verifiedAt,
+      });
+    } else {
+      fallbackItems.push({
+        slug: item.slug,
+        name: item.name,
+        reason: "no_verified_channel",
+        alternativeManagers: channels.map((c) => c.manager),
+        officialUrl: item.officialUrl,
+        downloadHref: `/api/software/${encodeURIComponent(item.slug)}/download/official`,
+      });
+    }
+  }
+
+  const generated = buildInstallPackScript(manager, verifiedItems);
+  return {
+    manager,
+    verifiedItems,
+    fallbackItems,
+    ...generated,
+  };
+}
+
+export async function queryInstallPackPresets(): Promise<
+  Array<{ id: string; titleZh: string; titleEn: string; manager: PackManagerGroup; slugs: string[] }>
+> {
+  const fetchTopFor = async (managers: string[], limit: number) => {
+    const rows = await db()
+      .select({ slug: software.slug })
+      .from(softwareInstallChannels)
+      .innerJoin(software, eq(software.id, softwareInstallChannels.softwareId))
+      .where(
+        and(
+          eq(software.published, true),
+          eq(softwareInstallChannels.verified, true),
+          inArray(softwareInstallChannels.manager, managers),
+        ),
+      )
+      .orderBy(desc(software.stars))
+      .limit(limit)
+      .catch(() => []);
+    return Array.from(new Set(rows.map((r) => r.slug)));
+  };
+
+  const [winSlugs, macSlugs, dockerSlugs] = await Promise.all([
+    fetchTopFor(["winget"], 8),
+    fetchTopFor(["brew_cask", "brew_formula"], 8),
+    fetchTopFor(["docker"], 6),
+  ]);
+
+  return [
+    {
+      id: "windows-dev",
+      titleZh: "Windows 效率与开发装机包",
+      titleEn: "Windows Dev & Essentials",
+      manager: "winget",
+      slugs: winSlugs,
+    },
+    {
+      id: "macos-essentials",
+      titleZh: "macOS 开源工具箱",
+      titleEn: "macOS Open-Source Pack",
+      manager: "brew",
+      slugs: macSlugs,
+    },
+    {
+      id: "selfhosted-docker",
+      titleZh: "自托管 Docker 套件",
+      titleEn: "Self-Hosted Docker Stack",
+      manager: "docker",
+      slugs: dockerSlugs,
+    },
+  ];
 }
 
 export const ALTERNATIVE_RANK_VERSION = "alt-v5";

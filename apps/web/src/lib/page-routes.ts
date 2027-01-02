@@ -9,6 +9,7 @@ export const deferredPages = [
   { route: "collections", path: "/collections", load: () => import("../pages/Collections.tsx") },
   { route: "collection-detail", path: "/collections/:slug", load: () => import("../pages/CollectionDetail.tsx") },
   { route: "compare", path: "/compare/:pair?", load: () => import("../pages/Compare.tsx") },
+  { route: "pack", path: "/pack", load: () => import("../pages/InstallPack.tsx") },
   { route: "trending", path: "/trending", load: () => import("../pages/Trending.tsx") },
   { route: "weekly", path: "/weekly", load: () => import("../pages/Weekly.tsx") },
   { route: "weekly-detail", path: "/weekly/:weekStart", load: () => import("../pages/WeeklyDetail.tsx") },

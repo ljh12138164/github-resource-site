@@ -21,7 +21,7 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import type { InferResponseType } from "hono/client";
 import { isChineseLocale, localizePathname, type SupportedLocale } from "@openpick/shared/i18n";
 import { evaluateMaintenance } from "@openpick/shared/selection";
-import { getCategoryLabel, type CollectionKind, type SoftwareListItem, type SoftwarePackage } from "@openpick/shared/software";
+import { getCategoryLabel, type CollectionKind, type InstallChannel, type SoftwareListItem, type SoftwarePackage } from "@openpick/shared/software";
 import { formatLicenseText, formatPlatformText, getTagLabel } from "@openpick/shared/taxonomy-i18n";
 import { DownloadGuide } from "../components/DownloadGuide.tsx";
 import { MarkdownActions } from "../components/MarkdownActions.tsx";
@@ -35,6 +35,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Card } from "../components/ui/card.tsx";
 import { api } from "../lib/api.ts";
 import { useCompare } from "../lib/compare.tsx";
+import { useInstallPack } from "../lib/installPackStore.ts";
 import {
   detectClientDevice,
   matchPackagesForDevice,
@@ -120,6 +121,10 @@ export default function Detail() {
   const [item, setItem] = useState<Item | null>(() => (matchedDetail?.item as Item | undefined) ?? null);
   const [packages, setPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.packages ?? []);
   const [allPackages, setAllPackages] = useState<SoftwarePackage[]>(() => matchedDetail?.allPackages ?? matchedDetail?.packages ?? []);
+  const [installChannels, setInstallChannels] = useState<InstallChannel[]>(
+    () => ((matchedDetail as { installChannels?: InstallChannel[] } | null)?.installChannels ?? []),
+  );
+  const { has: isInPack, toggle: togglePackItem } = useInstallPack();
   const [memberCollections, setMemberCollections] = useState<Array<{ slug: string; title: string; kind: CollectionKind }>>(() => matchedDetail?.collections ?? []);
   const [memberComparisons, setMemberComparisons] = useState<CuratedComparisonLink[]>(() => matchedDetail?.curatedComparisons ?? []);
   const [aiSummaryHtml, setAiSummaryHtml] = useState<string>(() => matchedDetail?.aiSummaryHtml ?? "");
@@ -209,6 +214,7 @@ export default function Detail() {
     setItem(null);
     setPackages([]);
     setAllPackages([]);
+    setInstallChannels([]);
     setMemberCollections([]);
     setMemberComparisons([]);
     setAiSummaryHtml("");
@@ -235,6 +241,7 @@ export default function Detail() {
           const loadedAllPkgs = ((data as { allPackages?: SoftwarePackage[] }).allPackages ?? loadedPkgs) as SoftwarePackage[];
           setPackages(loadedPkgs);
           setAllPackages(loadedAllPkgs);
+          setInstallChannels(((data as { installChannels?: InstallChannel[] }).installChannels ?? []));
           setMemberCollections(((data as { collections?: Array<{ slug: string; title: string; kind: CollectionKind }> }).collections ?? []));
           setMemberComparisons(((data as { curatedComparisons?: CuratedComparisonLink[] }).curatedComparisons ?? []));
           setAiSummaryHtml(data.aiSummaryHtml ?? "");
@@ -587,6 +594,23 @@ export default function Detail() {
                                 <ExternalLink size={13} />
                               </a>
                             </Button>
+                            <Button
+                              type="button"
+                              variant={isInPack(item.slug) ? "default" : "secondary"}
+                              size="sm"
+                              onClick={() => togglePackItem({ slug: item.slug, name: displayName })}
+                            >
+                              {isInPack(item.slug) ? <Check size={14} /> : <Package size={14} />}
+                              <span>
+                                {isInPack(item.slug)
+                                  ? isChineseLocale(locale)
+                                    ? "已在装机清单"
+                                    : "In Install Pack"
+                                  : isChineseLocale(locale)
+                                    ? "加入装机清单"
+                                    : "Add to Pack"}
+                              </span>
+                            </Button>
                           </>
                         </div>
 
@@ -610,6 +634,53 @@ export default function Detail() {
                           ) : null}
                         </div>
                       </div>
+
+                      {installChannels.length > 0 && (
+                        <div className="mt-3 pt-3 border-t border-ink-faint space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                              <ShieldCheck size={13} aria-hidden="true" />
+                              <span>
+                                {isChineseLocale(locale)
+                                  ? "官方源已校验一键安装命令"
+                                  : "Official-Registry Verified Install Commands"}
+                              </span>
+                            </span>
+                            <Link
+                              to={localizePath(`/pack?apps=${encodeURIComponent(item.slug)}`)}
+                              className="text-signal-hover hover:underline"
+                            >
+                              {isChineseLocale(locale) ? "打开装机清单 →" : "Open Pack →"}
+                            </Link>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {installChannels.map((ch) => (
+                              <div
+                                key={ch.manager}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-ink-faint bg-well px-3 py-2 text-xs"
+                              >
+                                <code className="truncate font-mono text-ink" title={ch.command}>
+                                  {ch.command}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard.writeText(ch.command).then(() => {
+                                      setCopiedKey(`ch:${ch.manager}`);
+                                      window.clearTimeout(copyTimer.current);
+                                      copyTimer.current = window.setTimeout(() => setCopiedKey(""), 1800);
+                                    });
+                                  }}
+                                  className="shrink-0 inline-flex items-center gap-1 text-ink-muted hover:text-ink cursor-pointer"
+                                  aria-label={`Copy ${ch.command}`}
+                                >
+                                  {copiedKey === `ch:${ch.manager}` ? <Check size={13} /> : <Copy size={13} />}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </section>
                   </div>
 

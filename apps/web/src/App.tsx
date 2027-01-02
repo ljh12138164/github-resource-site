@@ -386,6 +386,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
   const isStarsView = strippedPathname === "/catalog" && params.get("sort") === "stars";
   const isCollectionsView = strippedPathname === "/collections" || strippedPathname.startsWith("/collections/");
   const isCompareView = strippedPathname === "/compare" || strippedPathname.startsWith("/compare/");
+  const isPackView = strippedPathname === "/pack";
   const isChatView = strippedPathname === "/chat";
   const isCatalogMain =
     (strippedPathname === "/catalog" && !isStarsView && !isTrendingView) ||
@@ -499,6 +500,13 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
                 to={localizePath("/compare")}
               >
                 {t("nav.compare")}
+              </Link>
+              <Link
+                className="nav-channel whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm font-medium"
+                data-active={isPackView}
+                to={localizePath("/pack")}
+              >
+                {isZh ? "装机清单" : "Install Pack"}
               </Link>
               {chatAvailable && (
                 <Link

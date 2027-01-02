@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./catalog-store": "./src/catalog-store.ts",
     "./db": "./src/db.ts",
+    "./install-channels": "./src/install-channels.ts",
     "./github": "./src/github.ts",
     "./embedding": "./src/embedding.ts",
     "./rss-trending": "./src/rss-trending.ts",

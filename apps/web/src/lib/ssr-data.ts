@@ -8,6 +8,7 @@ import type {
   CollectionKind,
   CollectionSummary,
   CompareSoftwareEntry,
+  InstallChannel,
   Software,
   SoftwareListItem,
   SoftwarePackage,
@@ -64,6 +65,7 @@ export type InitialPageData =
       item: Software;
       packages: SoftwarePackage[];
       allPackages?: SoftwarePackage[];
+      installChannels?: InstallChannel[];
       collections?: Array<{ slug: string; title: string; kind: CollectionKind }>;
       curatedComparisons?: CuratedComparisonLink[];
       related: SoftwareListItem[];
@@ -110,7 +112,7 @@ export type InitialPageData =
       issue: WeeklyIssuePayload;
     }
   | {
-      route: "chat" | "about";
+      route: "chat" | "about" | "pack";
       locale: SupportedLocale;
     }
   | {

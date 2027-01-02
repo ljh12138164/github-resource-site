@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  buildInstallCommand,
+  buildInstallPackScript,
+  extractReadmeCandidates,
+  isSafePackageId,
+  metadataMatchesSoftware,
+} from "../packages/server-core/src/install-channels.ts";
+import { parseCatalogSearchParams, serializeCatalogFilters } from "../packages/shared/src/software.ts";
+
+describe("SoftRack install channel pre-verification", () => {
+  it("matches canonical GitHub repo or official host and rejects unrelated repos", () => {
+    assert.equal(
+      metadataMatchesSoftware(
+        "https://github.com/localsend/localsend",
+        "https://localsend.org",
+        ["https://github.com/localsend/localsend/releases/download/v1.15.0/LocalSend.exe"],
+      ),
+      true,
+    );
+    assert.equal(
+      metadataMatchesSoftware(
+        "https://github.com/localsend/localsend",
+        "https://localsend.org",
+        ["https://localsend.org/download"],
+      ),
+      true,
+    );
+    assert.equal(
+      metadataMatchesSoftware(
+        "https://github.com/localsend/localsend",
+        "https://github.com/localsend/localsend",
+        ["https://github.com/fake-org/localsend"],
+      ),
+      false,
+    );
+  });
+
+  it("rejects shell injection in package IDs and skips unsafe entries in pack scripts", () => {
+    assert.equal(isSafePackageId("LocalSend.LocalSend"), true);
+    assert.equal(isSafePackageId("foo; rm -rf /"), false);
+    assert.equal(isSafePackageId("foo$(whoami)"), false);
+    assert.throws(() => buildInstallCommand("winget", "foo && calc"));
+
+    const generated = buildInstallPackScript("winget", [
+      {
+        slug: "localsend",
+        name: "LocalSend",
+        manager: "winget",
+        packageId: "LocalSend.LocalSend",
+        bucketOrTap: "",
+        command: "winget install -e --id LocalSend.LocalSend",
+        evidenceUrl: "https://winget.run/pkg/LocalSend/LocalSend",
+        verifiedAt: "2027-01-02T00:00:00Z",
+      },
+      {
+        slug: "bad",
+        name: "Bad",
+        manager: "winget",
+        packageId: "bad;evil",
+        bucketOrTap: "",
+        command: "",
+        evidenceUrl: "",
+        verifiedAt: null,
+      },
+    ]);
+    assert.ok(generated.oneLiner.includes("LocalSend.LocalSend"));
+    assert.ok(!generated.oneLiner.includes("evil"));
+    assert.ok(generated.script.includes("'LocalSend.LocalSend'"));
+  });
+
+  it("extracts winget, scoop, and docker candidates from README", () => {
+    const readme = `
+      Install on Windows:
+      \`winget install --id LocalSend.LocalSend\`
+      \`scoop install extras/localsend\`
+      Docker: \`docker pull ghcr.io/localsend/localsend:latest\`
+    `;
+    const cands = extractReadmeCandidates(readme);
+    assert.deepEqual(cands.wingetIds, ["LocalSend.LocalSend"]);
+    assert.deepEqual(cands.scoopApps, [{ bucket: "extras", name: "localsend" }]);
+    assert.deepEqual(cands.dockerImages, ["ghcr.io/localsend/localsend"]);
+  });
+
+  it("parses and serializes catalog manager filter", () => {
+    const parsed = parseCatalogSearchParams("manager=winget");
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.value.manager, "winget");
+      assert.equal(serializeCatalogFilters(parsed.value).get("manager"), "winget");
+    }
+    const bad = parseCatalogSearchParams("manager=apt");
+    assert.equal(bad.ok, false);
+  });
+});

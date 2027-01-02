@@ -156,6 +156,28 @@ export const softwarePackages = pgTable(
   ],
 );
 
+export const softwareInstallChannels = pgTable(
+  "software_install_channels",
+  {
+    id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
+    softwareId: integer("software_id")
+      .notNull()
+      .references(() => software.id, { onDelete: "cascade" }),
+    manager: text("manager").notNull(),
+    packageId: text("package_id").notNull(),
+    bucketOrTap: text("bucket_or_tap").notNull().default(""),
+    command: text("command").notNull(),
+    verified: boolean("verified").notNull().default(false),
+    verifyStatus: text("verify_status").notNull().default("unverified"),
+    evidenceUrl: text("evidence_url").notNull().default(""),
+    verifiedAt: timestamp("verified_at", { withTimezone: true, mode: "string" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("software_install_channels_software_id_manager_key").on(table.softwareId, table.manager),
+  ],
+);
+
 export const softwareDailyClicks = pgTable(
   "software_daily_clicks",
   {
@@ -345,6 +367,7 @@ const schema = {
   softwareReviews,
   software,
   softwarePackages,
+  softwareInstallChannels,
   softwareDailyClicks,
   collections,
   githubBoardRuns,

@@ -93,6 +93,7 @@ import sitePolicyAssets from "./pages/SitePolicy.tsx?assets=client";
 import trendingAssets from "./pages/Trending.tsx?assets=client";
 import weeklyAssets from "./pages/Weekly.tsx?assets=client";
 import weeklyDetailAssets from "./pages/WeeklyDetail.tsx?assets=client";
+import installPackAssets from "./pages/InstallPack.tsx?assets=client";
 
 const pageAssets = {
   catalog: catalogAssets,
@@ -101,6 +102,7 @@ const pageAssets = {
   collections: collectionsAssets,
   compare: compareAssets,
   detail: detailAssets,
+  pack: installPackAssets,
   trending: trendingAssets,
   weekly: weeklyAssets,
   "weekly-detail": weeklyDetailAssets,
@@ -652,6 +654,21 @@ export default {
           },
         ],
       };
+    } else if (strippedPathname === "/pack") {
+      initialData = { route: "pack", locale };
+      const isZh = locale === "zh";
+      seo = {
+        title: isZh
+          ? `装机清单与一键命令生成器 — ${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`
+          : `Batch Install Pack Generator — ${SITE_BRAND_EN} · ${SITE_SUBTITLE_EN}`,
+        description: isZh
+          ? "勾选多款开源软件，基于官方包仓库前置校验生成 Winget / Scoop / Homebrew / Docker 一键装机命令与脚本。"
+          : "Select open-source apps and generate pre-verified Winget, Scoop, Homebrew, and Docker batch install scripts.",
+        canonicalUrl: `${origin}${localizePathname("/pack", locale)}`,
+        robots: "index, follow",
+        locale,
+        jsonLd: [],
+      };
     } else if (strippedPathname === "/chat") {
       initialData = { route: "chat", locale };
       const chatSeoMeta: Record<SupportedLocale, { title: string; description: string }> = {
@@ -701,6 +718,7 @@ export default {
           item: { ...detail.item, readme: "", aiSummary: "", releaseNotes: "", releaseNotesSummary: "" },
           packages: detail.packages,
           allPackages: detail.allPackages,
+          installChannels: detail.installChannels,
           collections: detail.collections,
           curatedComparisons: detail.curatedComparisons,
           related,
