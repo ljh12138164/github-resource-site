@@ -169,7 +169,9 @@ const LOCALE_INIT_SCRIPT = `(function(){try{var k="openpick-lang",c="openpick_la
 
 const SUMMARY_STREAM_INIT_SCRIPT = `(function(){try{var prefs=${NON_DEFAULT_LOCALE_LIST},p=location.pathname,loc="en",stripped=p;for(var i=0;i<prefs.length;i++){var px="/"+prefs[i];if(p===px||p.indexOf(px+"/")===0){loc=prefs[i];stripped=p.slice(px.length)||"/";break;}}if(stripped.indexOf("/software/")!==0)return;var slug=decodeURIComponent(stripped.slice("/software/".length)).replace(/\\/+$/,"").toLowerCase();if(!slug||navigator.webdriver)return;if(/bot|crawl|spider|slurp|lighthouse|oai-searchbot|chatgpt-user|perplexity|claude/i.test(navigator.userAgent||""))return;if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;var raw=localStorage.getItem("openpick:ai-summary-seen:v1"),seen=raw?JSON.parse(raw):[];if(!Array.isArray(seen)||seen.indexOf(slug+":"+loc)===-1){document.documentElement.dataset.summaryStream="pending";setTimeout(function(){delete document.documentElement.dataset.summaryStream;},4000);}}catch(e){}})();`;
 
-const UMAMI_ANALYTICS_SCRIPT = `<script defer src="https://analytics.ljhboard.cn/script.js" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f"></script>`;
+const UMAMI_BEFORE_SEND_SCRIPT = `window.openpickUmamiBeforeSend=function(t,p){try{var ua=navigator.userAgent||"";if(navigator.webdriver||/bot|crawl|spider|slurp|headless|lighthouse|meta-externalagent|meta-webindexer|yisouspider|oai-searchbot|gptbot|claudebot|perplexity/i.test(ua))return false;var sw=window.screen&&window.screen.width,sh=window.screen&&window.screen.height;if(sw>=1200&&sw<=1405&&sh>=1040&&sh<=1400)return false;}catch(e){}return p;};`;
+
+const UMAMI_ANALYTICS_SCRIPT = `<script defer src="https://analytics.ljhboard.cn/script.js" data-website-id="699589c0-e567-4b9e-9430-04ce0acc812f" data-before-send="openpickUmamiBeforeSend"></script>`;
 
 const SITE_SUBTITLE_BY_LOCALE: Record<SupportedLocale, string> = {
   zh: `${SITE_BRAND_NAME} · ${SITE_SUBTITLE}`,
@@ -236,7 +238,7 @@ function buildHeadHtml(
     `<link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />`,
     `<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(jetbrainsMono400Url)}" crossorigin />`,
     `<title>${escapeHtml(seo.title)}</title>`,
-    `<script>${THEME_INIT_SCRIPT}${LOCALE_INIT_SCRIPT}${SUMMARY_STREAM_INIT_SCRIPT}</script>`,
+    `<script>${THEME_INIT_SCRIPT}${LOCALE_INIT_SCRIPT}${SUMMARY_STREAM_INIT_SCRIPT}${UMAMI_BEFORE_SEND_SCRIPT}</script>`,
     UMAMI_ANALYTICS_SCRIPT,
     assetTags.devPreamble,
     assetTags.cssLinks,
