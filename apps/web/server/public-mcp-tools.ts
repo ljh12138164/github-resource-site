@@ -10,7 +10,7 @@ import {
   verifyReleasePackageEvidence,
 } from "@openpick/shared/release-packages";
 import { findCatalogCategory, localeParamSchema, slugSchema } from "@openpick/shared/software";
-import { localizedSummaryProjection, resolveLocalizedSummary } from "./catalog-queries.ts";
+import { localizedSummaryProjection, querySoftwareAlternatives, resolveLocalizedSummary } from "./catalog-queries.ts";
 import { buildCompareHref, MAX_COMPARE_ITEMS } from "../src/lib/compare-url.ts";
 
 type ReadTx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
@@ -57,6 +57,26 @@ function present(row: PublicRow, lang: SupportedLocale, origin: string) {
     canonicalUrl: new URL(path, origin).href,
     markdownUrl: new URL(markdownHref(path), origin).href,
     repositoryUrl: repo ? repo.url : null,
+  };
+}
+
+function presentListItem(row: {
+  slug: string; name: string; displayName?: string; summary: string; category: string;
+  tags: string[]; platform: string; license: string; version: string; stars: number;
+  repositoryUrl: string; pushedAt?: string | null;
+}, lang: SupportedLocale, origin: string, reasonCodes?: string[]) {
+  const repo = parseCanonicalGithubRepo(row.repositoryUrl);
+  const path = localizePathname("/software/" + encodeURIComponent(row.slug), lang);
+  return {
+    slug: row.slug, name: cap((row.displayName ?? "").trim() || row.name, 120),
+    summary: cap(row.summary, 320),
+    category: cap(row.category, 60), tags: row.tags.slice(0, 10).map((tag) => cap(tag, 60)),
+    platform: cap(row.platform, 100), license: cap(row.license, 80), version: cap(row.version, 80),
+    stars: row.stars, lastPushAt: row.pushedAt ?? null,
+    canonicalUrl: new URL(path, origin).href,
+    markdownUrl: new URL(markdownHref(path), origin).href,
+    repositoryUrl: repo ? repo.url : null,
+    ...(reasonCodes ? { reasonCodes } : {}),
   };
 }
 
@@ -116,56 +136,99 @@ export function registerPublicTools(server: McpServer, origin: string) {
   }));
 
   server.registerTool("find_alternatives", {
-    description: "Find published curated open-source alternatives and task collections. Results are catalog curation, not AI-generated.",
-    inputSchema: z.strictObject({ q: keyword, locale, limit: z.number().int().min(1).max(5).default(3) }), annotations,
-  }, ({ q, locale: lang, limit: n }) => read(async (tx) => {
-    const term = "%" + escapeLike(q) + "%";
-    const matches = await tx.select({
-      slug: collections.slug, kind: collections.kind, title: collections.title, subtitle: collections.subtitle,
-      replacesName: collections.replacesName, featuredSlugs: collections.featuredSlugs,
-      filterCategory: collections.filterCategory, filterTags: collections.filterTags, translations: collections.translations,
-    }).from(collections).where(and(eq(collections.published, true), or(
-      ilike(collections.slug, term), ilike(collections.title, term), ilike(collections.subtitle, term),
-      ilike(collections.replacesName, term),
-      ...["title", "subtitle", "replacesName"].map((field) => {
-        const local = sql`${collections.translations}->${lang}->>${field}`;
-        return lang === "zh" || lang === "en"
-          ? sql`${local} ILIKE ${term}`
-          : sql`coalesce(nullif(${local}, ''), ${collections.translations}->'en'->>${field}) ILIKE ${term}`;
-      }),
-    ))).orderBy(asc(collections.sortOrder), asc(collections.id)).limit(n);
-    const found = [];
-    for (const group of matches) {
-      const slugs = group.featuredSlugs.slice(0, 48);
-      const trimmedCategory = group.filterCategory.trim();
-      const trimmedTags = group.filterTags.map((t) => t.trim()).filter(Boolean);
-      const filters = or(
-        slugs.length ? inArray(software.slug, slugs) : undefined,
-        trimmedCategory ? eq(software.category, trimmedCategory) : undefined,
-        trimmedTags.length ? sql`${software.tags} && ARRAY[${sql.join(trimmedTags.map((tag) => sql`${tag}`), sql`, `)}]::text[]` : undefined,
-      );
-      if (!filters) continue;
-      const curatedOrder = slugs.length
-        ? [sql`coalesce(array_position(ARRAY[${sql.join(slugs.map((slug) => sql`${slug}`), sql`, `)}]::text[], ${software.slug}), 100)`]
-        : [];
-      const rows = await tx.select(selectFields(lang)).from(software)
-        .where(and(published, filters)).orderBy(...curatedOrder, ...popular).limit(8);
-      if (!rows.length) continue;
-      const loc = group.translations[lang];
-      const en = lang !== "zh" ? group.translations.en : undefined;
-      const path = localizePathname("/collections/" + encodeURIComponent(group.slug), lang);
-      found.push({
-        slug: group.slug, kind: group.kind === "alternative" ? "alternative" : "collection",
-        title: cap(loc?.title || en?.title || group.title, 160),
-        subtitle: cap(loc?.subtitle || en?.subtitle || group.subtitle, 240),
-        replacesName: cap(loc?.replacesName || en?.replacesName || group.replacesName, 100),
-        canonicalUrl: origin + path,
-        markdownUrl: origin + "/md" + path + ".md",
-        items: rows.map((row) => present(row, lang, origin)),
-      });
+    description: "Find published curated open-source alternatives collections (by keyword q) and AI-verified per-software alternatives (by slug or exact software name, with optional platform filter).",
+    inputSchema: z.strictObject({
+      q: keyword.optional(),
+      slug: slugSchema.optional(),
+      platform: z.enum(["windows", "macos", "linux", "android", "ios"]).optional(),
+      locale,
+      limit: z.number().int().min(1).max(5).default(3),
+    }).refine((args) => Boolean(args.q || args.slug), { message: "Provide q or slug" }),
+    annotations,
+  }, async ({ q, slug, platform, locale: lang, limit: n }) => {
+    let targetRow: (PublicRow & { supportedOs: string[] | null }) | undefined;
+    const baseRes = await read(async (tx) => {
+      const found = [];
+      if (q) {
+        const term = "%" + escapeLike(q) + "%";
+        const matches = await tx.select({
+          slug: collections.slug, kind: collections.kind, title: collections.title, subtitle: collections.subtitle,
+          replacesName: collections.replacesName, featuredSlugs: collections.featuredSlugs,
+          filterCategory: collections.filterCategory, filterTags: collections.filterTags, translations: collections.translations,
+        }).from(collections).where(and(eq(collections.published, true), or(
+          ilike(collections.slug, term), ilike(collections.title, term), ilike(collections.subtitle, term),
+          ilike(collections.replacesName, term),
+          ...["title", "subtitle", "replacesName"].map((field) => {
+            const local = sql`${collections.translations}->${lang}->>${field}`;
+            return lang === "zh" || lang === "en"
+              ? sql`${local} ILIKE ${term}`
+              : sql`coalesce(nullif(${local}, ''), ${collections.translations}->'en'->>${field}) ILIKE ${term}`;
+          }),
+        ))).orderBy(asc(collections.sortOrder), asc(collections.id)).limit(n);
+        for (const group of matches) {
+          const slugs = group.featuredSlugs.slice(0, 48);
+          const trimmedCategory = group.filterCategory.trim();
+          const trimmedTags = group.filterTags.map((t) => t.trim()).filter(Boolean);
+          const filters = or(
+            slugs.length ? inArray(software.slug, slugs) : undefined,
+            trimmedCategory ? eq(software.category, trimmedCategory) : undefined,
+            trimmedTags.length ? sql`${software.tags} && ARRAY[${sql.join(trimmedTags.map((tag) => sql`${tag}`), sql`, `)}]::text[]` : undefined,
+          );
+          if (!filters) continue;
+          const curatedOrder = slugs.length
+            ? [sql`coalesce(array_position(ARRAY[${sql.join(slugs.map((s) => sql`${s}`), sql`, `)}]::text[], ${software.slug}), 100)`]
+            : [];
+          const rows = await tx.select(selectFields(lang)).from(software)
+            .where(and(published, filters)).orderBy(...curatedOrder, ...popular).limit(8);
+          if (!rows.length) continue;
+          const loc = group.translations[lang];
+          const en = lang !== "zh" ? group.translations.en : undefined;
+          const path = localizePathname("/collections/" + encodeURIComponent(group.slug), lang);
+          found.push({
+            slug: group.slug, kind: group.kind === "alternative" ? "alternative" : "collection",
+            title: cap(loc?.title || en?.title || group.title, 160),
+            subtitle: cap(loc?.subtitle || en?.subtitle || group.subtitle, 240),
+            replacesName: cap(loc?.replacesName || en?.replacesName || group.replacesName, 100),
+            canonicalUrl: origin + path,
+            markdownUrl: origin + "/md" + path + ".md",
+            items: rows.map((row) => present(row, lang, origin)),
+          });
+        }
+      }
+      if (slug) {
+        const [row] = await tx.select({ ...selectFields(lang), supportedOs: software.supportedOs })
+          .from(software).where(and(published, eq(software.slug, slug))).limit(1);
+        targetRow = row;
+      } else if (q) {
+        const [row] = await tx.select({ ...selectFields(lang), supportedOs: software.supportedOs })
+          .from(software)
+          .where(and(published, or(
+            sql`lower(${software.slug}) = lower(${q})`,
+            sql`lower(${software.name}) = lower(${q})`,
+            sql`lower(${software.displayName}) = lower(${q})`,
+          )))
+          .orderBy(...popular)
+          .limit(1);
+        targetRow = row;
+      }
+      return { collections: found };
+    });
+    if ("isError" in baseRes || !targetRow) return baseRes;
+    try {
+      const alt = await querySoftwareAlternatives(targetRow as never, { limit: n, locale: lang, platform });
+      const payload = {
+        ...baseRes.structuredContent,
+        alternatives: {
+          target: present(targetRow, lang, origin),
+          rankVersion: alt.rankVersion,
+          items: alt.items.map((item) => presentListItem(item, lang, origin, alt.reasonCodes[item.slug])),
+        },
+      };
+      return { structuredContent: payload, content: [{ type: "text" as const, text: JSON.stringify(payload) }] };
+    } catch {
+      return baseRes;
     }
-    return { collections: found };
-  }));
+  });
 
   server.registerTool("get_software_detail", {
     description: "Read a published software entry by slug, including public metadata and canonical sources. Does not include full README or internal fields.",

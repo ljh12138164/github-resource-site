@@ -758,6 +758,11 @@ test("bad summary output cools down only that revision and locale, service failu
   let mode = "invalid";
   let calls = 0;
   const writes: string[] = [];
+  const localizedSummaryJson = JSON.stringify({
+    oneLineSummary: "Smart directory jumper CLI tool",
+    tags: ["CLI"],
+    aiSummary: "Tracks frequently visited directories for fast shell navigation across platforms.",
+  });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
@@ -766,7 +771,7 @@ test("bad summary output cools down only that revision and locale, service failu
     if (url.pathname.endsWith("/chat/completions")) {
       calls++;
       if (mode === "offline") return Response.json({ error: { message: "unauthorized" } }, { status: 401 });
-      return sse(mode === "invalid" && calls <= 2 ? "{}" : summaryJson);
+      return sse(mode === "invalid" && calls <= 2 ? "{}" : localizedSummaryJson);
     }
     if (url.pathname === "/api/worker/state") {
       const offset = Number(url.searchParams.get("summaryOffset"));

@@ -176,3 +176,61 @@ it("recalls unseen software from review evidence with platform and task guards",
   assert.equal(inferredTask(a,a), undefined);
   assert.deepEqual(inferTasks({ slug: "server", summary: "自托管音乐服务器，播放本地音乐" }), []);
 });
+
+import { validateLocalizedSummaryQuality } from "../packages/server-core/src/summarize.ts";
+
+describe("localized summary quality gate (S03)", () => {
+  it("rejects leaked Chinese prose in en/es/de/ko while allowing ja and code/brand names", () => {
+    assert.equal(
+      validateLocalizedSummaryQuality(
+        { oneLineSummary: "Fast proxy client", aiSummary: "Supports return-path线路 and routing." },
+        "en",
+        "Clash",
+      ),
+      "unexpected_cjk_leak",
+    );
+    assert.equal(
+      validateLocalizedSummaryQuality(
+        { oneLineSummary: "Herramienta rápida", aiSummary: "Soporta 中文测试 en redes locales." },
+        "es",
+        "Tool",
+      ),
+      "unexpected_cjk_leak",
+    );
+    assert.equal(
+      validateLocalizedSummaryQuality(
+        { oneLineSummary: "Fast local note app", aiSummary: "Maintained by 软架 with `中文代码` examples." },
+        "en",
+        "软架",
+      ),
+      null,
+    );
+    assert.equal(
+      validateLocalizedSummaryQuality(
+        { oneLineSummary: "高速なローカルファイル転送ツール", aiSummary: "Windows と macOS に対応しています。" },
+        "ja",
+        "LocalSend",
+      ),
+      null,
+    );
+  });
+
+  it("rejects residual emoji shortcodes in non-zh locales", () => {
+    assert.equal(
+      validateLocalizedSummaryQuality(
+        { oneLineSummary: "Fast transfer :rocket: tool", aiSummary: "Clean overview." },
+        "en",
+        "LocalSend",
+      ),
+      "emoji_shortcode_leak",
+    );
+    assert.equal(
+      validateLocalizedSummaryQuality(
+        { oneLineSummary: "Connect to http://127.0.0.1:8080 cleanly", aiSummary: "Use `:rocket:` in markdown." },
+        "en",
+        "LocalSend",
+      ),
+      null,
+    );
+  });
+});
