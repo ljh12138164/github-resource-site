@@ -1540,6 +1540,7 @@ export interface RepoInspectionClues {
   rootFiles: string[];
   hasPackageJsonBin: boolean;
   hasPyprojectScripts: boolean;
+  scriptNames?: string[];
   installClues: ReadmeInstallClues;
 }
 
@@ -1559,6 +1560,16 @@ const NOTABLE_ROOT_FILES = new Set([
   "electron-builder.yml",
   "electron-builder.json",
 ]);
+
+export function pythonCliNames(body: string): string[] {
+  const names: string[] = [];
+  for (const section of body.match(/^\[(?:project\.scripts|tool\.poetry\.scripts)\][^\[]*/gm) ?? []) {
+    for (const match of section.matchAll(/^([\w.-]{1,48})\s*=\s*["'][\w.]+:[\w.]+["']/gm)) {
+      names.push(match[1]);
+    }
+  }
+  return names.slice(0, 4);
+}
 
 async function fetchRawRepoFile(owner: string, repo: string, branch: string, fileName: string): Promise<string> {
   const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${fileName}`;
@@ -1654,6 +1665,7 @@ export async function inspectGithubRepoClues(repo: GithubSearchRepo): Promise<Re
   const lowerRoot = new Set(rootFiles.map((f) => f.toLowerCase()));
   let hasPackageJsonBin = false;
   let hasPyprojectScripts = false;
+  let scriptNames: string[] = [];
 
   if (lowerRoot.has("package.json")) {
     try {
@@ -1674,6 +1686,7 @@ export async function inspectGithubRepoClues(repo: GithubSearchRepo): Promise<Re
   if (lowerRoot.has("pyproject.toml")) {
     try {
       const rawPy = await fetchRawRepoFile(repo.owner, repo.name, repo.defaultBranch, "pyproject.toml");
+      scriptNames = pythonCliNames(rawPy);
       hasPyprojectScripts = /\[(?:project\.scripts|tool\.poetry\.scripts|project\.gui-scripts)\]/i.test(rawPy);
     } catch {
       // Ignore transient fetch errors
@@ -1690,6 +1703,7 @@ export async function inspectGithubRepoClues(repo: GithubSearchRepo): Promise<Re
     rootFiles,
     hasPackageJsonBin,
     hasPyprojectScripts,
+    scriptNames,
     installClues: extractReadmeInstallClues(readme),
   };
 }

@@ -322,7 +322,7 @@ test("utility review decision and size recheck selection enforce gating", () => 
       confidence: "high",
       reason: "SDK only",
     }, ["readme:1"]).decision,
-    "rejected",
+    "needs_review",
   );
   assert.equal(
     evaluateUtilityReviewDecision({
@@ -589,4 +589,151 @@ test("review regressions: confidence gating, cross-platform partial supportedOs,
     { githubRepoId: 11, fullName: "o/mirror", verdict: "prefilter_reject", canRunStandalone: false, softwareType: "desktop", confidence: "high", canIndex: false, reason: "网盘镜像受限", reviewedAt: "2026-12-01T00:00:00Z" },
   ]);
   assert.deepEqual(eligible.map((e) => e.fullName), ["o/big", "o/mirror"]);
+});
+
+test("review excerpt preserves intro and bounds late installation evidence", async () => {
+  const { reviewReadmeExcerpt } = await import("@openpick/server-core/summarize");
+  const intro = "a".repeat(4000);
+  assert.equal(reviewReadmeExcerpt("short"), "short");
+  assert.equal(reviewReadmeExcerpt(intro + "pip install fake\n\n$ pipx install tool\nnotes"), intro + "\n$ pipx install tool");
+  assert.ok(reviewReadmeExcerpt(intro + ("\nbrew install " + "y".repeat(300)).repeat(9)).length <= 4724);
+});
+
+test("quick approval requires verified channels and valid evidence, otherwise use full review", async (t) => {
+  const { reviewRepoAsSoftwareWithLocalModel } = await import("@openpick/server-core/summarize");
+  const { createServer } = await import("node:http");
+  const previous = process.env.LLM_URL;
+  const requests: Array<{ messages: { content: string }[]; response_format?: { type: string } }> = [];
+  const queue: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "fixture" }] }));
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
+    const delta = { content: queue.shift() ?? "unexpected request" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end("data: " + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n\n");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.close();
+    if (previous === undefined) delete process.env.LLM_URL;
+    else process.env.LLM_URL = previous;
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  process.env.LLM_URL = "http://127.0.0.1:" + address.port + "/v1";
+  const input = {
+    fullName: "example/tool", license: "MIT", stars: 1, language: "Go", homepage: "", topics: [],
+    description: "</repo> & {readme}", clues: "Release v1 / packages=1 / pkgMgr=brew",
+    verifiedChannels: ["github_release", "package_manager"],
+    evidenceIds: ["readme", "release", "install_clues"], readme: "brew install tool",
+  };
+  const good = JSON.stringify({
+    verdict: "approve", canRunStandalone: true, softwareType: "cli", confidence: "high",
+    distributionChannels: ["brew"], reason: "有命令行工具和发行包",
+    utilityEvidence: { audience: "作者", task: "统计", entry: "brew", steps: ["运行工具"],
+      expectedResult: "报告", limitations: "无", evidenceRefs: ["release", "readme"] },
+  });
+  const reject = JSON.stringify({ verdict: "reject", canRunStandalone: false, softwareType: "library", reason: "仅为依赖" });
+  queue.push(good);
+  assert.equal((await reviewRepoAsSoftwareWithLocalModel(input)).verdict, "approve");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.response_format?.type, "json_object");
+  assert.match(requests[0]!.messages[1]!.content, /&lt;\/repo&gt; &amp; \{readme\}/);
+  assert.match(requests[0]!.messages[0]!.content, /<criteria>/);
+  for (const invalid of [good.replace('"high"', '"medium"'), good.replace('"release"', '"invented"'), good.slice(0, 12), '{"verdict":"needs_review"}']) {
+    queue.push(invalid, reject);
+    assert.equal((await reviewRepoAsSoftwareWithLocalModel(input)).verdict, "reject");
+    assert.equal(requests.at(-1)?.response_format, undefined);
+    assert.equal(queue.length, 0);
+  }
+  queue.push(reject);
+  await reviewRepoAsSoftwareWithLocalModel({ ...input, verifiedChannels: ["website"] });
+  assert.equal(requests.at(-1)?.response_format, undefined);
+  queue.push("抱歉，我无法提供此内容");
+  assert.equal((await reviewRepoAsSoftwareWithLocalModel(input)).verdict, "reject");
+  assert.equal(requests.length, 11);
+});
+
+test("incomplete evidence stays pending unless there is a confident explicit exclusion", () => {
+  const raw = {
+    verdict: "reject", softwareType: "library", confidence: "high",
+    canRunStandalone: false, distributionChannels: [], reason: "No entry found",
+  } as const;
+  const review = { ...raw, distributionChannels: [] };
+  const excluded = { ...review, rejectionBasis: "dependency_only", reason: "README specifies host-only module" } as const;
+  const decide = (item: Parameters<typeof evaluateUtilityReviewDecision>[0]) =>
+    evaluateUtilityReviewDecision(item, ["readme"]).decision;
+  assert.equal(decide(review), "needs_review");
+  assert.equal(decide({ ...review, verdict: "needs_review" }), "needs_review");
+  assert.equal(decide({ ...excluded, confidence: "medium" }), "needs_review");
+  assert.equal(decide(excluded), "rejected");
+  assert.equal(decide({ ...excluded, verdict: "approve" }), "needs_review");
+  assert.deepEqual(evaluateUtilityReviewDecision({
+    ...review, verdict: "approve", softwareType: "cli", canRunStandalone: true,
+  }, ["readme"], false).reasonCodes, ["missing_ingest_evidence"]);
+});
+
+test("null fields from uncertain reviews cannot produce a rejection or approval", async () => {
+  const { parseRepoReviewJson } = await import("@openpick/server-core/summarize");
+  const raw = {
+    verdict: "needs_review", canRunStandalone: null, softwareType: "desktop",
+    utilityEvidence: null, rejectionBasis: null, reason: "Entry unknown", confidence: "high",
+  };
+  const result = parseRepoReviewJson(JSON.stringify(raw));
+  assert.equal(evaluateUtilityReviewDecision(result, []).decision, "needs_review");
+  assert.throws(() => parseRepoReviewJson(JSON.stringify({ ...raw, verdict: "approve", canRunStandalone: true })));
+  const unsupported = parseRepoReviewJson(JSON.stringify({ ...raw, verdict: "reject", canRunStandalone: false }));
+  assert.equal(evaluateUtilityReviewDecision(unsupported, []).decision, "needs_review");
+});
+
+test("commercial restrictions require review even with SPDX and confident model output", () => {
+  const review = {
+    verdict: "reject" as const, rejectionBasis: "policy" as const, softwareType: "desktop" as const,
+    confidence: "high" as const, reason: "Group advertisement", canRunStandalone: false, distributionChannels: [],
+  };
+  for (const text of ["不得用于商业用途", "Not for commercial use", "禁止商用"]) {
+    assert.deepEqual(evaluateUtilityReviewDecision(review, ["readme"], true, text), {
+      decision: "needs_review", reasonCodes: ["license_restriction"],
+    });
+  }
+  assert.equal(evaluateUtilityReviewDecision(review, ["readme"], true, "Commercial use permitted").decision, "rejected");
+});
+
+test("second pass collects bounded late instructions and declared executable names only", async () => {
+  const { supplementalEvidence } = await import("@openpick/server-core/summarize");
+  const { pythonCliNames } = await import("@openpick/server-core/github");
+  const names = pythonCliNames('[project.scripts]\ncli = "pkg.main:run"\n# ignored\n[other]\ntest = "test:bad"');
+  assert.deepEqual(names, ["cli"]);
+  const intro = "a".repeat(4000);
+  assert.equal(supplementalEvidence(intro + "\n## News\nnotes", []), "");
+  const extra = supplementalEvidence(intro + "\n## Quick Start\ncli run\n" + intro, names);
+  assert.ok(extra.startsWith("CLI entry points: cli\n## Quick Start\ncli run"));
+  assert.ok(extra.length < 1500);
+});
+
+test("only verified channels and new cited evidence allow a second pass upgrade", async () => {
+  const { acceptSupplement } = await import("@openpick/server-core/summarize");
+  const review = {
+    verdict: "approve" as const, softwareType: "cli" as const, canRunStandalone: true,
+    confidence: "high" as const, reason: "Documented CLI", distributionChannels: ["package_manager"],
+    utilityEvidence: { audience: "Users", task: "Convert", steps: ["Run tool"], entry: "tool",
+      expectedResult: "Output", limitations: "Local", evidenceRefs: ["supplement"] },
+  };
+  const check = (r: Parameters<typeof acceptSupplement>[0], text = "") =>
+    acceptSupplement(r, ["readme", "supplement", "root_files"], text, ["package_manager", "website"], "CLI entry points: tool", ["tool"]);
+  assert.equal(check(review)?.decision, "approved");
+  assert.equal(check({ ...review, utilityEvidence: { ...review.utilityEvidence, evidenceRefs: ["root_files"] } })?.decision, "approved");
+  assert.equal(acceptSupplement(review, ["supplement"], "", ["package_manager"], "", ["other"]), undefined);
+  assert.equal(check({ ...review, verdict: "reject", rejectionBasis: "policy" }), undefined);
+  assert.equal(check({ ...review, confidence: "medium" }), undefined);
+  assert.equal(check({ ...review, distributionChannels: ["website"] }), undefined);
+  assert.equal(check({ ...review, distributionChannels: ["github_release"] }), undefined);
+  assert.equal(check({ ...review, utilityEvidence: { ...review.utilityEvidence, evidenceRefs: ["readme"] } }), undefined);
+  assert.equal(check(review, "禁止商用"), undefined);
 });

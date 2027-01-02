@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  fetchGithubReadme,
   fetchGithubRepoApiMetadata,
   inspectGithubRepoClues,
   verifyRepoIngestEligibility,
@@ -8,6 +7,10 @@ import {
 import { fetchGithubTrendingDailyRss } from "@openpick/server-core/rss-trending";
 import {
   REVIEW_POLICY_VERSION,
+  reviewReadmeExcerpt,
+  supplementalEvidence,
+  supplementInput,
+  acceptSupplement,
   evaluateUtilityReviewDecision,
   reviewRepoAsSoftwareWithLocalModel,
 } from "@openpick/server-core/summarize";
@@ -333,10 +336,8 @@ export async function runOneWeeklyJob(
         defaultBranch: meta.data.defaultBranch || "HEAD",
         matchedBuckets: [] as string[],
       };
-      const [{ readme }, clues] = await Promise.all([
-        fetchGithubReadme(meta.data.htmlUrl).catch(() => ({ readme: "" })),
-        inspectGithubRepoClues(fakeRepo),
-      ]);
+      const clues = await inspectGithubRepoClues(fakeRepo);
+      const { readme } = clues;
       const ingest = verifyRepoIngestEligibility({
         licenseSpdx: fakeRepo.licenseSpdx,
         homepage: fakeRepo.homepage,
@@ -346,14 +347,20 @@ export async function runOneWeeklyJob(
         hasPyprojectScripts: clues.hasPyprojectScripts,
         installClues: clues.installClues,
       });
+      const cli = [
+        clues.hasPackageJsonBin ? "package.json:bin" : "",
+        clues.hasPyprojectScripts ? "pyproject:scripts" : "",
+      ].filter(Boolean);
+      const packages = clues.releasePackages.slice(0, 3).map(asset =>
+        [asset.os, asset.arch, asset.format].filter(Boolean).join("-"));
       const validEvidenceIds = [
         ...(readme ? ["readme"] : []),
         ...(clues.releaseTag ? ["release"] : []),
         ...(clues.rootFiles.length ? ["root_files"] : []),
-        ...(clues.installClues.packageManagers.length ? ["install_clues"] : []),
+        ...(clues.installClues.packageManagers.length || cli.length ? ["install_clues"] : []),
         ...(fakeRepo.homepage ? ["homepage"] : []),
       ];
-      const aiReview = await reviewRepoAsSoftwareWithLocalModel({
+      const reviewInput = {
         fullName: fakeRepo.fullName,
         stars: fakeRepo.stars,
         language: fakeRepo.language,
@@ -364,20 +371,47 @@ export async function runOneWeeklyJob(
         clues: [
           clues.releaseTag ? `Release ${clues.releaseTag}` : "No release",
           `packages=${clues.releasePackagesCount}`,
+          packages.length ? "assets=" + packages.join(",") : "",
+          cli.length ? "cli=" + cli.join(",") : "",
           clues.rootFiles.length ? `rootFiles=${clues.rootFiles.slice(0, 8).join(",")}` : "",
           clues.installClues.packageManagers.length ? `pkgMgr=${clues.installClues.packageManagers.join(",")}` : "",
         ].filter(Boolean).join(" / "),
-        readme: readme.slice(0, 4000),
+        verifiedChannels: ingest.canIndex ? ingest.verifiedChannels : [],
+        readme: reviewReadmeExcerpt(readme),
         evidenceIds: validEvidenceIds,
-      });
-      const utilityDecision = ingest.canIndex
-        ? evaluateUtilityReviewDecision(aiReview, validEvidenceIds)
-        : { decision: "rejected" as const, reasonCodes: ["not_indexable"] };
+      };
+      const first = await reviewRepoAsSoftwareWithLocalModel(reviewInput);
+      let aiReview = first;
+      let utilityDecision = evaluateUtilityReviewDecision(first, validEvidenceIds, ingest.canIndex, readme);
+      let supplementStatus = "skipped";
+      const extra = first.verdict === "needs_review" && utilityDecision.decision === "needs_review" &&
+        ingest.canIndex && !utilityDecision.reasonCodes.includes("license_restriction")
+        ? supplementalEvidence(readme, clues.scriptNames ?? []) : "";
+      if (extra && !leaseCtrl.signal.aborted) {
+        const followup = supplementInput(reviewInput, extra);
+        try {
+          const second = await reviewRepoAsSoftwareWithLocalModel(followup);
+          const approved = acceptSupplement(second, followup.evidenceIds, readme, ingest.verifiedChannels, extra, clues.scriptNames ?? []);
+          supplementStatus = approved ? "approved" : "inconclusive";
+          if (approved) {
+            aiReview = second;
+            utilityDecision = approved;
+          }
+        } catch {
+          // Optional evidence must not invalidate a completed first pass.
+          supplementStatus = "unavailable";
+        }
+      }
       const evidenceHash = createHash("sha256")
         .update(JSON.stringify({
           repoId: meta.data.repoId,
           fullName: meta.data.fullName,
           releaseTag: clues.releaseTag,
+          rootFiles: clues.rootFiles,
+          verifiedChannels: ingest.verifiedChannels,
+          extra,
+          cli,
+          packages,
           license: meta.data.licenseSpdx,
           readmeHash: createHash("sha256").update(readme).digest("hex"),
           policyVersion: REVIEW_POLICY_VERSION,
@@ -394,6 +428,15 @@ export async function runOneWeeklyJob(
         decision: utilityDecision.decision,
         reasonCodes: utilityDecision.reasonCodes,
         facts: {
+          supplementStatus,
+          initialReason: extra ? first.reason : undefined,
+          verdict: aiReview.verdict,
+          reason: aiReview.reason,
+          rejectionBasis: aiReview.rejectionBasis,
+          verifiedChannels: ingest.verifiedChannels,
+          missingEvidence: ingest.reasons,
+          cli,
+          packages,
           softwareType: aiReview.softwareType,
           confidence: aiReview.confidence,
           canRunStandalone: aiReview.canRunStandalone,
