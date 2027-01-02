@@ -132,13 +132,13 @@ export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }
                         ? "加入一键装机清单"
                         : "Add to install pack"
                   }
-                  className={`shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-9 px-2 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                  className={`shrink-0 border transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100 touch-manipulation inline-flex items-center justify-center gap-1 min-h-8 min-w-9 px-2 py-1 rounded-lg text-xs font-medium cursor-pointer ${
                     inPack
                       ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                       : "border-transparent bg-transparent text-ink-muted/75 hover:border-ink-faint hover:bg-surface-focus hover:text-ink group-hover:border-ink-faint/80"
                   }`}
                 >
-                  {inPack ? <Check size={12} /> : <Package size={12} />}
+                  {inPack ? <Check size={12} aria-hidden="true" /> : <Package size={12} aria-hidden="true" />}
                   <span className="hidden sm:inline">
                     {inPack
                       ? locale === "zh"
@@ -156,13 +156,13 @@ export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }
                   aria-label={inCompare ? t("card.removeCompareAria", { name: displayName }) : t("card.addCompareAria", { name: displayName })}
                   data-active={inCompare}
                   title={inCompare ? t("card.removeCompareTitle") : t("card.addCompareTitle")}
-                  className={`shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                  className={`shrink-0 border transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100 touch-manipulation inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
                     inCompare
                       ? "border-signal/55 bg-signal-bg text-signal-hover"
                       : "border-transparent bg-transparent text-ink-muted/75 hover:border-ink-faint hover:bg-surface-focus hover:text-ink group-hover:border-ink-faint/80"
                   }`}
                 >
-                  {inCompare ? <Check size={12} /> : <Scale size={12} />}
+                  {inCompare ? <Check size={12} aria-hidden="true" /> : <Scale size={12} aria-hidden="true" />}
                   <span className="hidden sm:inline">
                     {inCompare ? t("card.addedCompare") : t("card.compare")}
                   </span>

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { ArrowRight, Package, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { isChineseLocale } from "@openpick/shared/i18n";
@@ -12,6 +13,17 @@ export function InstallPackBar() {
   const { locale, localizePath } = useLocale();
   const location = useLocation();
   const zh = isChineseLocale(locale);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  useEffect(() => {
+    if (!confirmClear) return;
+    const timer = window.setTimeout(() => setConfirmClear(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [confirmClear]);
+
+  useEffect(() => {
+    if (items.length === 0) setConfirmClear(false);
+  }, [items.length]);
 
   if (items.length === 0 || /\/pack\/?$/.test(location.pathname)) {
     return null;
@@ -21,6 +33,15 @@ export function InstallPackBar() {
     compareItems.length > 0
       ? "bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)]"
       : "bottom-[max(0.75rem,env(safe-area-inset-bottom))]";
+
+  const handleClearClick = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
+    clear();
+  };
 
   return (
     <div
@@ -52,12 +73,20 @@ export function InstallPackBar() {
           </Button>
           <button
             type="button"
-            onClick={clear}
-            aria-label={zh ? "清空装机清单" : "Clear install pack"}
-            title={zh ? "清空装机清单" : "Clear install pack"}
-            className="inline-flex items-center justify-center size-8 rounded-lg border border-ink-faint text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
+            onClick={handleClearClick}
+            aria-label={confirmClear ? (zh ? "再次点击确认清空装机清单" : "Click again to clear install pack") : zh ? "清空装机清单" : "Clear install pack"}
+            title={confirmClear ? (zh ? "再次点击确认清空" : "Click again to confirm") : zh ? "清空装机清单" : "Clear install pack"}
+            className={`inline-flex items-center justify-center h-8 rounded-lg border text-xs font-medium cursor-pointer touch-manipulation active:scale-[0.97] transition-[transform,background-color,color,border-color] duration-150 motion-reduce:active:scale-100 ${
+              confirmClear
+                ? "px-2 border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "w-8 border-ink-faint text-ink-muted hover:text-ink hover:bg-surface-focus"
+            }`}
           >
-            <X size={14} aria-hidden="true" />
+            {confirmClear ? (
+              <span>{zh ? "确认清空?" : "Clear?"}</span>
+            ) : (
+              <X size={14} aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>

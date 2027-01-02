@@ -352,7 +352,7 @@ export default function Detail() {
       {/* Sticky Mini Action Bar */}
       {item && (
         <div
-          className={`fixed top-[58px] left-0 right-0 z-30 site-header border-b border-ink-faint transition-all duration-200 ${
+          className={`fixed top-[58px] left-0 right-0 z-30 site-header border-b border-ink-faint transition-[transform,opacity] duration-200 motion-reduce:transition-none ${
             stickyBarVisible
               ? "translate-y-0 opacity-100 pointer-events-auto"
               : "-translate-y-2 opacity-0 pointer-events-none"
@@ -598,9 +598,10 @@ export default function Detail() {
                               type="button"
                               variant={isInPack(item.slug) ? "default" : "secondary"}
                               size="sm"
+                              aria-pressed={isInPack(item.slug)}
                               onClick={() => togglePackItem({ slug: item.slug, name: displayName })}
                             >
-                              {isInPack(item.slug) ? <Check size={14} /> : <Package size={14} />}
+                              {isInPack(item.slug) ? <Check size={14} aria-hidden="true" /> : <Package size={14} aria-hidden="true" />}
                               <span>
                                 {isInPack(item.slug)
                                   ? isChineseLocale(locale)
@@ -664,21 +665,18 @@ export default function Detail() {
                                 </code>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    void navigator.clipboard.writeText(ch.command).then(() => {
-                                      setCopiedKey(`ch:${ch.manager}`);
-                                      window.clearTimeout(copyTimer.current);
-                                      copyTimer.current = window.setTimeout(() => setCopiedKey(""), 1800);
-                                    });
-                                  }}
-                                  className="shrink-0 inline-flex items-center gap-1 text-ink-muted hover:text-ink cursor-pointer"
+                                  onClick={() => void copyText(ch.command, `ch:${ch.manager}`)}
+                                  className="shrink-0 min-h-8 min-w-8 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-surface-focus cursor-pointer"
                                   aria-label={`Copy ${ch.command}`}
                                 >
-                                  {copiedKey === `ch:${ch.manager}` ? <Check size={13} /> : <Copy size={13} />}
+                                  {copiedKey === `ch:${ch.manager}` ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                                 </button>
                               </div>
                             ))}
                           </div>
+                          <span className="sr-only" role="status" aria-live="polite">
+                            {copiedKey.startsWith("ch:") ? (isChineseLocale(locale) ? "已复制安装命令" : "Install command copied") : ""}
+                          </span>
                         </div>
                       )}
                     </section>

@@ -203,6 +203,7 @@ function buildCatalogPageHref(params: AdvancedCatalogFilters & {
     formats: params.os ? params.formats : undefined,
     official: params.official,
     sha256: params.sha256,
+    manager: params.manager,
     sort: params.sort !== "default" ? params.sort : undefined,
     page: params.page > 1 ? params.page : undefined,
   });
@@ -373,6 +374,7 @@ export default function Catalog() {
         formats: mergedOs ? ("formats" in patch ? patch.formats : advFilters.formats) : undefined,
         official: "official" in patch ? patch.official : advFilters.official,
         sha256: "sha256" in patch ? patch.sha256 : advFilters.sha256,
+        manager: "manager" in patch ? patch.manager : advFilters.manager,
         sort: patch.sort !== undefined ? patch.sort : sort,
         page: patch.page !== undefined ? patch.page : 1,
       });
@@ -1514,7 +1516,7 @@ export default function Catalog() {
 
                             <div className="h-1 w-full overflow-hidden rounded-full bg-well">
                               <div
-                                className={`h-full rounded-full transition-all duration-300 ${
+                                className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
                                   active ? "bg-signal" : "bg-ink-muted/45 group-hover:bg-signal/75"
                                 }`}
                                 style={{ width: `${pct}%` }}
@@ -1559,7 +1561,7 @@ export default function Catalog() {
                           data-highlighted={isKeyFocused}
                           onMouseEnter={() => setHighlightedIdx(globalIdx)}
                           onClick={() => selectCategoryFromDialog(cat)}
-                          className={`group relative flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-all data-[highlighted=true]:ring-1 data-[highlighted=true]:ring-signal ${
+                          className={`group relative flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-[border-color,background-color,color] data-[highlighted=true]:ring-1 data-[highlighted=true]:ring-signal ${
                             active
                               ? "border-signal/60 bg-signal-bg text-signal-hover shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                               : isKeyFocused
