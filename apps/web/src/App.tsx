@@ -11,6 +11,7 @@ import {
 import { getCategoryLabel } from "@openpick/shared/software";
 import { CommandSearch } from "./components/CommandSearch.tsx";
 import { CompareBar } from "./components/CompareBar.tsx";
+import { InstallPackBar } from "./components/InstallPackBar.tsx";
 import { RouteProgressFallback, TopProgressBar } from "./components/TopProgressBar.tsx";
 import { getClientI18n } from "./i18n/index.ts";
 import { CompareProvider } from "./lib/compare.tsx";
@@ -690,6 +691,7 @@ export function AppShell({ initialPage }: { initialPage?: LoadedPage }) {
       </footer>
 
       <CompareBar />
+      <InstallPackBar />
       <CommandSearch open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   );

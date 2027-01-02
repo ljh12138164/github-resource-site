@@ -21,9 +21,11 @@ COPY packages/typescript-config ./packages/typescript-config
 COPY db ./db
 COPY scripts/db.mjs ./scripts/db.mjs
 COPY scripts/cleanup-r2-media.ts ./scripts/cleanup-r2-media.ts
+COPY scripts/verify-install-channels.ts ./scripts/verify-install-channels.ts
 RUN pnpm --filter @openpick/web build
 RUN bun build scripts/db.mjs --target=bun --outfile=/app/release/scripts/db.mjs \
-    && bun build scripts/cleanup-r2-media.ts --target=bun --outfile=/app/release/scripts/cleanup-r2-media.js
+    && bun build scripts/cleanup-r2-media.ts --target=bun --outfile=/app/release/scripts/cleanup-r2-media.js \
+    && bun build scripts/verify-install-channels.ts --target=bun --outfile=/app/release/scripts/verify-install-channels.mjs
 
 # 运行阶段：直接使用精简 Bun Alpine 运行时，避免 Node + PM2 常驻层在共享低配 ECS 上额外占用内存
 FROM oven/bun:1-alpine AS runtime

@@ -1,9 +1,10 @@
 import type { MouseEvent } from "react";
-import { AppWindow, Check, Scale, Star, Terminal } from "lucide-react";
+import { AppWindow, Check, Package, Scale, Star, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { getCategoryLabel, type SoftwareListItem } from "@openpick/shared/software";
 import { useCompare } from "../lib/compare.tsx";
+import { useInstallPack } from "../lib/installPackStore.ts";
 import {
   cleanLicense,
   detectSoftwareInterface,
@@ -60,6 +61,8 @@ export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }
   const interfaceType = detectSoftwareInterface(item);
   const { isSelected, toggleItem } = useCompare();
   const inCompare = isSelected(item.slug);
+  const pack = useInstallPack();
+  const inPack = pack.has(item.slug);
   const Heading = headingAs;
 
   const handleMouseMove = (event: MouseEvent<HTMLElement>) => {
@@ -105,24 +108,66 @@ export function SoftwareCard({ item, fromSearch = "", reason, headingAs = "h2" }
                   {displayName}
                 </Link>
               </Heading>
-              <button
-                type="button"
-                onClick={handleToggleCompare}
-                aria-pressed={inCompare}
-                aria-label={inCompare ? t("card.removeCompareAria", { name: displayName }) : t("card.addCompareAria", { name: displayName })}
-                data-active={inCompare}
-                title={inCompare ? t("card.removeCompareTitle") : t("card.addCompareTitle")}
-                className={`relative z-10 shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
-                  inCompare
-                    ? "border-signal/55 bg-signal-bg text-signal-hover"
-                    : "border-transparent bg-transparent text-ink-muted/75 hover:border-ink-faint hover:bg-surface-focus hover:text-ink group-hover:border-ink-faint/80"
-                }`}
-              >
-                {inCompare ? <Check size={12} /> : <Scale size={12} />}
-                <span className="hidden sm:inline">
-                  {inCompare ? t("card.addedCompare") : t("card.compare")}
-                </span>
-              </button>
+              <div className="relative z-10 flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => pack.toggle({ slug: item.slug, name: displayName })}
+                  aria-pressed={inPack}
+                  aria-label={
+                    inPack
+                      ? locale === "zh"
+                        ? `从装机清单移除 ${displayName}`
+                        : `Remove ${displayName} from install pack`
+                      : locale === "zh"
+                        ? `加入装机清单 ${displayName}`
+                        : `Add ${displayName} to install pack`
+                  }
+                  data-active={inPack}
+                  title={
+                    inPack
+                      ? locale === "zh"
+                        ? "已加入装机清单"
+                        : "In install pack"
+                      : locale === "zh"
+                        ? "加入一键装机清单"
+                        : "Add to install pack"
+                  }
+                  className={`shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-9 px-2 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                    inPack
+                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "border-transparent bg-transparent text-ink-muted/75 hover:border-ink-faint hover:bg-surface-focus hover:text-ink group-hover:border-ink-faint/80"
+                  }`}
+                >
+                  {inPack ? <Check size={12} /> : <Package size={12} />}
+                  <span className="hidden sm:inline">
+                    {inPack
+                      ? locale === "zh"
+                        ? "已加清单"
+                        : "Packed"
+                      : locale === "zh"
+                        ? "装机"
+                        : "Pack"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleCompare}
+                  aria-pressed={inCompare}
+                  aria-label={inCompare ? t("card.removeCompareAria", { name: displayName }) : t("card.addCompareAria", { name: displayName })}
+                  data-active={inCompare}
+                  title={inCompare ? t("card.removeCompareTitle") : t("card.addCompareTitle")}
+                  className={`shrink-0 border transition-colors inline-flex items-center justify-center gap-1 min-h-8 min-w-11 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                    inCompare
+                      ? "border-signal/55 bg-signal-bg text-signal-hover"
+                      : "border-transparent bg-transparent text-ink-muted/75 hover:border-ink-faint hover:bg-surface-focus hover:text-ink group-hover:border-ink-faint/80"
+                  }`}
+                >
+                  {inCompare ? <Check size={12} /> : <Scale size={12} />}
+                  <span className="hidden sm:inline">
+                    {inCompare ? t("card.addedCompare") : t("card.compare")}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs text-ink-muted">

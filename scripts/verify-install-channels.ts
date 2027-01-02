@@ -167,6 +167,44 @@ async function verifyWingetId(
   return null;
 }
 
+async function searchWingetByName(
+  repoUrl: string,
+  officialUrl: string,
+): Promise<{ id: string; evidenceUrl: string } | null> {
+  const ownerRepo = extractGithubOwnerRepo(repoUrl);
+  if (!ownerRepo) return null;
+  const repoName = ownerRepo.split("/")[1];
+  if (!repoName || repoName.length < 2) return null;
+  const searchUrl = `https://api.winget.run/v2/packages?query=${encodeURIComponent(repoName)}&take=5`;
+  const data = await fetchJson<{
+    Packages?: Array<{ Id?: string; Latest?: Record<string, unknown> }>;
+  }>(searchUrl, 8_000);
+  if (!Array.isArray(data?.Packages)) return null;
+  for (const pkg of data.Packages) {
+    const id = pkg?.Id?.trim();
+    const latest = pkg?.Latest;
+    if (!id || !latest || !isSafePackageId(id)) continue;
+    const urls: Array<string | null | undefined> = [
+      typeof latest.Homepage === "string" ? latest.Homepage : undefined,
+      typeof latest.PackageUrl === "string" ? latest.PackageUrl : undefined,
+      typeof latest.PublisherUrl === "string" ? latest.PublisherUrl : undefined,
+      typeof latest.LicenseUrl === "string" ? latest.LicenseUrl : undefined,
+    ];
+    if (metadataMatchesSoftware(repoUrl, officialUrl, urls)) {
+      const dot = id.indexOf(".");
+      const pub = dot > 0 ? id.slice(0, dot) : id;
+      const name = dot > 0 ? id.slice(dot + 1) : "";
+      return {
+        id,
+        evidenceUrl: name
+          ? `https://winget.run/pkg/${encodeURIComponent(pub)}/${encodeURIComponent(name)}`
+          : `https://winget.run/pkg/${encodeURIComponent(id)}`,
+      };
+    }
+  }
+  return null;
+}
+
 async function verifyDockerImage(
   image: string,
   repoUrl: string,
@@ -201,6 +239,7 @@ async function verifyDockerImage(
 async function main() {
   const limit = Number.parseInt(process.env.VERIFY_LIMIT ?? "0", 10) || 0;
   const skipRemoteProbes = process.env.VERIFY_BREW_ONLY === "1";
+  const wingetSearchLimit = Number.parseInt(process.env.VERIFY_WINGET_SEARCH_LIMIT ?? "250", 10) || 250;
 
   const rows = await db()
     .select({
@@ -259,6 +298,7 @@ async function main() {
 
   if (!skipRemoteProbes) {
     // 3. README-discovered Winget, Scoop, and Docker candidates (strictly verified against official registries)
+    const wingetMatchedIds = new Set<number>();
     for (const row of targetRows) {
       if (!row.readme) continue;
       const cands = extractReadmeCandidates(row.readme);
@@ -272,6 +312,7 @@ async function main() {
             packageId: verified.id,
             evidenceUrl: verified.evidenceUrl,
           });
+          wingetMatchedIds.add(row.id);
           counts.winget++;
           break;
         }
@@ -304,6 +345,25 @@ async function main() {
           counts.docker++;
           break;
         }
+      }
+    }
+
+    // 4. Winget name-search fallback (strictly gated by official metadata repo/host match)
+    let searched = 0;
+    for (const row of targetRows) {
+      if (searched >= wingetSearchLimit) break;
+      if (wingetMatchedIds.has(row.id)) continue;
+      searched++;
+      const verified = await searchWingetByName(row.repositoryUrl, row.officialUrl);
+      if (verified) {
+        await upsertChannel({
+          softwareId: row.id,
+          manager: "winget",
+          packageId: verified.id,
+          evidenceUrl: verified.evidenceUrl,
+        });
+        wingetMatchedIds.add(row.id);
+        counts.winget++;
       }
     }
   }

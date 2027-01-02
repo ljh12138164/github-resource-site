@@ -247,6 +247,7 @@ export default function Catalog() {
       ...(v.formats ? { formats: v.formats } : {}),
       ...(v.official ? { official: v.official } : {}),
       ...(v.sha256 ? { sha256: v.sha256 } : {}),
+      ...(v.manager ? { manager: v.manager } : {}),
     };
   }, [parsedQuery]);
   const [draftMinStars, setDraftMinStars] = useState(advFilters.minStars !== undefined ? String(advFilters.minStars) : "");
@@ -745,6 +746,20 @@ export default function Catalog() {
       onClear: () => applyFilter({ sha256: undefined }),
     });
   }
+  if (advFilters.manager) {
+    const managerNames: Record<string, string> = {
+      any: isChineseLocale(locale) ? "已验证一键安装" : "Verified CLI Install",
+      winget: "Winget",
+      scoop: "Scoop",
+      brew: "Homebrew",
+      docker: "Docker",
+    };
+    activeChips.push({
+      key: "manager",
+      label: managerNames[advFilters.manager] ?? advFilters.manager,
+      onClear: () => applyFilter({ manager: undefined }),
+    });
+  }
 
   const categoryTitleLabel = category ? getCategoryLabel(category, locale) : "";
   const tagTitleLabel = activeTag ? `#${getTagLabel(activeTag, locale)}` : "";
@@ -1220,6 +1235,40 @@ export default function Catalog() {
                 )}
               </div>
             )}
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="font-semibold text-ink-muted mr-1">
+                {isChineseLocale(locale) ? "已验证装机源:" : "Verified CLI:"}
+              </span>
+              {(
+                [
+                  ["", isChineseLocale(locale) ? "全部" : "All"],
+                  ["any", isChineseLocale(locale) ? "任意官方源" : "Any verified"],
+                  ["winget", "Winget"],
+                  ["scoop", "Scoop"],
+                  ["brew", "Homebrew"],
+                  ["docker", "Docker"],
+                ] as const
+              ).map(([val, label]) => {
+                const active = (advFilters.manager ?? "") === val;
+                return (
+                  <button
+                    key={val || "all"}
+                    type="button"
+                    aria-pressed={active}
+                    data-active={active}
+                    onClick={() =>
+                      applyFilter({
+                        manager: (val || undefined) as AdvancedCatalogFilters["manager"],
+                      })
+                    }
+                    className="channel-key rounded-md px-2 py-0.5 text-[11px] font-mono cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
             );
           })()}
