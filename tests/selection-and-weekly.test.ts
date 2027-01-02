@@ -737,3 +737,32 @@ test("only verified channels and new cited evidence allow a second pass upgrade"
   assert.equal(check({ ...review, utilityEvidence: { ...review.utilityEvidence, evidenceRefs: ["readme"] } }), undefined);
   assert.equal(check(review, "禁止商用"), undefined);
 });
+
+test("review metadata retries a timeout once and respects rate limits and cancellation", async () => {
+  const { fetchReviewMetadata } = await import("@openpick/server-core/github");
+  const url = "https://github.com/example/cli";
+  const controller = new AbortController();
+  let calls = 0;
+  const timeout = async () => {
+    calls++;
+    throw Object.assign(new Error("slow"), { name: "TimeoutError" });
+  };
+  assert.equal((await fetchReviewMetadata(url, controller.signal, timeout as typeof fetch)).ok, false);
+  assert.equal(calls, 2);
+  await fetchReviewMetadata(url, controller.signal, (async () => {
+    calls++;
+    return new Response("", { status: 429 });
+  }) as typeof fetch);
+  assert.equal(calls, 3);
+  const cancelled = async () => { controller.abort(); return timeout(); };
+  await fetchReviewMetadata(url, controller.signal, cancelled as typeof fetch);
+  assert.equal(calls, 4);
+});
+
+test("review errors retain stage and field without storing raw model or transport content", async () => {
+  const { reviewFailureCode } = await import("../packages/worker-core/src/weekly-consumer.ts");
+  const invalid = Object.assign(new Error("private content"), { name: "ZodError", issues: [{ path: ["utilityEvidence"] }] });
+  assert.equal(reviewFailureCode("model", invalid), "review_model_schema_utilityEvidence");
+  assert.equal(reviewFailureCode("write", new Error("weekly_api_result_502")), "review_write_http_502");
+  assert.equal(reviewFailureCode("evidence", new Error("private content")), "review_evidence_error");
+});

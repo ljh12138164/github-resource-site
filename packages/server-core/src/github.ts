@@ -407,6 +407,13 @@ export async function fetchGithubRepoApiMetadata(
   }
 }
 
+/** One longer retry for transient review metadata failures only. */
+export async function fetchReviewMetadata(url: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch) {
+  const first = await fetchGithubRepoApiMetadata(url, fetchImpl);
+  if (first.ok || signal.aborted || !["timeout", "network_error"].includes(first.reason)) return first;
+  return fetchGithubRepoApiMetadata(url, fetchImpl, 24_000);
+}
+
 export type LatestOfficialReleaseResult =
   | { ok: true; status: "found"; tagName: string; publishedAt: string | null; htmlUrl: string; checkedAt: string }
   | { ok: true; status: "none"; checkedAt: string }

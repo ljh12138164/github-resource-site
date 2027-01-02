@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   fetchGithubRepoApiMetadata,
+  fetchReviewMetadata,
   inspectGithubRepoClues,
   verifyRepoIngestEligibility,
 } from "@openpick/server-core/github";
@@ -194,6 +195,21 @@ function formatIssueTitle(weekStart: string, locale: SupportedLocale): string {
   }
 }
 
+export function reviewFailureCode(stage: string, error: unknown) {
+  const prefix = "review_" + stage;
+  if (!(error instanceof Error)) return prefix + "_error";
+  if (error.name === "TimeoutError") return prefix + "_timeout";
+  if (error.name === "ZodError") {
+    const issues = (error as Error & { issues?: { path: unknown[] }[] }).issues;
+    const field = issues?.[0]?.path[0];
+    return prefix + "_schema" + (typeof field === "string" && /^[a-zA-Z]{1,30}$/.test(field) ? "_" + field : "");
+  }
+  const status = /^(?:weekly_api_result_|无法核验仓库公开状态 \()(\d{3})/.exec(error.message);
+  if (status) return prefix + "_http_" + status[1];
+  if (error.message.includes("JSON")) return prefix + "_json";
+  return prefix + "_error";
+}
+
 export async function runOneWeeklyJob(
   opts: { siteUrl?: string; workerToken?: string; signal: AbortSignal },
 ): Promise<boolean> {
@@ -205,6 +221,7 @@ export async function runOneWeeklyJob(
   const job = await transport.claim(SUPPORTED_WEEKLY_KINDS);
   if (!job) return false;
 
+  let reviewStage = "metadata";
   const leaseCtrl = new AbortController();
   const onOuterAbort = () => leaseCtrl.abort();
   opts.signal.addEventListener("abort", onOuterAbort, { once: true });
@@ -277,7 +294,7 @@ export async function runOneWeeklyJob(
       const repoId = String(job.payload.repoId ?? "");
       const fullName = String(job.payload.fullName ?? "");
       const repoUrl = `https://github.com/${fullName}`;
-      const meta = await fetchGithubRepoApiMetadata(repoUrl);
+      const meta = await fetchReviewMetadata(repoUrl, leaseCtrl.signal);
       if (!meta.ok) {
         await transport.fail({
           key: job.jobKey,
@@ -291,6 +308,7 @@ export async function runOneWeeklyJob(
         const evidenceHash = createHash("sha256")
           .update(JSON.stringify({ repoId, fullName: meta.data.fullName, archived: meta.data.archived, disabled: meta.data.disabled, fork: meta.data.fork, actualId: meta.data.repoId }))
           .digest("hex");
+        reviewStage = "write";
         await transport.result({
           kind: "review",
           key: job.jobKey,
@@ -336,6 +354,7 @@ export async function runOneWeeklyJob(
         defaultBranch: meta.data.defaultBranch || "HEAD",
         matchedBuckets: [] as string[],
       };
+      reviewStage = "evidence";
       const clues = await inspectGithubRepoClues(fakeRepo);
       const { readme } = clues;
       const ingest = verifyRepoIngestEligibility({
@@ -380,6 +399,7 @@ export async function runOneWeeklyJob(
         readme: reviewReadmeExcerpt(readme),
         evidenceIds: validEvidenceIds,
       };
+      reviewStage = "model";
       const first = await reviewRepoAsSoftwareWithLocalModel(reviewInput);
       let aiReview = first;
       let utilityDecision = evaluateUtilityReviewDecision(first, validEvidenceIds, ingest.canIndex, readme);
@@ -417,6 +437,7 @@ export async function runOneWeeklyJob(
           policyVersion: REVIEW_POLICY_VERSION,
         }))
         .digest("hex");
+      reviewStage = "write";
       await transport.result({
         kind: "review",
         key: job.jobKey,
@@ -740,7 +761,7 @@ export async function runOneWeeklyJob(
       await transport.fail({
         key: job.jobKey,
         runToken: job.runToken,
-        errorCode: "unexpected_error",
+        errorCode: job.kind === "review" ? reviewFailureCode(reviewStage, error) : "unexpected_error",
       });
     }
   } finally {
