@@ -54,7 +54,9 @@ import {
   publishWeeklyIssueLocale,
   verifyActiveWeeklyLease,
 } from "@openpick/server-core/weekly-store";
-import { db, githubPathBans, githubRepositories, pgClient, software, softwarePackages } from "@openpick/server-core/db";
+import { db, githubPathBans, githubRepositories, pgClient, software, softwareInstallChannels, softwarePackages } from "@openpick/server-core/db";
+import { buildInstallCommand, isSafePackageId } from "@openpick/server-core/install-channels";
+import type { WorkerInstallChannelInput } from "@openpick/shared/worker";
 import { embeddingVersion } from "@openpick/server-core/embedding";
 import { pendingEmbeddings, saveEmbedding, pendingWiki, saveWiki } from "@openpick/server-core/wiki";
 import { extractReadmeSnapshotUrl } from "@openpick/server-core/github";
@@ -161,6 +163,49 @@ function isPgUniqueViolation(error: unknown): boolean {
 
 function escapeIlikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+async function upsertWorkerInstallChannels(
+  executor: Pick<ReturnType<typeof db>, "insert">,
+  softwareId: number,
+  channels: readonly WorkerInstallChannelInput[],
+): Promise<number> {
+  const now = new Date().toISOString();
+  let written = 0;
+  for (const ch of channels) {
+    if (!isSafePackageId(ch.packageId)) continue;
+    const bucket = ch.bucketOrTap ?? "";
+    const command = buildInstallCommand(ch.manager, ch.packageId, bucket);
+    await executor
+      .insert(softwareInstallChannels)
+      .values({
+        softwareId,
+        manager: ch.manager,
+        packageId: ch.packageId,
+        bucketOrTap: bucket,
+        command,
+        verified: true,
+        verifyStatus: "verified",
+        evidenceUrl: ch.evidenceUrl ?? "",
+        verifiedAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [softwareInstallChannels.softwareId, softwareInstallChannels.manager],
+        set: {
+          packageId: sql`excluded.package_id`,
+          bucketOrTap: sql`excluded.bucket_or_tap`,
+          command: sql`excluded.command`,
+          verified: true,
+          verifyStatus: "verified",
+          evidenceUrl: sql`excluded.evidence_url`,
+          verifiedAt: sql`excluded.verified_at`,
+          updatedAt: sql`excluded.updated_at`,
+        },
+      });
+    written++;
+  }
+  return written;
 }
 
 function queryPackageTargets(after: number, slug?: string) {
@@ -544,6 +589,28 @@ export const workerApi = new Hono()
         ])
       : [[], [], []];
 
+    const installChannelTargets = includeMaintenance
+      ? await db()
+          .select({
+            id: software.id,
+            slug: software.slug,
+            name: software.name,
+            repositoryUrl: software.repositoryUrl,
+            officialUrl: software.officialUrl,
+            readme: software.readme,
+          })
+          .from(software)
+          .where(
+            and(
+              eq(software.published, true),
+              sql`NOT EXISTS (SELECT 1 FROM ${softwareInstallChannels} c WHERE c.software_id = ${software.id})`,
+              ...(slug ? [eq(software.slug, slug)] : []),
+            ),
+          )
+          .orderBy(desc(software.stars), asc(software.id))
+          .limit(25)
+      : [];
+
     const payload = {
       r2PublicUrl,
       existingSlugs: allRows.map((r) => r.slug.toLowerCase()),
@@ -556,6 +623,7 @@ export const workerApi = new Hono()
       wikiTargets,
       releaseNotesTargets,
       metaTargets,
+      installChannelTargets,
       approvedTrendingTargets,
     };
 
@@ -759,6 +827,9 @@ export const workerApi = new Hono()
 
           if (inserted && payload.packages.length > 0) {
             await writePackages(tx, inserted.id, payload.version, payload.packages, true, payload.repositoryUrl);
+          }
+          if (inserted && payload.installChannels?.length) {
+            await upsertWorkerInstallChannels(tx, inserted.id, payload.installChannels);
           }
 
           return {
@@ -992,6 +1063,12 @@ export const workerApi = new Hono()
           )
           .where(eq(software.id, existing.id));
         return c.json({ ok: true }, 200);
+      }
+
+      if (payload.action === "install-channels") {
+        const count = await upsertWorkerInstallChannels(db(), existing.id, payload.channels);
+        if (count > 0) invalidateCatalogMetaCache();
+        return c.json({ ok: true, count }, 200);
       }
 
       return c.json({ error: "不支持的 Worker 动作" }, 400);

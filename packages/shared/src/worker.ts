@@ -88,6 +88,15 @@ export const workerPackageInput = z.object({
 
 export type WorkerPackageInput = z.infer<typeof workerPackageInput>;
 
+export const workerInstallChannelInput = z.object({
+  manager: z.enum(["winget", "scoop", "brew_cask", "brew_formula", "docker"]),
+  packageId: z.string().trim().min(1).max(128),
+  bucketOrTap: z.string().trim().max(64).default(""),
+  evidenceUrl: optionalHttpsUrlField(500).default(""),
+});
+
+export type WorkerInstallChannelInput = z.infer<typeof workerInstallChannelInput>;
+
 function isRealIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [y, m, d] = value.split("-").map(Number);
@@ -201,6 +210,7 @@ export const workerIngestInput = z.discriminatedUnion("action", [
       )
       .optional(),
     packages: z.array(workerPackageInput).max(200),
+    installChannels: z.array(workerInstallChannelInput).max(5).optional(),
   }),
   z.object({
     action: z.literal("meta"),
@@ -258,6 +268,11 @@ export const workerIngestInput = z.discriminatedUnion("action", [
     tags: z.array(z.string().trim().min(1).max(24)).max(4).default([]),
     model: z.string().trim().min(1).max(120),
     readmeUpdatedAt: z.string().trim().min(1).max(64).optional(),
+  }),
+  z.object({
+    action: z.literal("install-channels"),
+    slug: slugSchema,
+    channels: z.array(workerInstallChannelInput).max(5),
   }),
 ]);
 

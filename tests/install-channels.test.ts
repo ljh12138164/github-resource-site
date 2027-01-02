@@ -6,8 +6,10 @@ import {
   extractReadmeCandidates,
   isSafePackageId,
   metadataMatchesSoftware,
+  verifySoftwareInstallChannels,
 } from "../packages/server-core/src/install-channels.ts";
 import { parseCatalogSearchParams, serializeCatalogFilters } from "../packages/shared/src/software.ts";
+import { workerIngestInput } from "../packages/shared/src/worker.ts";
 
 describe("SoftRack install channel pre-verification", () => {
   it("matches canonical GitHub repo or official host and rejects unrelated repos", () => {
@@ -92,5 +94,44 @@ describe("SoftRack install channel pre-verification", () => {
     }
     const bad = parseCatalogSearchParams("manager=apt");
     assert.equal(bad.ok, false);
+  });
+
+  it("validates worker install-channels ingest payloads and Homebrew index lookup", async () => {
+    const parsed = workerIngestInput.safeParse({
+      action: "install-channels",
+      slug: "localsend",
+      channels: [
+        {
+          manager: "winget",
+          packageId: "LocalSend.LocalSend",
+          bucketOrTap: "",
+          evidenceUrl: "https://winget.run/pkg/LocalSend/LocalSend",
+        },
+      ],
+    });
+    assert.equal(parsed.success, true);
+
+    const channels = await verifySoftwareInstallChannels(
+      {
+        repositoryUrl: "https://github.com/localsend/localsend",
+        officialUrl: "https://localsend.org",
+        readme: "",
+      },
+      {
+        brewIndexes: {
+          cask: new Map([
+            [
+              "localsend/localsend",
+              { id: "localsend", evidenceUrl: "https://formulae.brew.sh/cask/localsend" },
+            ],
+          ]),
+          formula: new Map(),
+        },
+        skipRemoteProbes: true,
+      },
+    );
+    assert.equal(channels.length, 1);
+    assert.equal(channels[0]?.manager, "brew_cask");
+    assert.equal(channels[0]?.packageId, "localsend");
   });
 });

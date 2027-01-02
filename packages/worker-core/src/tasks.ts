@@ -4,7 +4,15 @@ import {
   getDictionaryTagNames,
   syncPackagesForSoftware,
 } from "@openpick/server-core/catalog-store";
-import { db, software, softwarePackages } from "@openpick/server-core/db";
+import { db, software, softwareInstallChannels, softwarePackages } from "@openpick/server-core/db";
+import {
+  buildHomebrewRepoIndex,
+  buildInstallCommand,
+  isSafePackageId,
+  verifySoftwareInstallChannels,
+  type HomebrewRepoIndexes,
+  type VerifiedChannelDraft,
+} from "@openpick/server-core/install-channels";
 import {
   extractReadmeSnapshotUrl,
   fetchGithubReadme,
@@ -87,8 +95,61 @@ const metaSyncCooldown = new Map<string, number>();
 const packageNoReleaseCooldown = new Map<string, number>();
 const summaryCooldown = new Map<string, number>();
 const embeddingCooldown = new Map<string, number>();
+const installChannelCooldown = new Map<string, number>();
+const INSTALL_CHANNEL_EMPTY_COOLDOWN_MS = 7 * 24 * 3600_000;
+const HOMEBREW_INDEX_TTL_MS = 12 * 3600_000;
+let homebrewIndexCache: { indexes: HomebrewRepoIndexes; loadedAt: number } | null = null;
 let warnedMissingEmbedUrl = false;
 let nextDiscoverAllowedAt = 0;
+
+async function getCachedHomebrewIndexes(): Promise<HomebrewRepoIndexes> {
+  if (homebrewIndexCache && Date.now() - homebrewIndexCache.loadedAt < HOMEBREW_INDEX_TTL_MS) {
+    return homebrewIndexCache.indexes;
+  }
+  const cask = await buildHomebrewRepoIndex("cask").catch(() => new Map<string, { id: string; evidenceUrl: string }>());
+  const formula = await buildHomebrewRepoIndex("formula").catch(() => new Map<string, { id: string; evidenceUrl: string }>());
+  const indexes: HomebrewRepoIndexes = { cask, formula };
+  homebrewIndexCache = { indexes, loadedAt: Date.now() };
+  return indexes;
+}
+
+async function upsertLocalInstallChannels(softwareId: number, channels: readonly VerifiedChannelDraft[]): Promise<number> {
+  const now = new Date().toISOString();
+  let written = 0;
+  for (const ch of channels) {
+    if (!isSafePackageId(ch.packageId)) continue;
+    const command = buildInstallCommand(ch.manager, ch.packageId, ch.bucketOrTap);
+    await db()
+      .insert(softwareInstallChannels)
+      .values({
+        softwareId,
+        manager: ch.manager,
+        packageId: ch.packageId,
+        bucketOrTap: ch.bucketOrTap,
+        command,
+        verified: true,
+        verifyStatus: "verified",
+        evidenceUrl: ch.evidenceUrl,
+        verifiedAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [softwareInstallChannels.softwareId, softwareInstallChannels.manager],
+        set: {
+          packageId: sql`excluded.package_id`,
+          bucketOrTap: sql`excluded.bucket_or_tap`,
+          command: sql`excluded.command`,
+          verified: true,
+          verifyStatus: "verified",
+          evidenceUrl: sql`excluded.evidence_url`,
+          verifiedAt: sql`excluded.verified_at`,
+          updatedAt: sql`excluded.updated_at`,
+        },
+      });
+    written++;
+  }
+  return written;
+}
 
 export function isInCooldown(map: Map<string, number>, key: string, now = Date.now()): boolean {
   const normalized = key.toLowerCase();
@@ -279,6 +340,13 @@ export async function discoverGithubSoftwareStage(
           await syncPackagesForSoftware(inserted, { targetTag: cand.version, checkLatest: false });
         } else {
           markCooldown(packageNoReleaseCooldown, cand.slug, PACKAGE_NO_RELEASE_COOLDOWN_MS);
+        }
+        const verifiedChannels = await verifySoftwareInstallChannels(
+          { repositoryUrl: cand.repositoryUrl, officialUrl: cand.officialUrl, readme },
+          { brewIndexes: await getCachedHomebrewIndexes(), allowWingetSearch: true },
+        ).catch(() => []);
+        if (verifiedChannels.length > 0) {
+          await upsertLocalInstallChannels(inserted.id, verifiedChannels).catch(() => {});
         }
         added++;
         workerLogger.info("discover", `auto-published ${inserted.slug}`, {
@@ -753,6 +821,14 @@ interface RemoteWorkerState {
     avatarUrl?: string;
     readme: string;
   }>;
+  installChannelTargets?: Array<{
+    id: number;
+    slug: string;
+    name: string;
+    repositoryUrl: string;
+    officialUrl: string;
+    readme: string;
+  }>;
   approvedTrendingTargets?: Array<{
     repoId: string;
     fullName: string;
@@ -1201,6 +1277,14 @@ async function runRemoteAiStages(
             : cand.softwareType === "web_app"
               ? (["web"] as const)
               : undefined;
+        const installChannels = await verifySoftwareInstallChannels(
+          {
+            repositoryUrl: cand.repositoryUrl,
+            officialUrl: cand.officialUrl.startsWith("https://") ? cand.officialUrl : cand.repositoryUrl,
+            readme: hostedReadme,
+          },
+          { brewIndexes: await getCachedHomebrewIndexes(), allowWingetSearch: true },
+        ).catch(() => []);
         await postRemoteIngest(config, {
           action: "discover",
           slug: cand.slug,
@@ -1231,6 +1315,7 @@ async function runRemoteAiStages(
           previewImageUrl: snapshotUrl,
           avatarUrl,
           packages: safePackages,
+          ...(installChannels.length > 0 ? { installChannels } : {}),
         });
         discovered++;
         if (cand.packages.length === 0) {
@@ -1691,7 +1776,76 @@ async function runRemotePackagesAndMetaStages(
     }
   });
 
+  await syncInstallChannelsStage(config, isStopping, state.installChannelTargets ?? []);
+
   return { packagesSynced, metaSynced };
+}
+
+export async function syncInstallChannelsStage(
+  config: WorkerConfig,
+  isStopping: () => boolean,
+  remoteTargets?: RemoteWorkerState["installChannelTargets"],
+): Promise<number> {
+  if (config.dryRun || isStopping()) return 0;
+  const targets = config.siteUrl
+    ? (remoteTargets ?? [])
+    : await db()
+        .select({
+          id: software.id,
+          slug: software.slug,
+          name: software.name,
+          repositoryUrl: software.repositoryUrl,
+          officialUrl: software.officialUrl,
+          readme: software.readme,
+        })
+        .from(software)
+        .where(
+          and(
+            eq(software.published, true),
+            sql`NOT EXISTS (SELECT 1 FROM ${softwareInstallChannels} c WHERE c.software_id = ${software.id})`,
+            ...(config.targetSlug ? [eq(software.slug, config.targetSlug)] : []),
+          ),
+        )
+        .orderBy(desc(software.stars), asc(software.id))
+        .limit(25);
+
+  const pending = targets.filter((t) => config.once || config.targetSlug || !isInCooldown(installChannelCooldown, t.slug));
+  if (!pending.length) return 0;
+
+  const brewIndexes = await getCachedHomebrewIndexes();
+  let synced = 0;
+
+  await runWithConcurrency(pending, 2, isStopping, async (item) => {
+    if (isStopping()) return;
+    try {
+      const channels = await verifySoftwareInstallChannels(
+        { repositoryUrl: item.repositoryUrl, officialUrl: item.officialUrl, readme: item.readme },
+        { brewIndexes, allowWingetSearch: true },
+      );
+      if (channels.length === 0) {
+        markCooldown(installChannelCooldown, item.slug, INSTALL_CHANNEL_EMPTY_COOLDOWN_MS);
+        return;
+      }
+      if (config.siteUrl) {
+        await postRemoteIngest(config, {
+          action: "install-channels",
+          slug: item.slug,
+          channels,
+        });
+      } else {
+        await upsertLocalInstallChannels(item.id, channels);
+      }
+      synced++;
+      workerLogger.info("maintenance", `verified install channels for ${item.slug}`, {
+        managers: channels.map((c) => c.manager),
+      });
+    } catch (error) {
+      workerLogger.warn("maintenance", `install channel verification failed for ${item.slug}`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+  return synced;
 }
 
 export async function syncReleaseNotesStage(
@@ -1868,6 +2022,7 @@ export async function runBackgroundMaintenanceOnce(
   }
   const packagesSynced = await syncPackagesStage(config, isStopping);
   const metaSynced = await syncMetaStage(config, isStopping);
+  await syncInstallChannelsStage(config, isStopping);
   return { packagesSynced, metaSynced };
 }
 
